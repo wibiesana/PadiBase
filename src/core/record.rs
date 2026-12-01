@@ -105,10 +105,18 @@ pub async fn create_record(
 
     apply_schema_defaults(col, &mut payload);
 
-    // Primary key detection
+    // Primary key detection (treat null, empty string, or 0 on auto-increment as None)
     let custom_id = payload
         .get(&meta.pk_column)
         .or_else(|| payload.get("id"))
+        .filter(|v| {
+            if !meta.pk_is_auto_increment {
+                return !v.is_null();
+            }
+            !(v.is_null()
+                || v.as_str().map(|s| s.trim().is_empty()).unwrap_or(false)
+                || v.as_i64() == Some(0))
+        })
         .cloned();
 
     let generated_str_id = if !meta.pk_is_auto_increment && custom_id.is_none() {
@@ -203,23 +211,35 @@ pub async fn create_record(
     }
 
     if pool.is_postgres() {
-        let pg_keys = keys.join(", ").replace('`', "\"");
-        let sql = format!(
-            "INSERT INTO \"{}\" ({}) VALUES ({}) RETURNING *;",
-            col.name,
-            pg_keys,
-            placeholders.join(", ")
-        );
+        let sql = if keys.is_empty() {
+            format!("INSERT INTO \"{}\" DEFAULT VALUES RETURNING *;", col.name)
+        } else {
+            let pg_keys = keys.join(", ").replace('`', "\"");
+            format!(
+                "INSERT INTO \"{}\" ({}) VALUES ({}) RETURNING *;",
+                col.name,
+                pg_keys,
+                placeholders.join(", ")
+            )
+        };
         let row = pool.fetch_one(&sql, &params).await?;
         return json_row_to_record(&row, col, &meta);
     }
 
-    let sql = format!(
-        "INSERT INTO `{}` ({}) VALUES ({});",
-        col.name,
-        keys.join(", "),
-        placeholders.join(", ")
-    );
+    let sql = if keys.is_empty() {
+        if pool.is_sqlite() {
+            format!("INSERT INTO `{}` DEFAULT VALUES;", col.name)
+        } else {
+            format!("INSERT INTO `{}` () VALUES ();", col.name)
+        }
+    } else {
+        format!(
+            "INSERT INTO `{}` ({}) VALUES ({});",
+            col.name,
+            keys.join(", "),
+            placeholders.join(", ")
+        )
+    };
 
     let (_, last_id) = pool.execute(&sql, &params).await?;
 
@@ -244,6 +264,18 @@ pub async fn create_record(
         .ok_or_else(|| anyhow!("Record was not created"))
 }
 
+/// Builds an explicit backtick-quoted SELECT column list from table metadata to avoid `SELECT *`.
+fn build_select_columns(meta: &super::db::TableMetadata) -> String {
+    if meta.columns.is_empty() {
+        return "*".to_string();
+    }
+    meta.columns
+        .iter()
+        .map(|c| format!("`{}`", c.name))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 pub async fn get_record(pool: &DbPool, col: &Collection, id: &str) -> Result<Option<Record>> {
     get_record_with(pool, col, id, None).await
 }
@@ -254,17 +286,28 @@ pub async fn get_record_with(
     id: &str,
     with_relations: Option<&[&str]>,
 ) -> Result<Option<Record>> {
+    get_record_with_auth(pool, col, id, with_relations, None).await
+}
+
+pub async fn get_record_with_auth(
+    pool: &DbPool,
+    col: &Collection,
+    id: &str,
+    with_relations: Option<&[&str]>,
+    auth: Option<&crate::core::auth::Claims>,
+) -> Result<Option<Record>> {
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
+    let cols_sql = build_select_columns(&meta);
     let sql = format!(
-        "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
-        col.name, meta.pk_column
+        "SELECT {} FROM `{}` WHERE `{}` = ? LIMIT 1;",
+        cols_sql, col.name, meta.pk_column
     );
     let row_opt = pool.fetch_optional(&sql, &[pk_to_val(id, &meta)]).await?;
 
     if let Some(row) = row_opt {
         let rec = json_row_to_record(&row, col, &meta)?;
         let mut items = vec![rec];
-        let _ = eager_load_relations(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref()).await;
+        let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
         Ok(items.pop())
     } else {
         Ok(None)
@@ -339,6 +382,11 @@ pub async fn update_record(
         set_clauses.push(format!("`{}` = ?", k));
         params.push(Val::from(v));
     }
+    if set_clauses.is_empty() {
+        return get_record(pool, col, id)
+            .await?
+            .ok_or_else(|| anyhow!("Record not found: {}", id));
+    }
     params.push(pk_to_val(id, &meta));
 
     let sql = format!(
@@ -372,9 +420,10 @@ pub async fn get_record_tx(
     id: &str,
 ) -> Result<Option<Record>> {
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
+    let cols_sql = build_select_columns(&meta);
     let sql = format!(
-        "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
-        col.name, meta.pk_column
+        "SELECT {} FROM `{}` WHERE `{}` = ? LIMIT 1;",
+        cols_sql, col.name, meta.pk_column
     );
     let row_opt = tx.fetch_optional(pool, &sql, &[pk_to_val(id, &meta)]).await?;
     if let Some(row) = row_opt {
@@ -488,23 +537,35 @@ pub async fn create_record_tx(
     }
 
     if pool.is_postgres() {
-        let pg_keys = keys.join(", ").replace('`', "\"");
-        let sql = format!(
-            "INSERT INTO \"{}\" ({}) VALUES ({}) RETURNING *;",
-            col.name,
-            pg_keys,
-            placeholders.join(", ")
-        );
+        let sql = if keys.is_empty() {
+            format!("INSERT INTO \"{}\" DEFAULT VALUES RETURNING *;", col.name)
+        } else {
+            let pg_keys = keys.join(", ").replace('`', "\"");
+            format!(
+                "INSERT INTO \"{}\" ({}) VALUES ({}) RETURNING *;",
+                col.name,
+                pg_keys,
+                placeholders.join(", ")
+            )
+        };
         let row = tx.fetch_one(pool, &sql, &params).await?;
         return json_row_to_record(&row, col, &meta);
     }
 
-    let sql = format!(
-        "INSERT INTO `{}` ({}) VALUES ({});",
-        col.name,
-        keys.join(", "),
-        placeholders.join(", ")
-    );
+    let sql = if keys.is_empty() {
+        if pool.is_sqlite() {
+            format!("INSERT INTO `{}` DEFAULT VALUES;", col.name)
+        } else {
+            format!("INSERT INTO `{}` () VALUES ();", col.name)
+        }
+    } else {
+        format!(
+            "INSERT INTO `{}` ({}) VALUES ({});",
+            col.name,
+            keys.join(", "),
+            placeholders.join(", ")
+        )
+    };
 
     let (_, last_id) = tx.execute(pool, &sql, &params).await?;
 
@@ -598,6 +659,11 @@ pub async fn update_record_tx(
         set_clauses.push(format!("`{}` = ?", k));
         params.push(Val::from(v));
     }
+    if set_clauses.is_empty() {
+        return get_record_tx(tx, pool, col, id)
+            .await?
+            .ok_or_else(|| anyhow!("Record not found: {}", id));
+    }
     params.push(pk_to_val(id, &meta));
 
     let sql = format!(
@@ -631,7 +697,15 @@ pub async fn delete_record_tx(
 
 /// Columns that must never be referenced from a client supplied filter. Allowing them would turn
 /// `filter=password~'a'` into a blind oracle that leaks hashes / session keys character by character.
-const HIDDEN_FILTER_COLUMNS: &[&str] = &["password", "passwordhash", "tokenkey", "remember_token"];
+const HIDDEN_FILTER_COLUMNS: &[&str] = &[
+    "password",
+    "password_hash",
+    "passwordhash",
+    "tokenkey",
+    "token_key",
+    "remember_token",
+    "reset_token",
+];
 
 /// SQL keywords that can never appear as a bare identifier in a filter (subqueries, DDL, DML, ...).
 const DENIED_FILTER_WORDS: &[&str] = &[
@@ -718,7 +792,11 @@ fn tokenize_filter(f: &str) -> Option<String> {
             }
             '=' => {
                 out.push("=".to_string());
-                i += 1;
+                if i + 1 < n && chars[i + 1] == '=' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
             }
             '!' => {
                 if i + 1 < n && chars[i + 1] == '=' {
@@ -967,13 +1045,9 @@ fn parse_relation_token(raw: &str) -> (String, Option<Vec<String>>) {
 }
 
 fn is_hidden_sensitive_column(name: &str) -> bool {
-    name.eq_ignore_ascii_case("password")
-        || name.eq_ignore_ascii_case("password_hash")
-        || name.eq_ignore_ascii_case("passwordHash")
-        || name.eq_ignore_ascii_case("tokenKey")
-        || name.eq_ignore_ascii_case("token_key")
-        || name.eq_ignore_ascii_case("remember_token")
-        || name.eq_ignore_ascii_case("reset_token")
+    HIDDEN_FILTER_COLUMNS
+        .iter()
+        .any(|h| name.eq_ignore_ascii_case(h))
 }
 
 pub async fn eager_load_relations(
@@ -983,6 +1057,27 @@ pub async fn eager_load_relations(
     records: &mut [Record],
     with_relations: Option<&[&str]>,
     relation_fields_map: Option<&std::collections::HashMap<String, Vec<String>>>,
+) -> Result<()> {
+    eager_load_relations_with_auth(
+        pool,
+        table_name,
+        auto_load_default,
+        records,
+        with_relations,
+        relation_fields_map,
+        None,
+    )
+    .await
+}
+
+pub async fn eager_load_relations_with_auth(
+    pool: &DbPool,
+    table_name: &str,
+    auto_load_default: bool,
+    records: &mut [Record],
+    with_relations: Option<&[&str]>,
+    relation_fields_map: Option<&std::collections::HashMap<String, Vec<String>>>,
+    auth: Option<&crate::core::auth::Claims>,
 ) -> Result<()> {
     if records.is_empty() {
         return Ok(());
@@ -1061,7 +1156,10 @@ pub async fn eager_load_relations(
             continue;
         }
 
-        let placeholders = vec!["?"; ids.len()].join(", ");
+        let target_col = super::db::get_collection_by_name_or_id(pool, &rel.target_table)
+            .await
+            .ok()
+            .flatten();
 
         let (cols_select, filter_fields) = if let Some(ref fields) = requested_fields {
             let target_meta = super::db::get_table_metadata(pool, &rel.target_table).await.ok();
@@ -1103,15 +1201,34 @@ pub async fn eager_load_relations(
             (default_str, None)
         };
 
-        let sql = format!(
-            "SELECT {} FROM `{}` WHERE `{}` IN ({});",
-            cols_select, rel.target_table, rel.target_pk, placeholders
-        );
-
-        let rows = pool.fetch_all(&sql, &ids).await.unwrap_or_default();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT {} FROM `{}` WHERE `{}` IN ({});",
+                cols_select, rel.target_table, rel.target_pk, placeholders
+            );
+            if let Ok(mut chunk_rows) = pool.fetch_all(&sql, chunk).await {
+                rows.append(&mut chunk_rows);
+            }
+        }
 
         let mut map: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
         for row in rows {
+            if let Some(ref tc) = target_col {
+                if let Some(row_obj) = row.as_object() {
+                    if crate::core::auth::check_permission(
+                        crate::core::auth::RecordAction::View,
+                        tc,
+                        auth,
+                        Some(row_obj),
+                    )
+                    .is_err()
+                    {
+                        continue;
+                    }
+                }
+            }
             let pk_val = json_get_str(&row, &rel.target_pk);
             let pk_val = if pk_val.is_empty() {
                 json_get_str(&row, "id")
@@ -1189,6 +1306,19 @@ pub async fn get_all_records_with_limit(
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> Result<Vec<Record>> {
+    get_all_records_with_limit_auth(pool, col, sort, filter, with_relations, limit, offset, None).await
+}
+
+pub async fn get_all_records_with_limit_auth(
+    pool: &DbPool,
+    col: &Collection,
+    sort: Option<&str>,
+    filter: Option<&str>,
+    with_relations: Option<&[&str]>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    auth: Option<&crate::core::auth::Claims>,
+) -> Result<Vec<Record>> {
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
     let (filter_sql, sort_sql) = build_filter_and_sort_sql(&meta, col, sort, filter)?;
 
@@ -1201,15 +1331,20 @@ pub async fn get_all_records_with_limit(
             }
         }
         None => {
+            let default_cap = crate::core::env::Env::get_int("MAX_ALL_RECORDS", 5000).clamp(1, 100_000);
             if let Some(off) = offset {
-                format!("LIMIT 5000 OFFSET {}", off)
+                format!("LIMIT {} OFFSET {}", default_cap, off)
             } else {
-                String::new()
+                format!("LIMIT {}", default_cap)
             }
         }
     };
 
-    let sql = format!("SELECT * FROM `{}` {} {} {};", col.name, filter_sql, sort_sql, limit_clause);
+    let cols_sql = build_select_columns(&meta);
+    let sql = format!(
+        "SELECT {} FROM `{}` {} {} {};",
+        cols_sql, col.name, filter_sql, sort_sql, limit_clause
+    );
     let rows = pool.fetch_all(&sql, &[]).await?;
 
     let mut items = Vec::with_capacity(rows.len());
@@ -1217,7 +1352,7 @@ pub async fn get_all_records_with_limit(
         items.push(json_row_into_record(row, col, &meta)?);
     }
 
-    let _ = eager_load_relations(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref()).await;
+    let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
 
     Ok(items)
 }
@@ -1242,8 +1377,21 @@ pub async fn list_records_with(
     filter: Option<&str>,
     with_relations: Option<&[&str]>,
 ) -> Result<PaginatedRecords> {
+    list_records_with_auth(pool, col, page, per_page, sort, filter, with_relations, None).await
+}
+
+pub async fn list_records_with_auth(
+    pool: &DbPool,
+    col: &Collection,
+    page: i64,
+    per_page: i64,
+    sort: Option<&str>,
+    filter: Option<&str>,
+    with_relations: Option<&[&str]>,
+    auth: Option<&crate::core::auth::Claims>,
+) -> Result<PaginatedRecords> {
     if per_page <= 0 {
-        let items = get_all_records_with(pool, col, sort, filter, with_relations).await?;
+        let items = get_all_records_with_limit_auth(pool, col, sort, filter, with_relations, Some(5000), None, auth).await?;
         let total_items = items.len() as i64;
         return Ok(PaginatedRecords {
             page: 1,
@@ -1254,11 +1402,13 @@ pub async fn list_records_with(
         });
     }
 
-    let page = if page < 1 { 1 } else { page };
-    let offset = (page - 1) * per_page;
+    let page = page.max(1);
+    let per_page = per_page.clamp(1, 5000);
+    let offset = page.saturating_sub(1).saturating_mul(per_page);
 
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
     let (filter_sql, sort_sql) = build_filter_and_sort_sql(&meta, col, sort, filter)?;
+    let cols_sql = build_select_columns(&meta);
 
     // Execute COUNT(*) and SELECT items concurrently in parallel to halve pagination latency
     let count_sql = format!(
@@ -1266,8 +1416,8 @@ pub async fn list_records_with(
         col.name, filter_sql
     );
     let sql = format!(
-        "SELECT * FROM `{}` {} {} LIMIT ? OFFSET ?;",
-        col.name, filter_sql, sort_sql
+        "SELECT {} FROM `{}` {} {} LIMIT ? OFFSET ?;",
+        cols_sql, col.name, filter_sql, sort_sql
     );
     let bind_params = [Val::Int(per_page), Val::Int(offset)];
 
@@ -1279,10 +1429,10 @@ pub async fn list_records_with(
     let total_row = total_row_res?;
     let rows = rows_res?;
     let total_items = json_get_i64(&total_row, "total");
-    let total_pages = if total_items == 0 {
+    let total_pages = if total_items <= 0 {
         1
     } else {
-        (total_items + per_page - 1) / per_page
+        total_items.saturating_add(per_page - 1) / per_page
     };
 
     let mut items = Vec::with_capacity(rows.len());
@@ -1290,7 +1440,7 @@ pub async fn list_records_with(
         items.push(json_row_into_record(row, col, &meta)?);
     }
 
-    let _ = eager_load_relations(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref()).await;
+    let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
 
     Ok(PaginatedRecords {
         page,
@@ -1340,18 +1490,17 @@ fn json_row_into_record(row: Value, col: &Collection, meta: &TableMetadata) -> R
                 }
 
                 let name = canonical_field_name(&raw_name, col);
+                let schema_field = col.schema.iter().find(|f| f.name == name);
 
                 let is_bool_field = name == "verified"
                     || name == "emailVisibility"
-                    || col
-                        .schema
-                        .iter()
-                        .any(|f| f.name == name && f.field_type == FieldType::Bool);
+                    || schema_field
+                        .map(|f| f.field_type == FieldType::Bool)
+                        .unwrap_or(false);
 
-                let is_json_field = col
-                    .schema
-                    .iter()
-                    .any(|f| f.name == name && f.field_type == FieldType::Json);
+                let is_json_field = schema_field
+                    .map(|f| f.field_type == FieldType::Json)
+                    .unwrap_or(false);
 
                 let val: Value = if is_bool_field {
                     match raw_val {
@@ -1424,14 +1573,18 @@ pub async fn delete_records_batch(
         return Ok(0);
     }
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
-    let placeholders = vec!["?"; ids.len()].join(", ");
-    let params: Vec<Val> = ids.iter().map(|id| pk_to_val(id, &meta)).collect();
-    let sql = format!(
-        "DELETE FROM `{}` WHERE `{}` IN ({});",
-        col.name, meta.pk_column, placeholders
-    );
-    let (rows_affected, _) = pool.execute(&sql, &params).await?;
-    Ok(rows_affected)
+    let mut total_deleted = 0u64;
+    for chunk in ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let params: Vec<Val> = chunk.iter().map(|id| pk_to_val(id, &meta)).collect();
+        let sql = format!(
+            "DELETE FROM `{}` WHERE `{}` IN ({});",
+            col.name, meta.pk_column, placeholders
+        );
+        let (rows_affected, _) = pool.execute(&sql, &params).await?;
+        total_deleted += rows_affected;
+    }
+    Ok(total_deleted)
 }
 
 /// Filter record fields in-place when `?fields=id,name` or `?select=id,name` is requested.

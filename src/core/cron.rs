@@ -188,6 +188,59 @@ pub fn is_cron_due(schedule: &str, dt: &DateTime<Utc>) -> bool {
     min_matches && hour_matches && day_matches && month_matches && dow_matches
 }
 
+/// Validate a single cron field token against `[min, max]`.
+fn validate_cron_field(field: &str, min: u32, max: u32) -> bool {
+    if field.is_empty() {
+        return false;
+    }
+    for part in field.split(',') {
+        if part == "*" {
+            continue;
+        }
+        if let Some((range_part, step_str)) = part.split_once('/') {
+            let Ok(step) = step_str.parse::<u32>() else {
+                return false;
+            };
+            if step == 0 {
+                return false;
+            }
+            if range_part == "*" {
+                continue;
+            }
+            if let Some((s_str, e_str)) = range_part.split_once('-') {
+                let (Ok(s), Ok(e)) = (s_str.parse::<u32>(), e_str.parse::<u32>()) else {
+                    return false;
+                };
+                if s < min || e > max || s > e {
+                    return false;
+                }
+            } else {
+                let Ok(s) = range_part.parse::<u32>() else {
+                    return false;
+                };
+                if s < min || s > max {
+                    return false;
+                }
+            }
+        } else if let Some((s_str, e_str)) = part.split_once('-') {
+            let (Ok(s), Ok(e)) = (s_str.parse::<u32>(), e_str.parse::<u32>()) else {
+                return false;
+            };
+            if s < min || e > max || s > e {
+                return false;
+            }
+        } else {
+            let Ok(n) = part.parse::<u32>() else {
+                return false;
+            };
+            if n < min || n > max {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Validate that a cron schedule expression is properly formatted.
 pub fn validate_cron_schedule(schedule: &str) -> Result<String> {
     let normalized = normalize_cron_alias(schedule);
@@ -199,9 +252,14 @@ pub fn validate_cron_schedule(schedule: &str) -> Result<String> {
         ));
     }
 
-    // Test a dummy datetime
-    let test_dt = Utc::now();
-    let _ = is_cron_due(&normalized, &test_dt);
+    if !validate_cron_field(parts[0], 0, 59)
+        || !validate_cron_field(parts[1], 0, 23)
+        || !validate_cron_field(parts[2], 1, 31)
+        || !validate_cron_field(parts[3], 1, 12)
+        || !validate_cron_field(parts[4], 0, 7)
+    {
+        return Err(anyhow!("Invalid cron field values in '{}'", schedule));
+    }
 
     Ok(normalized)
 }
@@ -220,9 +278,20 @@ pub fn next_cron_run(schedule: &str, from: DateTime<Utc>) -> Option<DateTime<Utc
         .with_second(0)?
         .with_nanosecond(0)?;
 
-    // Scan up to 525,600 minutes (1 year)
+    // Scan up to 525,600 minutes (1 year) without re-allocating/re-splitting per minute
     for _ in 0..525_600 {
-        if is_cron_due(&normalized, &current) {
+        let min = current.minute();
+        let hour = current.hour();
+        let day = current.day();
+        let month = current.month();
+        let weekday = current.weekday().num_days_from_sunday();
+        let matches = field_matches(parts[0], min, 0, 59)
+            && field_matches(parts[1], hour, 0, 23)
+            && field_matches(parts[2], day, 1, 31)
+            && field_matches(parts[3], month, 1, 12)
+            && (field_matches(parts[4], weekday, 0, 6)
+                || (weekday == 0 && field_matches(parts[4], 7, 0, 7)));
+        if matches {
             return Some(current);
         }
         current = current + chrono::Duration::minutes(1);
@@ -299,15 +368,24 @@ pub async fn delete_cron_job(pool: &DbPool, id: &str) -> Result<bool> {
 
 // ================= EXECUTION ENGINE =================
 
+static CRON_JOBS_MUTEX: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+static CRON_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::limited(3))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
+
 /// Execute a cron job immediately (either SQL query or HTTP API call).
 pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecutionResult> {
-    let mut jobs = get_cron_jobs(pool).await?;
-    let job_idx = jobs
-        .iter()
-        .position(|j| j.id == job_id)
+    let jobs = get_cron_jobs(pool).await?;
+    let job = jobs
+        .into_iter()
+        .find(|j| j.id == job_id)
         .ok_or_else(|| anyhow!("Cron job with ID '{}' not found", job_id))?;
-
-    let job = jobs[job_idx].clone();
     let start_time = Instant::now();
     let run_at = Utc::now().to_rfc3339();
 
@@ -372,13 +450,9 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
                 };
 
                 let method_str = job.http_method.as_deref().unwrap_or("GET").to_uppercase();
-                let client = reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(60))
-                    .redirect(reqwest::redirect::Policy::limited(3))
-                    .build();
-
-                match client {
-                    Ok(client) => {
+                let client = &*CRON_HTTP_CLIENT;
+                {
+                    {
                         let method = match method_str.as_str() {
                             "POST" => reqwest::Method::POST,
                             "PUT" => reqwest::Method::PUT,
@@ -440,10 +514,6 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
                             }
                         }
                     }
-                    Err(e) => {
-                        status = "failed".to_string();
-                        error_msg = Some(format!("Failed to build HTTP client: {}", e));
-                    }
                 }
             }
         }
@@ -455,16 +525,21 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
 
     let duration_ms = start_time.elapsed().as_millis() as u64;
 
-    // Update job runtime metadata
-    jobs[job_idx].last_run_at = Some(run_at);
-    jobs[job_idx].last_status = Some(status.clone());
-    jobs[job_idx].last_duration_ms = Some(duration_ms);
-    jobs[job_idx].last_result = result_msg.clone();
-    jobs[job_idx].last_error = error_msg.clone();
-    jobs[job_idx].updated_at = Utc::now().to_rfc3339();
-
-    // Persist changes
-    let _ = save_cron_jobs(pool, &jobs).await;
+    // Re-read inside mutex so concurrent cron jobs or admin CRUD edits don't overwrite each other
+    {
+        let _guard = CRON_JOBS_MUTEX.lock().await;
+        if let Ok(mut fresh_jobs) = get_cron_jobs(pool).await {
+            if let Some(target) = fresh_jobs.iter_mut().find(|j| j.id == job.id) {
+                target.last_run_at = Some(run_at);
+                target.last_status = Some(status.clone());
+                target.last_duration_ms = Some(duration_ms);
+                target.last_result = result_msg.clone();
+                target.last_error = error_msg.clone();
+                target.updated_at = Utc::now().to_rfc3339();
+                let _ = save_cron_jobs(pool, &fresh_jobs).await;
+            }
+        }
+    }
 
     Ok(CronExecutionResult {
         job_id: job.id,

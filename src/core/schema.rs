@@ -235,3 +235,61 @@ pub fn generate_id() -> String {
     let raw = Uuid::new_v4().simple().to_string();
     raw[..15].to_string()
 }
+
+/// Validates a SQL table or column identifier (ASCII letter/`_` start, alphanumeric/`_`, 1..=128 chars).
+pub fn is_safe_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if s.len() > 128 || !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Validates a user-supplied SQL column type (e.g., `VARCHAR(255)`, `DECIMAL(10, 2)`, `DOUBLE PRECISION`).
+pub fn is_safe_sql_type(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return false;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    // Split optional trailing UNSIGNED
+    let core = upper.strip_suffix(" UNSIGNED").unwrap_or(&upper).trim();
+    if let Some(paren_start) = core.find('(') {
+        if !core.ends_with(')') {
+            return false;
+        }
+        let base = core[..paren_start].trim();
+        let args = &core[paren_start + 1..core.len() - 1];
+        if base.is_empty()
+            || !base
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == ' ')
+        {
+            return false;
+        }
+        let mut parts = args.split(',');
+        let Some(p1) = parts.next() else {
+            return false;
+        };
+        let p1 = p1.trim();
+        if p1.is_empty() || p1.len() > 6 || !p1.chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        if let Some(p2) = parts.next() {
+            let p2 = p2.trim();
+            if p2.is_empty() || p2.len() > 6 || !p2.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+        }
+        if parts.next().is_some() {
+            return false;
+        }
+        true
+    } else {
+        core.chars()
+            .all(|c| c.is_ascii_alphabetic() || c == ' ')
+    }
+}

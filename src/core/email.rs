@@ -309,7 +309,10 @@ pub async fn send_email(
     send_email_with_config(&config, to, subject, html_body).await
 }
 
-/// Fire-and-forget email sending in a background task (won't block caller HTTP requests).
+static EMAIL_SEMAPHORE: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(16));
+
+/// Fire-and-forget email sending in a background task (bounded concurrency to avoid socket exhaustion).
 pub fn spawn_send_email(
     pool: DbPool,
     to: String,
@@ -317,10 +320,29 @@ pub fn spawn_send_email(
     html_body: String,
 ) {
     tokio::spawn(async move {
+        let Ok(_permit) = EMAIL_SEMAPHORE.acquire().await else {
+            return;
+        };
         if let Err(e) = send_email(&pool, &to, &subject, &html_body).await {
             error!("Failed to send background email to {}: {}", to, e);
         }
     });
+}
+
+/// Escape HTML special characters for safe interpolation into HTML email templates.
+pub fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 // ============================================================================
@@ -454,9 +476,9 @@ pub fn render_html_layout(title: &str, body_content: &str, app_name: &str, app_u
   </div>
 </body>
 </html>"#,
-        title = title,
-        app_name = app_name,
-        app_url = app_url,
+        title = escape_html(title),
+        app_name = escape_html(app_name),
+        app_url = escape_html(app_url),
         body_content = body_content,
         year = year
     )
@@ -641,7 +663,7 @@ pub fn render_welcome_email(
         (def.subject, def.body)
     };
 
-    let pairs = [
+    let pairs_subj = [
         ("{name}", display_name),
         ("{email}", email),
         ("{collection}", collection),
@@ -649,9 +671,22 @@ pub fn render_welcome_email(
         ("{appUrl}", app_url),
         ("{date}", &now),
     ];
+    let esc_name = escape_html(display_name);
+    let esc_email = escape_html(email);
+    let esc_collection = escape_html(collection);
+    let esc_app_name = escape_html(app_name);
+    let esc_app_url = escape_html(app_url);
+    let pairs_html = [
+        ("{name}", esc_name.as_str()),
+        ("{email}", esc_email.as_str()),
+        ("{collection}", esc_collection.as_str()),
+        ("{appName}", esc_app_name.as_str()),
+        ("{appUrl}", esc_app_url.as_str()),
+        ("{date}", &now),
+    ];
 
-    let subject = replace_placeholders(&raw_subj, &pairs);
-    let body = replace_placeholders(&raw_body, &pairs);
+    let subject = replace_placeholders(&raw_subj, &pairs_subj);
+    let body = replace_placeholders(&raw_body, &pairs_html);
 
     let html = if body.contains("<!DOCTYPE") || body.contains("<html") {
         body
@@ -684,16 +719,27 @@ pub fn render_forgot_password_email(
         (def.subject, def.body)
     };
 
-    let pairs = [
+    let pairs_subj = [
         ("{email}", email),
         ("{token}", reset_token),
         ("{appName}", app_name),
         ("{appUrl}", app_url),
         ("{date}", &now),
     ];
+    let esc_email = escape_html(email);
+    let esc_token = escape_html(reset_token);
+    let esc_app_name = escape_html(app_name);
+    let esc_app_url = escape_html(app_url);
+    let pairs_html = [
+        ("{email}", esc_email.as_str()),
+        ("{token}", esc_token.as_str()),
+        ("{appName}", esc_app_name.as_str()),
+        ("{appUrl}", esc_app_url.as_str()),
+        ("{date}", &now),
+    ];
 
-    let subject = replace_placeholders(&raw_subj, &pairs);
-    let body = replace_placeholders(&raw_body, &pairs);
+    let subject = replace_placeholders(&raw_subj, &pairs_subj);
+    let body = replace_placeholders(&raw_body, &pairs_html);
 
     let html = if body.contains("<!DOCTYPE") || body.contains("<html") {
         body
@@ -804,8 +850,8 @@ pub fn render_test_email(
 </div>
 
 <p>Your application is now configured to send emails for registration, password recovery, and security alerts.</p>"#,
-        app_name = app_name,
-        to = to,
+        app_name = escape_html(app_name),
+        to = escape_html(to),
         time = time
     );
 

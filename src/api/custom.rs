@@ -382,16 +382,16 @@ pub fn compile_custom_sql(
         if !in_single && !in_double && !in_backtick {
             // 1. Check `@request.auth.id`, `@request.auth.email`, `@request.auth.role`, `@last_insert_id`, `@last_id`
             if b == b'@' {
-                let rest = &sql[i..];
-                let matched_token = if rest.len() >= 16 && rest[..16].eq_ignore_ascii_case("@request.auth.id") {
+                let rest = &bytes[i..];
+                let matched_token = if rest.len() >= 16 && rest[..16].eq_ignore_ascii_case(b"@request.auth.id") {
                     Some((16, "request.auth.id"))
-                } else if rest.len() >= 19 && rest[..19].eq_ignore_ascii_case("@request.auth.email") {
+                } else if rest.len() >= 19 && rest[..19].eq_ignore_ascii_case(b"@request.auth.email") {
                     Some((19, "request.auth.email"))
-                } else if rest.len() >= 18 && rest[..18].eq_ignore_ascii_case("@request.auth.role") {
+                } else if rest.len() >= 18 && rest[..18].eq_ignore_ascii_case(b"@request.auth.role") {
                     Some((18, "request.auth.role"))
-                } else if rest.len() >= 15 && rest[..15].eq_ignore_ascii_case("@last_insert_id") {
+                } else if rest.len() >= 15 && rest[..15].eq_ignore_ascii_case(b"@last_insert_id") {
                     Some((15, "last_insert_id"))
-                } else if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case("@last_id") {
+                } else if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"@last_id") {
                     Some((8, "last_id"))
                 } else {
                     None
@@ -605,13 +605,9 @@ pub async fn run_override_endpoint_request(
     let headers = req.headers().clone();
     let query_str = req.uri().query().unwrap_or("");
     let mut query_params: HashMap<String, String> = HashMap::new();
-    for pair in query_str.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if !k.is_empty() {
-                query_params.insert(k.to_string(), v.to_string());
-            }
-        } else if !pair.is_empty() {
-            query_params.insert(pair.to_string(), String::new());
+    for (k, v) in url_form_decode(query_str) {
+        if !k.is_empty() {
+            query_params.insert(k, v);
         }
     }
     for (k, v) in path_params {
@@ -694,6 +690,52 @@ pub fn resolve_pagination_params(
     Some((page, per_page))
 }
 
+pub fn url_form_decode_component(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (
+                    (bytes[i + 1] as char).to_digit(16),
+                    (bytes[i + 2] as char).to_digit(16),
+                ) {
+                    out.push(((hi << 4) | lo) as u8);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn url_form_decode(query: &str) -> Vec<(String, String)> {
+    let mut res = Vec::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = pair.split_once('=') {
+            res.push((url_form_decode_component(k), url_form_decode_component(v)));
+        } else {
+            res.push((url_form_decode_component(pair), String::new()));
+        }
+    }
+    res
+}
+
 pub fn strip_trailing_limit_offset(sql: &str) -> String {
     let trimmed = sql.trim().trim_end_matches(';').trim();
     // Strip trailing `LIMIT <expr> [OFFSET <expr>]` or `LIMIT <expr>, <expr>` at depth 0
@@ -715,15 +757,13 @@ pub fn strip_trailing_limit_offset(sql: &str) -> String {
                 depth += 1;
             } else if b == b')' && depth > 0 {
                 depth -= 1;
-            } else if depth == 0 && i + 5 <= bytes.len() {
-                let slice = &trimmed[i..];
-                if slice.len() >= 5
-                    && slice[..5].eq_ignore_ascii_case("limit")
-                    && (i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b')')
-                    && (i + 5 == bytes.len() || bytes[i + 5].is_ascii_whitespace())
-                {
-                    last_limit_idx = Some(i);
-                }
+            } else if depth == 0
+                && i + 5 <= bytes.len()
+                && bytes[i..i + 5].eq_ignore_ascii_case(b"limit")
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b')')
+                && (i + 5 == bytes.len() || bytes[i + 5].is_ascii_whitespace())
+            {
+                last_limit_idx = Some(i);
             }
         }
         i += 1;
@@ -1002,12 +1042,35 @@ async fn execute_custom_endpoint_inner(
             return Ok(Json(first));
         }
 
-        let effective_sql = if pagination_ctx.is_none() {
-            apply_unpaginated_row_cap(&compiled_sql, MAX_UNPAGINATED_CUSTOM_ROWS)
-        } else {
-            compiled_sql.clone()
-        };
+        if let Some((page, per_page)) = pagination_ctx {
+            let (rows_res, total_opt) = tokio::join!(
+                state.db.fetch_all(&compiled_sql, &binds),
+                count_paginated_select(
+                    &state,
+                    &statements[0],
+                    &named_params,
+                    &positional_params,
+                    auth.as_ref(),
+                )
+            );
+            let rows = rows_res.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "code": 400, "message": format!("SQL error: {}", e) })),
+                )
+            })?;
+            let total_items = total_opt.unwrap_or(rows.len() as i64);
+            let total_pages = ((total_items + per_page - 1) / per_page).max(1);
+            return Ok(Json(json!({
+                "page": page,
+                "perPage": per_page,
+                "totalItems": total_items,
+                "totalPages": total_pages,
+                "items": rows
+            })));
+        }
 
+        let effective_sql = apply_unpaginated_row_cap(&compiled_sql, MAX_UNPAGINATED_CUSTOM_ROWS);
         let rows = state
             .db
             .fetch_all(&effective_sql, &binds)
@@ -1018,26 +1081,6 @@ async fn execute_custom_endpoint_inner(
                     Json(json!({ "code": 400, "message": format!("SQL error: {}", e) })),
                 )
             })?;
-
-        if let Some((page, per_page)) = pagination_ctx {
-            let total_items = count_paginated_select(
-                &state,
-                &statements[0],
-                &named_params,
-                &positional_params,
-                auth.as_ref(),
-            )
-            .await
-            .unwrap_or(rows.len() as i64);
-            let total_pages = ((total_items + per_page - 1) / per_page).max(1);
-            return Ok(Json(json!({
-                "page": page,
-                "perPage": per_page,
-                "totalItems": total_items,
-                "totalPages": total_pages,
-                "items": rows
-            })));
-        }
 
         Ok(Json(json!({
             "items": rows,
@@ -1211,15 +1254,33 @@ async fn handle_atomic_transfer(
         ));
     }
 
+    let is_numeric_field = col
+        .schema
+        .iter()
+        .find(|f| f.name == payload.field)
+        .map(|f| f.field_type == crate::core::schema::FieldType::Number)
+        .unwrap_or(false);
+    if !is_numeric_field {
+        let _ = tx.rollback().await;
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": format!("Field '{}' is not a numeric field.", payload.field) })),
+        ));
+    }
+
     let deduct_sql = format!(
-        "UPDATE `{}` SET `{}` = `{}` - ? WHERE `id` = ?;",
-        payload.collection, payload.field, payload.field
+        "UPDATE `{}` SET `{}` = `{}` - ? WHERE `id` = ? AND `{}` >= ?;",
+        col.name, payload.field, payload.field, payload.field
     );
     let (deducted, _) = tx
         .execute(
             &state.db,
             &deduct_sql,
-            &[Val::from(payload.amount), Val::from(&payload.from_id)],
+            &[
+                Val::from(payload.amount),
+                Val::from(&payload.from_id),
+                Val::from(payload.amount),
+            ],
         )
         .await
         .map_err(|e| {
@@ -1232,14 +1293,14 @@ async fn handle_atomic_transfer(
     if deducted == 0 {
         let _ = tx.rollback().await;
         return Err((
-            StatusCode::NOT_FOUND,
-            Json(json!({ "code": 404, "message": "Source record not found." })),
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": format!("Insufficient '{}' or source record not found.", payload.field) })),
         ));
     }
 
     let credit_sql = format!(
         "UPDATE `{}` SET `{}` = `{}` + ? WHERE `id` = ?;",
-        payload.collection, payload.field, payload.field
+        col.name, payload.field, payload.field
     );
     let (credited, _) = tx
         .execute(

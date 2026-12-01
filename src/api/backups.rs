@@ -11,13 +11,14 @@ use serde_json::json;
 use std::io::Read;
 use std::path::{Path as StdPath, PathBuf};
 use tokio::fs::File;
+use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio_util::io::ReaderStream;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::core::app::AppState;
 use crate::core::auth::require_admin;
-use crate::core::db::list_collections;
+use crate::core::db::{get_table_metadata, list_collections, Val};
 use crate::core::env::Env;
 
 type ApiError = (StatusCode, Json<serde_json::Value>);
@@ -179,7 +180,12 @@ pub async fn list_backups(
                     .and_then(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339().into())
                     .unwrap_or_else(|| Utc::now().to_rfc3339());
 
-                let (is_zip, has_storage, storage_files) = inspect_backup_file(&path);
+                let inspect_path = path.clone();
+                let (is_zip, has_storage, storage_files) = tokio::task::spawn_blocking(move || {
+                    inspect_backup_file(&inspect_path)
+                })
+                .await
+                .unwrap_or((false, false, 0));
 
                 backups.push(BackupInfo {
                     key: file_name,
@@ -218,12 +224,13 @@ pub async fn create_backup(
     }
 
     let timestamp = Utc::now().format("%Y%m%d_%H%M%S");
-    let zip_filename = format!("padi_backup_{}.zip", timestamp);
+    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let zip_filename = format!("padi_backup_{}_{}.zip", timestamp, suffix);
     let backup_path = backup_dir.join(&zip_filename);
 
     // 1. Prepare database snapshot cleanly
-    let temp_db_path = backup_dir.join(format!("temp_snapshot_{}.db", timestamp));
-    let temp_json_path = backup_dir.join(format!("temp_snapshot_{}.json", timestamp));
+    let temp_db_path = backup_dir.join(format!("temp_snapshot_{}_{}.db", timestamp, suffix));
+    let temp_json_path = backup_dir.join(format!("temp_snapshot_{}_{}.json", timestamp, suffix));
 
     let is_sqlite = state.db.is_sqlite();
     if is_sqlite {
@@ -256,25 +263,121 @@ pub async fn create_backup(
                 })?;
         }
     } else {
-        // Logical JSON snapshot for MySQL / MariaDB / PostgreSQL
+        // Streamed logical JSON snapshot for MySQL / MariaDB / PostgreSQL (bounded RAM)
         let collections = list_collections(&state.db).await.unwrap_or_default();
-        let mut records_by_col = serde_json::Map::new();
-        for col in &collections {
-            let rows = state
-                .db
-                .fetch_all(&format!("SELECT * FROM `{}`", col.name), &[])
+        let file = File::create(&temp_json_path).await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+            )
+        })?;
+        let mut writer = BufWriter::new(file);
+
+        let driver_json = serde_json::to_string(state.db.driver_name()).unwrap_or_else(|_| "\"unknown\"".to_string());
+        let created_json = serde_json::to_string(&Utc::now().to_rfc3339()).unwrap_or_else(|_| "\"\"".to_string());
+        let collections_json = serde_json::to_string(&collections).unwrap_or_else(|_| "[]".to_string());
+
+        let header = format!(
+            "{{\"driver\":{},\"created\":{},\"collections\":{},\"data\":{{",
+            driver_json, created_json, collections_json
+        );
+        writer.write_all(header.as_bytes()).await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+            )
+        })?;
+
+        const CHUNK_SIZE: usize = 1000;
+        for (col_idx, col) in collections.iter().enumerate() {
+            if col_idx > 0 {
+                writer.write_all(b",").await.map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+                    )
+                })?;
+            }
+            let col_key = serde_json::to_string(&col.name).unwrap_or_else(|_| "\"\"".to_string());
+            writer
+                .write_all(format!("{}:[", col_key).as_bytes())
                 .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+                    )
+                })?;
+
+            let meta_opt = get_table_metadata(&state.db, &col.name).await.ok();
+            let cols_sql = meta_opt
+                .as_ref()
+                .filter(|m| !m.columns.is_empty())
+                .map(|m| {
+                    m.columns
+                        .iter()
+                        .map(|c| format!("`{}`", c.name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_else(|| "*".to_string());
+            let order_sql = meta_opt
+                .as_ref()
+                .map(|m| format!("ORDER BY `{}` ASC", m.pk_column))
                 .unwrap_or_default();
-            records_by_col.insert(col.name.clone(), json!(rows));
+
+            let mut offset: usize = 0;
+            let mut first_row = true;
+            loop {
+                let sql = format!(
+                    "SELECT {} FROM `{}` {} LIMIT ? OFFSET ?",
+                    cols_sql, col.name, order_sql
+                );
+                let binds = [Val::Int(CHUNK_SIZE as i64), Val::Int(offset as i64)];
+                let rows = state.db.fetch_all(&sql, &binds).await.unwrap_or_default();
+                let fetched = rows.len();
+                if fetched == 0 {
+                    break;
+                }
+                for row in rows {
+                    if !first_row {
+                        writer.write_all(b",").await.map_err(|e| {
+                            (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+                            )
+                        })?;
+                    }
+                    first_row = false;
+                    let row_bytes = serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec());
+                    writer.write_all(&row_bytes).await.map_err(|e| {
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+                        )
+                    })?;
+                }
+                if fetched < CHUNK_SIZE {
+                    break;
+                }
+                offset += CHUNK_SIZE;
+            }
+
+            writer.write_all(b"]").await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+                )
+            })?;
         }
-        let snapshot = json!({
-            "driver": state.db.driver_name(),
-            "created": Utc::now().to_rfc3339(),
-            "collections": collections,
-            "data": records_by_col,
-        });
-        let bytes = serde_json::to_vec_pretty(&snapshot).unwrap_or_default();
-        tokio::fs::write(&temp_json_path, bytes).await.map_err(|e| {
+
+        writer.write_all(b"}}").await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+            )
+        })?;
+        writer.flush().await.map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
@@ -424,42 +527,99 @@ pub async fn upload_backup(
                 Json(json!({ "code": 400, "message": "Only .zip, .db, or .json backup files can be uploaded." })),
             ));
         }
+        validate_backup_name(&safe_name)?;
 
         let target_path = backup_dir.join(&safe_name);
-        let data = field.bytes().await.map_err(|e| {
+        let tmp_path = backup_dir.join(format!(".upload_{}_{}", uuid::Uuid::new_v4().simple(), safe_name));
+        let max_bytes = max_upload_bytes();
+        let mut out_file = tokio::fs::File::create(&tmp_path).await.map_err(|e| {
             (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "code": 400, "message": format!("Failed to read backup payload: {}", e) })),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Failed to create backup temp file: {}", e) })),
             )
         })?;
 
-        if data.len() > max_upload_bytes() {
+        use tokio::io::AsyncWriteExt;
+        let mut total_size: usize = 0;
+        let mut head_buf: Vec<u8> = Vec::with_capacity(32);
+        let mut field = field;
+        loop {
+            match field.chunk().await {
+                Ok(Some(chunk)) => {
+                    total_size = total_size.saturating_add(chunk.len());
+                    if total_size > max_bytes {
+                        drop(out_file);
+                        let _ = tokio::fs::remove_file(&tmp_path).await;
+                        return Err((
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            Json(json!({ "code": 413, "message": "Backup file is too large." })),
+                        ));
+                    }
+                    if head_buf.len() < 32 {
+                        let need = 32 - head_buf.len();
+                        head_buf.extend_from_slice(&chunk[..chunk.len().min(need)]);
+                    }
+                    if let Err(e) = out_file.write_all(&chunk).await {
+                        drop(out_file);
+                        let _ = tokio::fs::remove_file(&tmp_path).await;
+                        return Err((
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "code": 500, "message": format!("Failed to write backup: {}", e) })),
+                        ));
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    drop(out_file);
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "code": 400, "message": format!("Failed to read backup payload: {}", e) })),
+                    ));
+                }
+            }
+        }
+        if let Err(e) = out_file.flush().await {
+            drop(out_file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             return Err((
-                StatusCode::PAYLOAD_TOO_LARGE,
-                Json(json!({ "code": 413, "message": "Backup file is too large." })),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Failed to flush backup: {}", e) })),
             ));
         }
-        // Validate magic bytes so arbitrary files cannot be planted in the backup directory.
+        drop(out_file);
+
+        // Validate magic bytes / JSON off the async executor
         let magic_ok = if safe_name.ends_with(".zip") {
-            data.starts_with(b"PK\x03\x04")
+            head_buf.starts_with(b"PK\x03\x04")
         } else if safe_name.ends_with(".db") {
-            data.starts_with(b"SQLite format 3\0")
+            head_buf.starts_with(b"SQLite format 3\0")
         } else {
-            serde_json::from_slice::<serde_json::Value>(&data).is_ok()
+            let check_path = tmp_path.clone();
+            tokio::task::spawn_blocking(move || {
+                std::fs::File::open(&check_path)
+                    .ok()
+                    .and_then(|f| serde_json::from_reader::<_, serde_json::Value>(std::io::BufReader::new(f)).ok())
+                    .is_some()
+            })
+            .await
+            .unwrap_or(false)
         };
         if !magic_ok {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "code": 400, "message": "File content does not match its extension." })),
             ));
         }
-        saved_size = data.len() as u64;
-        tokio::fs::write(&target_path, &data).await.map_err(|e| {
-            (
+        saved_size = total_size as u64;
+        if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "code": 500, "message": format!("Failed to save backup: {}", e) })),
-            )
-        })?;
+            ));
+        }
 
         saved_filename = Some(safe_name);
         break;
@@ -473,7 +633,12 @@ pub async fn upload_backup(
     })?;
 
     let backup_path = backup_dir.join(&filename);
-    let (is_zip, has_storage, storage_files) = inspect_backup_file(&backup_path);
+    let inspect_path = backup_path.clone();
+    let (is_zip, has_storage, storage_files) = tokio::task::spawn_blocking(move || {
+        inspect_backup_file(&inspect_path)
+    })
+    .await
+    .unwrap_or((false, false, 0));
 
     Ok((
         StatusCode::CREATED,
@@ -498,7 +663,7 @@ pub async fn download_backup(
     validate_backup_name(&filename)?;
 
     let backup_path = get_backups_dir(&state.data_dir).join(&filename);
-    if !backup_path.exists() {
+    if !tokio::fs::try_exists(&backup_path).await.unwrap_or(false) {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({ "code": 404, "message": "Backup file not found." })),
@@ -550,7 +715,7 @@ pub async fn delete_backup(
     validate_backup_name(&filename)?;
 
     let backup_path = get_backups_dir(&state.data_dir).join(&filename);
-    if !backup_path.exists() {
+    if !tokio::fs::try_exists(&backup_path).await.unwrap_or(false) {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({ "code": 404, "message": "Backup file not found." })),
@@ -577,7 +742,7 @@ pub async fn restore_backup(
     validate_backup_name(&filename)?;
 
     let backup_path = get_backups_dir(&state.data_dir).join(&filename);
-    if !backup_path.exists() {
+    if !tokio::fs::try_exists(&backup_path).await.unwrap_or(false) {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({ "code": 404, "message": "Backup file not found." })),
@@ -586,6 +751,9 @@ pub async fn restore_backup(
 
     // 1. If Unified .ZIP Backup: Extract data.db + physical storage/ files
     if filename.ends_with(".zip") {
+        if state.db.is_sqlite() {
+            let _ = state.db.execute("PRAGMA wal_checkpoint(TRUNCATE);", &[]).await;
+        }
         let b_path = backup_path.clone();
         let d_dir = state.data_dir.clone();
         let s_dir = state.storage_dir.clone();
@@ -730,10 +898,17 @@ pub async fn restore_backup(
             .db
             .execute("PRAGMA wal_checkpoint(TRUNCATE);", &[])
             .await;
+        return Ok(Json(json!({
+            "success": true,
+            "message": format!("Database restored successfully from backup {}", filename)
+        })));
     }
 
-    Ok(Json(json!({
-        "success": true,
-        "message": format!("Database restored successfully from backup {}", filename)
-    })))
+    Err((
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "code": 400,
+            "message": "Unsupported backup format for restore on this database driver."
+        })),
+    ))
 }

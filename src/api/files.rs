@@ -8,12 +8,16 @@ use axum::{
 use mime_guess::from_path;
 use serde_json::json;
 use tokio::fs::File;
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use crate::core::app::AppState;
-use crate::core::auth::{authenticate_with_query_token, check_permission, RecordAction};
-use crate::core::db::get_collection_by_name_or_id;
+use crate::core::auth::{
+    authenticate_with_query_token, check_permission, evaluate_rule_expression, require_admin,
+    Claims, RecordAction,
+};
+use crate::core::db::{get_collection_by_name_or_id, get_system_settings};
 use crate::core::env::Env;
 use crate::core::realtime::RealtimeMessage;
 use crate::core::record::{get_record, update_record};
@@ -40,13 +44,74 @@ fn internal(context: &str, e: impl std::fmt::Display) -> ApiError {
 
 /// A path segment may only contain `[A-Za-z0-9._-]`, never starts with `.`, and has no `..`.
 /// This rejects separators, drive letters (`C:`), NUL bytes and every traversal trick.
-fn is_safe_segment(s: &str) -> bool {
+pub(crate) fn is_safe_segment(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 255
         && !s.starts_with('.')
         && !s.contains("..")
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+async fn stream_field_to_file(
+    field: &mut axum::extract::multipart::Field<'_>,
+    dest: &std::path::Path,
+    max_bytes: usize,
+) -> Result<usize, ApiError> {
+    let tmp_name = format!(
+        ".tmp_{}_{}",
+        Uuid::new_v4().simple(),
+        dest.file_name().and_then(|n| n.to_str()).unwrap_or("upload")
+    );
+    let tmp_path = dest.with_file_name(tmp_name);
+    let mut file = File::create(&tmp_path)
+        .await
+        .map_err(|e| internal("Failed to create upload file", e))?;
+
+    let mut total: usize = 0;
+    loop {
+        match field.chunk().await {
+            Ok(Some(chunk)) => {
+                total = total.saturating_add(chunk.len());
+                if total > max_bytes {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err(err(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        format!("File exceeds the maximum size of {} MB.", max_bytes / 1024 / 1024),
+                    ));
+                }
+                if let Err(e) = file.write_all(&chunk).await {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err(internal("Failed to write upload file", e));
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(err(
+                    StatusCode::BAD_REQUEST,
+                    format!("Failed to read file bytes: {}", e),
+                ));
+            }
+        }
+    }
+
+    if let Err(e) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(internal("Failed to flush upload file", e));
+    }
+    drop(file);
+
+    if let Err(e) = tokio::fs::rename(&tmp_path, dest).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(internal("Failed to save file", e));
+    }
+
+    Ok(total)
 }
 
 fn invalid_path() -> ApiError {
@@ -102,6 +167,74 @@ fn is_public_rule(rule: Option<&str>) -> bool {
     }
 }
 
+/// Evaluates per-bucket storage access rules from system settings (`storage_rules[bucket][action]`).
+/// Returns `Ok(true)` if the action is publicly accessible, `Ok(false)` if authorized via token/admin.
+async fn check_storage_rule(
+    state: &AppState,
+    bucket: &str,
+    action: &str,
+    auth: Option<&Claims>,
+) -> Result<bool, ApiError> {
+    let settings = get_system_settings(&state.db)
+        .await
+        .unwrap_or_else(|_| json!({}));
+
+    let configured_rule = settings
+        .get("storage_rules")
+        .and_then(|r| r.get(bucket))
+        .and_then(|b| b.get(action))
+        .and_then(|v| v.as_str())
+        .map(str::trim);
+
+    let default_rule = if action == "view" {
+        "public"
+    } else {
+        "@request.auth.id != \"\""
+    };
+
+    let rule = match configured_rule {
+        Some(r) if !r.is_empty() => r,
+        _ => default_rule,
+    };
+
+    if rule.eq_ignore_ascii_case("public")
+        || rule == "*"
+        || rule.eq_ignore_ascii_case("anyone")
+        || rule.eq_ignore_ascii_case("allow_all")
+    {
+        return Ok(true);
+    }
+
+    if let Some(c) = auth {
+        if c.is_admin() {
+            return Ok(false);
+        }
+    }
+
+    if rule.eq_ignore_ascii_case("admin") || rule.eq_ignore_ascii_case("locked") {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "Only administrators are allowed for this storage action.",
+        ));
+    }
+
+    let claims = auth.ok_or_else(|| {
+        err(
+            StatusCode::UNAUTHORIZED,
+            "Authentication required for this storage action.",
+        )
+    })?;
+
+    if !evaluate_rule_expression(rule, Some(claims), None) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "Access denied by bucket storage rule.",
+        ));
+    }
+
+    Ok(false)
+}
+
 /// Only fields declared as `file` in the collection schema may receive uploaded file names.
 /// Prevents overwriting arbitrary columns (`role`, `status`, ...) through a crafted field name.
 fn is_file_field(col: &Collection, name: &str) -> bool {
@@ -139,7 +272,17 @@ pub async fn get_file(
     };
 
     let auth = authenticate_with_query_token(&state, &headers, query.get("token").map(String::as_str)).await?;
-    check_permission(RecordAction::View, &col, auth.as_ref(), None)?;
+    let is_public_view = col.view_rule.as_deref().is_some_and(|r| r.is_empty());
+    let is_admin = auth.as_ref().is_some_and(|c| c.is_admin());
+    if is_public_view || is_admin {
+        check_permission(RecordAction::View, &col, auth.as_ref(), None)?;
+    } else {
+        let rec = get_record(&state.db, &col, &record_id)
+            .await
+            .map_err(|e| internal("Failed to load record", e))?
+            .ok_or_else(|| err(StatusCode::NOT_FOUND, "File not found."))?;
+        check_permission(RecordAction::View, &col, auth.as_ref(), Some(&rec.data))?;
+    }
 
     let mut file_path = state
         .storage_dir
@@ -147,13 +290,13 @@ pub async fn get_file(
         .join(&record_id)
         .join(&filename);
 
-    if !file_path.exists() {
+    if !tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
         let alt_path = state
             .storage_dir
             .join(&collection)
             .join(&record_id)
             .join(&filename);
-        if alt_path.exists() {
+        if tokio::fs::try_exists(&alt_path).await.unwrap_or(false) {
             file_path = alt_path;
         }
     }
@@ -277,7 +420,7 @@ pub async fn upload_file(
     let mut uploaded_files = Vec::new();
     let mut update_payload = serde_json::Map::new();
 
-    while let Some(field) = multipart
+    while let Some(mut field) = multipart
         .next_field()
         .await
         .map_err(|e| err(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {}", e)))?
@@ -298,27 +441,13 @@ pub async fn upload_file(
             let safe_name = sanitize_filename(&orig_name);
             let dest = rec_dir.join(&safe_name);
 
-            let data = field
-                .bytes()
-                .await
-                .map_err(|e| err(StatusCode::BAD_REQUEST, format!("Failed to read file bytes: {}", e)))?;
-
-            let size = data.len();
-            if size > max_bytes {
-                return Err(err(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    format!("File exceeds the maximum size of {} MB.", max_bytes / 1024 / 1024),
-                ));
-            }
-            tokio::fs::write(&dest, &data)
-                .await
-                .map_err(|e| internal("Failed to save file", e))?;
+            let size = stream_field_to_file(&mut field, &dest, max_bytes).await?;
 
             // If updating, delete the previous file from storage to avoid orphaned files
             if let Some(old_val) = record.data.get(&field_name).and_then(|v| v.as_str()) {
                 if is_safe_segment(old_val) && old_val != safe_name {
                     let old_dest = rec_dir.join(old_val);
-                    if old_dest.exists() {
+                    if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
                         let _ = tokio::fs::remove_file(&old_dest).await;
                     }
                 }
@@ -428,7 +557,7 @@ pub async fn delete_file(
         .join(&record_id)
         .join(&filename);
 
-    if file_path.exists() {
+    if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
         let _ = tokio::fs::remove_file(&file_path).await;
     }
 
@@ -471,9 +600,7 @@ pub async fn upload_to_bucket(
     }
 
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
-    if auth.is_none() {
-        return Err(err(StatusCode::UNAUTHORIZED, "Authentication required to upload files to storage."));
-    }
+    check_storage_rule(&state, &bucket, "upload", auth.as_ref()).await?;
 
     let bucket_dir = state.storage_dir.join(&bucket);
     tokio::fs::create_dir_all(&bucket_dir)
@@ -483,7 +610,7 @@ pub async fn upload_to_bucket(
     let max_bytes = max_file_bytes();
     let mut uploaded_files = Vec::new();
 
-    while let Some(field) = multipart
+    while let Some(mut field) = multipart
         .next_field()
         .await
         .map_err(|e| err(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {}", e)))?
@@ -498,21 +625,7 @@ pub async fn upload_to_bucket(
             let safe_name = sanitize_filename(&orig_name);
             let dest = bucket_dir.join(&safe_name);
 
-            let data = field
-                .bytes()
-                .await
-                .map_err(|e| err(StatusCode::BAD_REQUEST, format!("Failed to read file bytes: {}", e)))?;
-
-            let size = data.len();
-            if size > max_bytes {
-                return Err(err(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    format!("File exceeds the maximum size of {} MB.", max_bytes / 1024 / 1024),
-                ));
-            }
-            tokio::fs::write(&dest, &data)
-                .await
-                .map_err(|e| internal("Failed to save file to storage", e))?;
+            let size = stream_field_to_file(&mut field, &dest, max_bytes).await?;
 
             let file_url = format!("/api/storage/{}/{}", bucket, safe_name);
             let key = format!("{}/{}", bucket, safe_name);
@@ -563,11 +676,16 @@ pub async fn get_storage_file(
     State(state): State<AppState>,
     Path((bucket, filename)): Path<(String, String)>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
-    _headers: axum::http::HeaderMap,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
     if !is_safe_segment(&bucket) || !is_safe_segment(&filename) {
         return Err(invalid_path());
     }
+
+    let auth =
+        authenticate_with_query_token(&state, &headers, query.get("token").map(String::as_str))
+            .await?;
+    let is_public = check_storage_rule(&state, &bucket, "view", auth.as_ref()).await?;
 
     let file_path = state.storage_dir.join(&bucket).join(&filename);
 
@@ -606,6 +724,12 @@ pub async fn get_storage_file(
         format!("inline; filename=\"{}\"", filename)
     };
 
+    let cache_control = if is_public {
+        HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400")
+    } else {
+        HeaderValue::from_static("private, no-store")
+    };
+
     let res = Response::builder()
         .header(
             header::CONTENT_TYPE,
@@ -616,10 +740,7 @@ pub async fn get_storage_file(
             header::CONTENT_DISPOSITION,
             HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
         )
-        .header(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400"),
-        )
+        .header(header::CACHE_CONTROL, cache_control)
         .header(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -645,12 +766,10 @@ pub async fn delete_storage_file(
     }
 
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
-    if auth.is_none() {
-        return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));
-    }
+    check_storage_rule(&state, &bucket, "delete", auth.as_ref()).await?;
 
     let file_path = state.storage_dir.join(&bucket).join(&filename);
-    if file_path.exists() {
+    if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
         tokio::fs::remove_file(&file_path)
             .await
             .map_err(|e| internal("Failed to delete storage file", e))?;
@@ -674,10 +793,7 @@ pub async fn create_bucket(
     headers: axum::http::HeaderMap,
     axum::extract::Json(payload): axum::extract::Json<CreateBucketPayload>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let auth = authenticate_with_query_token(&state, &headers, None).await?;
-    if auth.is_none() {
-        return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));
-    }
+    require_admin(&state, &headers).await?;
 
     let bucket_name = payload.name.or(payload.bucket).unwrap_or_default().trim().to_lowercase();
     if bucket_name.is_empty() {
@@ -692,7 +808,7 @@ pub async fn create_bucket(
     }
 
     let bucket_dir = state.storage_dir.join(&bucket_name);
-    if bucket_dir.exists() {
+    if tokio::fs::try_exists(&bucket_dir).await.unwrap_or(false) {
         return Err(err(StatusCode::CONFLICT, format!("Bucket '{}' already exists.", bucket_name)));
     }
 
@@ -733,10 +849,7 @@ pub async fn delete_bucket(
     headers: axum::http::HeaderMap,
     Path(bucket): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let auth = authenticate_with_query_token(&state, &headers, None).await?;
-    if auth.is_none() {
-        return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));
-    }
+    require_admin(&state, &headers).await?;
 
     let bucket = bucket.trim().to_lowercase();
     if !is_safe_segment(&bucket) {
@@ -744,7 +857,7 @@ pub async fn delete_bucket(
     }
 
     let bucket_dir = state.storage_dir.join(&bucket);
-    if !bucket_dir.exists() {
+    if !tokio::fs::try_exists(&bucket_dir).await.unwrap_or(false) {
         return Err(err(StatusCode::NOT_FOUND, format!("Bucket '{}' does not exist.", bucket)));
     }
 
@@ -765,8 +878,28 @@ pub async fn list_storage(
     axum::extract::Query(query): axum::extract::Query<StorageListQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
-    if auth.is_none() {
-        return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));
+    if let Some(ref b) = query.bucket {
+        let trimmed = b.trim();
+        if !trimmed.is_empty() && trimmed != "__all__" {
+            if !is_safe_segment(trimmed) {
+                return Err(invalid_path());
+            }
+            check_storage_rule(&state, trimmed, "list", auth.as_ref()).await?;
+        } else {
+            let Some(ref claims) = auth else {
+                return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));
+            };
+            if !claims.is_admin() {
+                return Err(err(StatusCode::FORBIDDEN, "Superuser privileges required to list all buckets."));
+            }
+        }
+    } else {
+        let Some(ref claims) = auth else {
+            return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));
+        };
+        if !claims.is_admin() {
+            return Err(err(StatusCode::FORBIDDEN, "Superuser privileges required to list all buckets."));
+        }
     }
 
     let storage_dir = state.storage_dir.clone();

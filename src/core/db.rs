@@ -752,7 +752,7 @@ fn bind_sqlite<'q>(
     for p in params {
         q = match p {
             Val::Null => q.bind(Option::<String>::None),
-            Val::Bool(b) => q.bind(if *b { 1i64 } else { 0i64 }),
+            Val::Bool(b) => q.bind(*b),
             Val::Int(i) => q.bind(*i),
             Val::Float(f) => q.bind(*f),
             Val::Str(s) => q.bind(s.as_str()),
@@ -769,7 +769,7 @@ fn bind_mysql<'q>(
     for p in params {
         q = match p {
             Val::Null => q.bind(Option::<String>::None),
-            Val::Bool(b) => q.bind(if *b { 1i64 } else { 0i64 }),
+            Val::Bool(b) => q.bind(*b),
             Val::Int(i) => q.bind(*i),
             Val::Float(f) => q.bind(*f),
             Val::Str(s) => q.bind(s.as_str()),
@@ -786,7 +786,7 @@ fn bind_postgres<'q>(
     for p in params {
         q = match p {
             Val::Null => q.bind(Option::<String>::None),
-            Val::Bool(b) => q.bind(if *b { 1i64 } else { 0i64 }),
+            Val::Bool(b) => q.bind(*b),
             Val::Int(i) => q.bind(*i),
             Val::Float(f) => q.bind(*f),
             Val::Str(s) => q.bind(s.as_str()),
@@ -871,12 +871,20 @@ fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Value {
             v.map(|x| json!(x))
         } else if let Ok(v) = row.try_get::<Option<i32>, _>(i) {
             v.map(|x| json!(x as i64))
+        } else if let Ok(v) = row.try_get::<Option<i16>, _>(i) {
+            v.map(|x| json!(x as i64))
         } else if let Ok(v) = row.try_get::<Option<f64>, _>(i) {
             v.map(|x| json!(x))
+        } else if let Ok(v) = row.try_get::<Option<f32>, _>(i) {
+            v.map(|x| json!(x as f64))
         } else if let Ok(v) = row.try_get::<Option<bool>, _>(i) {
             v.map(|x| json!(x))
         } else if let Ok(v) = row.try_get::<Option<rust_decimal::Decimal>, _>(i) {
             v.map(|x| json!(x.to_string()))
+        } else if let Ok(v) = row.try_get::<Option<uuid::Uuid>, _>(i) {
+            v.map(|x| json!(x.to_string()))
+        } else if let Ok(v) = row.try_get::<Option<serde_json::Value>, _>(i) {
+            v
         } else if let Ok(v) = row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i) {
             v.map(|x| json!(x.to_rfc3339()))
         } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDateTime>, _>(i) {
@@ -962,10 +970,12 @@ pub fn resolve_db_config(data_dir: &Path, db_url_override: Option<&str>) -> (Str
     } else if let Some(rest) = raw_url.strip_prefix("mariadb://") {
         (format!("mysql://{}", rest), DbDriver::MariaDb)
     } else if raw_url.starts_with("mysql://") {
-        let drv = if Env::get("DB_DRIVER")
-            .or_else(|| Env::get("DB_CONNECTION"))
-            .map(|d| d.eq_ignore_ascii_case("mariadb"))
-            .unwrap_or(false)
+        let has_explicit_override = db_url_override.is_some_and(|s| !s.trim().is_empty());
+        let drv = if !has_explicit_override
+            && Env::get("DB_DRIVER")
+                .or_else(|| Env::get("DB_CONNECTION"))
+                .map(|d| d.eq_ignore_ascii_case("mariadb"))
+                .unwrap_or(false)
         {
             DbDriver::MariaDb
         } else {
@@ -994,7 +1004,8 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
     }
 
     let (db_url, driver) = resolve_db_config(dir, db_url_override);
-    let max_conn = Env::get_int("DB_MAX_CONNECTIONS", 100).max(1) as u32;
+    let default_max_conn = if driver == DbDriver::Sqlite { 16 } else { 20 };
+    let max_conn = Env::get_int("DB_MAX_CONNECTIONS", default_max_conn).max(1) as u32;
 
     let pool = match driver {
         DbDriver::Sqlite => {
@@ -1008,15 +1019,20 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
                     }
                 }
             }
-            let options = SqliteConnectOptions::from_str(&db_url)?
+            #[allow(unused_mut)]
+            let mut options = SqliteConnectOptions::from_str(&db_url)?
                 .create_if_missing(true)
+                .foreign_keys(true)
                 .journal_mode(SqliteJournalMode::Wal)
                 .synchronous(SqliteSynchronous::Normal)
                 .statement_cache_capacity(512)
                 .pragma("temp_store", "MEMORY")
-                .pragma("cache_size", "-64000")
-                .pragma("mmap_size", "268435456")
+                .pragma("cache_size", "-16000")
                 .busy_timeout(std::time::Duration::from_secs(15));
+            #[cfg(not(target_os = "windows"))]
+            {
+                options = options.pragma("mmap_size", "268435456");
+            }
 
             let p = SqlitePoolOptions::new()
                 .max_connections(max_conn)
@@ -1766,6 +1782,9 @@ pub async fn delete_collection(pool: &DbPool, name_or_id: &str) -> Result<bool> 
         Some(c) => c,
         None => return Ok(false),
     };
+    if !crate::core::schema::is_safe_identifier(&col.name) {
+        anyhow::bail!("Unsafe collection table name");
+    }
 
     pool.invalidate_schema_cache(&col.name);
     pool.invalidate_schema_cache(&col.id);
@@ -1786,9 +1805,15 @@ pub async fn delete_collection(pool: &DbPool, name_or_id: &str) -> Result<bool> 
 /// collections that point to the old name (`options.targetTable`) are re-pointed.
 /// `new_name` must already be validated by the caller.
 pub async fn rename_collection(pool: &DbPool, name_or_id: &str, new_name: &str) -> Result<Collection> {
+    if !crate::core::schema::is_safe_identifier(new_name) {
+        anyhow::bail!("Unsafe target collection name");
+    }
     let mut col = get_collection_by_name_or_id(pool, name_or_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Collection not found"))?;
+    if !crate::core::schema::is_safe_identifier(&col.name) {
+        anyhow::bail!("Unsafe source collection name");
+    }
     let old_name = col.name.clone();
     if old_name == new_name {
         return Ok(col);
@@ -1973,6 +1998,9 @@ pub fn pick_display_column(target_tbl: &str, target_cols: &[String]) -> String {
 
 /// Detect foreign key relations across SQLite, PostgreSQL, and MySQL/MariaDB with convention fallbacks.
 pub async fn get_table_relations(pool: &DbPool, table_name: &str) -> Result<Vec<DetectedRelation>> {
+    if !crate::core::schema::is_safe_identifier(table_name) {
+        return Ok(Vec::new());
+    }
     // Fast path: Check tenant in-memory relations cache first
     if let Some(rels) = pool.get_cached_relations(table_name) {
         return Ok(rels);
@@ -2179,6 +2207,9 @@ pub async fn list_physical_tables(pool: &DbPool) -> Result<Vec<String>> {
 
 /// Introspect detailed column info for a table across SQLite, PostgreSQL, and MySQL/MariaDB.
 pub async fn introspect_table_columns(pool: &DbPool, table_name: &str) -> Result<Vec<IntrospectedColumn>> {
+    if !crate::core::schema::is_safe_identifier(table_name) {
+        anyhow::bail!("Unsafe table identifier");
+    }
     let mut columns = Vec::new();
 
     if pool.is_sqlite() {
@@ -2612,10 +2643,13 @@ pub async fn resolve_field_sql_type(pool: &DbPool, field: &SchemaField) -> Strin
                         .or_else(|| field.options.get("maxLength"))
                         .or_else(|| field.options.get("max"))
                         .and_then(|v| v.as_i64())
-                        .unwrap_or(255);
+                        .unwrap_or(255)
+                        .clamp(1, 65535);
                     resolved = format!("VARCHAR({})", len);
                 }
-                return resolved;
+                if crate::core::schema::is_safe_sql_type(&resolved) {
+                    return resolved;
+                }
             }
         }
 
@@ -2670,6 +2704,14 @@ pub async fn resolve_field_sql_type(pool: &DbPool, field: &SchemaField) -> Strin
 }
 
 pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) -> Result<()> {
+    if !crate::core::schema::is_safe_identifier(&col.name) {
+        anyhow::bail!("Unsafe collection table name: {}", col.name);
+    }
+    for field in &col.schema {
+        if !crate::core::schema::is_safe_identifier(&field.name) {
+            anyhow::bail!("Unsafe field identifier: {}", field.name);
+        }
+    }
     let physical_tables = list_physical_tables(pool).await.unwrap_or_default();
 
     // 1. Create table if not exists with base columns
@@ -2750,11 +2792,15 @@ pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) 
             };
 
             if let Some(tbl) = target_tbl {
-                if physical_tables.iter().any(|t| t.eq_ignore_ascii_case(&tbl)) && !tbl.eq_ignore_ascii_case(&col.name) {
+                if crate::core::schema::is_safe_identifier(&tbl)
+                    && physical_tables.iter().any(|t| t.eq_ignore_ascii_case(&tbl))
+                    && !tbl.eq_ignore_ascii_case(&col.name)
+                {
                     let target_pk = field
                         .options
                         .get("targetField")
                         .and_then(|v| v.as_str())
+                        .filter(|s| crate::core::schema::is_safe_identifier(s))
                         .unwrap_or("id");
                     let on_delete = if field.required { "CASCADE" } else { "SET NULL" };
                     fk_constraints.push(format!(
@@ -2885,11 +2931,15 @@ pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) 
                 };
 
                 if let Some(tbl) = target_tbl {
-                    if physical_tables.iter().any(|t| t.eq_ignore_ascii_case(&tbl)) && !tbl.eq_ignore_ascii_case(&col.name) {
+                    if crate::core::schema::is_safe_identifier(&tbl)
+                        && physical_tables.iter().any(|t| t.eq_ignore_ascii_case(&tbl))
+                        && !tbl.eq_ignore_ascii_case(&col.name)
+                    {
                         let target_pk = field
                             .options
                             .get("targetField")
                             .and_then(|v| v.as_str())
+                            .filter(|s| crate::core::schema::is_safe_identifier(s))
                             .unwrap_or("id");
                         let on_delete = if field.required { "CASCADE" } else { "SET NULL" };
                         let fk_sql = format!(

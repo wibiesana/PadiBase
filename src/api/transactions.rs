@@ -28,7 +28,7 @@ fn strip_tx_privileged_fields(
         return;
     }
     if col.collection_type == CollectionType::Auth {
-        for k in [
+        const PRIV: &[&str] = &[
             "role",
             "status",
             "verified",
@@ -36,13 +36,13 @@ fn strip_tx_privileged_fields(
             "passwordHash",
             "remember_token",
             "last_login_at",
-        ] {
-            data.remove(k);
-        }
+        ];
+        data.retain(|k, _| !PRIV.iter().any(|p| k.eq_ignore_ascii_case(p)));
     }
     if col.blameable || col.collection_type == CollectionType::Auth {
-        data.remove("created_by");
-        data.remove("updated_by");
+        data.retain(|k, _| {
+            !k.eq_ignore_ascii_case("created_by") && !k.eq_ignore_ascii_case("updated_by")
+        });
     }
 }
 
@@ -407,7 +407,11 @@ pub async fn execute_transaction(
                     .unwrap_or(false);
 
                 if is_select {
-                    match tx.fetch_all(&state.db, raw_sql, &bind_vals).await {
+                    let capped_sql = crate::api::custom::apply_unpaginated_row_cap(
+                        raw_sql,
+                        crate::api::custom::MAX_UNPAGINATED_CUSTOM_ROWS,
+                    );
+                    match tx.fetch_all(&state.db, &capped_sql, &bind_vals).await {
                         Ok(rows) => {
                             results.push(json!({
                                 "step": step_num,
@@ -610,7 +614,11 @@ pub async fn execute_custom_sql(
                 compile_custom_sql(stmt, &dynamic_params, &positional_params, auth.as_ref());
 
             if is_select_statement(&compiled_sql) {
-                match tx.fetch_all(&state.db, &compiled_sql, &bind_vals).await {
+                let capped_sql = crate::api::custom::apply_unpaginated_row_cap(
+                    &compiled_sql,
+                    crate::api::custom::MAX_UNPAGINATED_CUSTOM_ROWS,
+                );
+                match tx.fetch_all(&state.db, &capped_sql, &bind_vals).await {
                     Ok(rows) => {
                         last_rows = Some(rows);
                     }

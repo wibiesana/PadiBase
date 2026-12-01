@@ -213,20 +213,6 @@ async fn handle_auth_with_password(
 
     let id = json_get_str(&row, "id");
     let email = json_get_str(&row, "email");
-    let status = json_get_str(&row, "status");
-    if !status.trim().is_empty()
-        && !status.eq_ignore_ascii_case("active")
-        && !status.eq_ignore_ascii_case("1")
-        && !status.eq_ignore_ascii_case("true")
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "code": 403,
-                "message": format!("Account is currently '{}' and cannot sign in.", status.trim())
-            })),
-        ));
-    }
     let raw_role = json_get_str(&row, "role");
     let role = if !raw_role.trim().is_empty() {
         raw_role.trim().to_string()
@@ -246,6 +232,21 @@ async fn handle_auth_with_password(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({ "code": 400, "message": "Invalid credentials." })),
+        ));
+    }
+
+    let status = json_get_str(&row, "status");
+    if !status.trim().is_empty()
+        && !status.eq_ignore_ascii_case("active")
+        && !status.eq_ignore_ascii_case("1")
+        && !status.eq_ignore_ascii_case("true")
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": format!("Account is currently '{}' and cannot sign in.", status.trim())
+            })),
         ));
     }
 
@@ -424,17 +425,13 @@ async fn handle_register(
     // Prevent non-admin users from escalating their own role or forging internal auth columns during public registration
     let is_admin = auth.as_ref().map(|c| c.is_admin()).unwrap_or(false);
     let initial_token_key = generate_token_key();
+    strip_privileged_fields_ci(&mut data, is_admin, &["passwordHash", "remember_token", "last_login_at", "tokenKey"]);
     data.insert(
         "tokenKey".to_string(),
         Value::String(initial_token_key.clone()),
     );
-    data.remove("passwordHash");
-    data.remove("remember_token");
-    data.remove("last_login_at");
     if !is_admin {
         data.insert("role".to_string(), Value::String("user".to_string()));
-        data.remove("status");
-        data.remove("verified");
     } else if let Some(role_str) = data.get("role").and_then(|v| v.as_str()) {
         let trimmed = role_str.trim();
         if !trimmed.is_empty() {
@@ -592,6 +589,8 @@ async fn handle_forgot_password(
     let user_id = json_get_str(&row, "id");
     let email = json_get_str(&row, "email");
     let reset_token = generate_token_key();
+    let expires_at = chrono::Utc::now().timestamp() + 3600;
+    let stored_reset_val = format!("reset:{}:{}", expires_at, reset_token);
     let now_iso = chrono::Utc::now().to_rfc3339();
 
     let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
@@ -604,13 +603,9 @@ async fn handle_forgot_password(
     let mut set_parts = Vec::new();
     let mut params = Vec::new();
 
-    if meta.has_column("tokenKey") {
-        set_parts.push("`tokenKey` = ?");
-        params.push(Val::from(&reset_token));
-    }
     if meta.has_column("remember_token") {
         set_parts.push("`remember_token` = ?");
-        params.push(Val::from(&reset_token));
+        params.push(Val::from(&stored_reset_val));
     }
     if meta.has_updated {
         set_parts.push("`updated` = ?");
@@ -727,25 +722,19 @@ async fn handle_reset_password(
         )
     })?;
 
-    let find_sql = if meta.has_column("remember_token") && meta.has_column("tokenKey") {
-        format!(
-            "SELECT * FROM `{}` WHERE `tokenKey` = ? OR `remember_token` = ? LIMIT 1;",
-            col.name
-        )
-    } else if meta.has_column("remember_token") {
-        format!(
-            "SELECT * FROM `{}` WHERE `remember_token` = ? LIMIT 1;",
-            col.name
-        )
-    } else {
-        format!("SELECT * FROM `{}` WHERE `tokenKey` = ? LIMIT 1;", col.name)
-    };
+    if !meta.has_column("remember_token") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Password reset is not supported for this collection." })),
+        ));
+    }
 
-    let find_params = if meta.has_column("remember_token") && meta.has_column("tokenKey") {
-        vec![Val::from(token), Val::from(token)]
-    } else {
-        vec![Val::from(token)]
-    };
+    let like_pattern = format!("reset:%:{}", token);
+    let find_sql = format!(
+        "SELECT * FROM `{}` WHERE `remember_token` LIKE ? LIMIT 1;",
+        col.name
+    );
+    let find_params = vec![Val::from(&like_pattern)];
 
     let row = state
         .db
@@ -763,6 +752,23 @@ async fn handle_reset_password(
                 Json(json!({ "code": 400, "message": "Invalid or expired password reset token." })),
             )
         })?;
+
+    let stored_rt = json_get_str(&row, "remember_token");
+    let token_valid = stored_rt
+        .strip_prefix("reset:")
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(exp_str, tok)| {
+            let exp = exp_str.parse::<i64>().ok()?;
+            Some(tok == token && chrono::Utc::now().timestamp() <= exp)
+        })
+        .unwrap_or(false);
+
+    if !token_valid {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid or expired password reset token." })),
+        ));
+    }
 
     let user_id = json_get_str(&row, &meta.pk_column);
     let new_hash = hash_password(&payload.password).map_err(|e| {
@@ -876,6 +882,7 @@ async fn handle_change_password(
     check_session(&state, &headers).await?;
 
     let col = resolve_auth_collection(&state, collection_name).await?;
+    verify_collection_claim(&claims, &col)?;
 
     if payload.new_password.len() < 6 {
         return Err((
@@ -1056,6 +1063,7 @@ async fn handle_auth_refresh(
         .unwrap_or_else(|| "users".to_string());
 
     let col = resolve_auth_collection(&state, &col_lookup).await?;
+    verify_collection_claim(&claims, &col)?;
 
     let record = get_record(&state.db, &col, &claims.sub)
         .await
@@ -1155,6 +1163,12 @@ async fn handle_logout(
             .unwrap_or_else(|| "users".to_string());
 
         if let Ok(col) = resolve_auth_collection(&state, &col_lookup).await {
+            if verify_collection_claim(&claims, &col).is_err() {
+                return Ok(Json(json!({
+                    "success": true,
+                    "message": "Logged out successfully."
+                })));
+            }
             if let Ok(meta) = get_table_metadata(&state.db, &col.name).await {
                 if meta.has_column("tokenKey") {
                     let rotated = generate_token_key();
@@ -1214,19 +1228,14 @@ async fn handle_update_profile(
         .or_else(|| claims.collection_id.clone())
         .unwrap_or_else(|| "users".to_string());
     let col = resolve_auth_collection(&state, &col_lookup).await?;
+    verify_collection_claim(&claims, &col)?;
 
     // Prevent non-admin users from escalating their own role, status, or verification state
-    if !claims.is_admin() {
-        payload.remove("role");
-        payload.remove("status");
-        payload.remove("verified");
-    }
-    payload.remove("id");
-    payload.remove("tokenKey");
-    payload.remove("passwordHash");
-    payload.remove("password");
-    payload.remove("remember_token");
-    payload.remove("last_login_at");
+    strip_privileged_fields_ci(
+        &mut payload,
+        claims.is_admin(),
+        &["id", "tokenKey", "passwordHash", "password", "remember_token", "last_login_at"],
+    );
 
     let record = crate::core::record::update_record(&state.db, &col, &claims.sub, payload)
         .await
@@ -1433,7 +1442,10 @@ pub async fn confirm_verification_get(
         Ok(json_res) => {
             let email = json_res.0.get("email").and_then(|v| v.as_str()).unwrap_or("");
             let msg = if !email.is_empty() {
-                format!("Your email address (<strong>{}</strong>) has been successfully verified! You may now sign in and access all features.", email)
+                format!(
+                    "Your email address (<strong>{}</strong>) has been successfully verified! You may now sign in and access all features.",
+                    crate::core::email::escape_html(email)
+                )
             } else {
                 "Your account email has been successfully verified! You may now sign in and access all features.".to_string()
             };
@@ -1447,10 +1459,11 @@ pub async fn confirm_verification_get(
         }
         Err((_, err_json)) => {
             let err_msg = err_json.0.get("message").and_then(|v| v.as_str()).unwrap_or("Failed to verify account.");
+            let escaped_err = crate::core::email::escape_html(err_msg);
             Html(render_verification_result_page(
                 false,
                 "Verification Failed",
-                err_msg,
+                &escaped_err,
                 &app_name,
                 &app_url,
             ))
@@ -1482,6 +1495,7 @@ async fn handle_confirm_verification(
         .unwrap_or("users");
 
     let col = resolve_auth_collection(&state, col_name).await?;
+    verify_collection_claim(&claims, &col)?;
     let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1799,13 +1813,61 @@ async fn handle_admin_send_verification(
     })))
 }
 
+fn verify_collection_claim(
+    claims: &crate::core::auth::Claims,
+    col: &crate::core::schema::Collection,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if claims.is_admin() {
+        return Ok(());
+    }
+    if claims.collection_id.as_deref() == Some(col.id.as_str()) {
+        return Ok(());
+    }
+    Err((
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "code": 403,
+            "message": "Token does not belong to this auth collection."
+        })),
+    ))
+}
+
+pub(crate) fn strip_privileged_fields_ci(
+    map: &mut Map<String, Value>,
+    is_admin: bool,
+    always_strip: &[&str],
+) {
+    map.retain(|k, _| {
+        if always_strip.iter().any(|s| k.eq_ignore_ascii_case(s)) {
+            return false;
+        }
+        if !is_admin
+            && (k.eq_ignore_ascii_case("role")
+                || k.eq_ignore_ascii_case("status")
+                || k.eq_ignore_ascii_case("verified"))
+        {
+            return false;
+        }
+        true
+    });
+}
+
 fn render_verification_result_page(
     success: bool,
     title: &str,
-    description: &str,
+    description_html: &str,
     app_name: &str,
     app_url: &str,
 ) -> String {
+    let title = crate::core::email::escape_html(title);
+    let app_name = crate::core::email::escape_html(app_name);
+    let safe_url = if app_url.starts_with("http://") || app_url.starts_with("https://") {
+        crate::core::email::escape_html(app_url)
+    } else {
+        "#".to_string()
+    };
+    let description = description_html;
+    let app_url = safe_url;
     let icon_bg = if success { "#ecfdf5" } else { "#fff1f2" };
     let icon_svg = if success {
         r#"<svg style="width: 48px; height: 48px; color: #10b981;" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path></svg>"#

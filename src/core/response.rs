@@ -38,7 +38,7 @@ fn extract_client_ip(req: &Request) -> String {
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
-    let trust_proxy = Env::get_bool("TRUST_PROXY", false)
+    let trust_proxy = Env::trust_proxy()
         || peer_ip.map(|ip| ip.is_loopback()).unwrap_or(false);
 
     if trust_proxy {
@@ -91,7 +91,16 @@ fn check_rate_limit(key: &str, max_per_min: u64) -> Result<(u64, u64), u64> {
     if map.len() >= 4096 {
         map.retain(|_, b| now.duration_since(b.window_start) < window);
         if map.len() >= MAX_RATE_BUCKETS {
-            map.clear();
+            // Evict oldest 25% of buckets instead of wiping all active rate limits
+            let evict_count = map.len() / 4;
+            let mut entries: Vec<(String, Instant)> = map
+                .iter()
+                .map(|(k, b)| (k.clone(), b.window_start))
+                .collect();
+            entries.sort_by_key(|(_, ts)| *ts);
+            for (k, _) in entries.into_iter().take(evict_count) {
+                map.remove(&k);
+            }
         }
     }
 
@@ -292,6 +301,10 @@ pub fn format_padi_json(
                 out.insert("item".to_string(), Value::Object(obj));
             }
         }
+    } else if format == ResponseFormat::Simple {
+        out.insert("status".to_string(), json!("success"));
+        out.insert("code".to_string(), json!(code_name));
+        out.insert("item".to_string(), raw);
     } else {
         out.insert("message".to_string(), json!("Success"));
         out.insert("message_code".to_string(), json!(code_name));
@@ -329,26 +342,30 @@ pub async fn padi_response_middleware(
     next: Next,
 ) -> Response {
     let path = req.uri().path();
-    if path == "/"
-        || path.starts_with("/_padibase")
-        || path.starts_with("/dashboard")
-        || path.contains("api-collection")
-        || path.ends_with(".js")
-        || path.ends_with(".css")
-        || path.ends_with(".png")
-        || path.ends_with(".svg")
-        || path.ends_with(".ico")
-    {
+    let is_ui_asset = path == "/"
+        || path == "/_padibase"
+        || path.starts_with("/_padibase/")
+        || path == "/dashboard"
+        || path.starts_with("/dashboard/")
+        || path == "/favicon.ico"
+        || path == "/favicon.svg";
+    if is_ui_asset {
         let mut res = next.run(req).await;
         apply_security_headers(res.headers_mut(), None);
         return res;
     }
 
+    let is_api_collection_export = path == "/api/api-collection"
+        || path == "/api/api-collection.json"
+        || path == "/api/export/api-collection"
+        || path.ends_with("/api-collection")
+        || path.ends_with("/export-api-collection");
+
     // Fast in-memory IP Rate Limiting (matching Padi Framework rate limiter) + dedicated auth brute-force guard
     let global_limit = Env::rate_limit_per_minute() as u64;
     let is_auth_ep = is_auth_sensitive_path(path);
     let auth_limit = if is_auth_ep {
-        Env::get_int("AUTH_RATE_LIMIT_PER_MINUTE", 60).max(0) as u64
+        Env::auth_rate_limit_per_minute()
     } else {
         0
     };
@@ -444,11 +461,19 @@ pub async fn padi_response_middleware(
                 REQUEST_START.scope(start, exec_req).await
             })
             .await;
-        let logs = q_clone.lock().map(|l| l.clone()).unwrap_or_default();
+        let logs = q_clone
+            .lock()
+            .map(|mut l| std::mem::take(&mut *l))
+            .unwrap_or_default();
         (r, logs)
     } else {
         (exec_req.await, Vec::new())
     };
+
+    if is_api_collection_export {
+        apply_security_headers(res.headers_mut(), rate_info);
+        return res;
+    }
 
     let format = Env::response_format();
     if format == ResponseFormat::Raw && !debug_enabled {
@@ -506,9 +531,15 @@ pub async fn padi_response_middleware(
     {
         let code_name = status_code_name(status_u16);
         let mut buf = Vec::with_capacity(trimmed.len() + if debug_enabled { 256 } else { 96 });
-        buf.extend_from_slice(br#"{"message":"Success","message_code":""#);
-        buf.extend_from_slice(code_name.as_bytes());
-        buf.extend_from_slice(br#"","success":true,"item":"#);
+        if format == ResponseFormat::Simple {
+            buf.extend_from_slice(br#"{"status":"success","code":""#);
+            buf.extend_from_slice(code_name.as_bytes());
+            buf.extend_from_slice(br#"","item":"#);
+        } else {
+            buf.extend_from_slice(br#"{"message":"Success","message_code":""#);
+            buf.extend_from_slice(code_name.as_bytes());
+            buf.extend_from_slice(br#"","success":true,"item":"#);
+        }
         buf.extend_from_slice(trimmed);
         if debug_enabled {
             let app_env = if Env::is_production() {

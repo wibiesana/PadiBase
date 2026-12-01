@@ -73,7 +73,7 @@ pub async fn realtime_sse(
                 Ok(m) => {
                     let allowed = match get_collection_by_name_or_id(&state.db, &m.table).await {
                         Ok(Some(col)) => {
-                            check_permission(RecordAction::List, &col, auth.as_deref(), None).is_ok()
+                            check_permission(RecordAction::List, &col, auth.as_deref(), m.record.as_object()).is_ok()
                         }
                         _ => false,
                     };

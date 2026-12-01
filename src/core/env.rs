@@ -89,6 +89,8 @@ static FAST_AUTO_LOAD_RELATIONS: AtomicBool = AtomicBool::new(false);
 static FAST_SECURITY_HEADERS: AtomicBool = AtomicBool::new(true);
 static FAST_RATE_LIMIT_PER_MINUTE: AtomicU32 = AtomicU32::new(0);
 static FAST_RESPONSE_FORMAT: AtomicU8 = AtomicU8::new(ResponseFormat::Full as u8);
+static FAST_TRUST_PROXY: AtomicBool = AtomicBool::new(false);
+static FAST_AUTH_RATE_LIMIT: AtomicU32 = AtomicU32::new(60);
 
 fn parse_bool_str(v: &str) -> bool {
     let s = v.trim();
@@ -124,6 +126,12 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
         .or_else(|| map_get_non_empty(cache, "RATE_LIMIT_MAX_REQUESTS"))
         .and_then(|v| v.trim().parse::<u32>().ok())
         .unwrap_or(0);
+    let trust_proxy = map_get_non_empty(cache, "TRUST_PROXY")
+        .map(parse_bool_str)
+        .unwrap_or(false);
+    let auth_rate_limit = map_get_non_empty(cache, "AUTH_RATE_LIMIT_PER_MINUTE")
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(60);
 
     let resp_fmt = match map_get_non_empty(cache, "RESPONSE_FORMAT") {
         Some(f) if f.trim().eq_ignore_ascii_case("simple") => ResponseFormat::Simple,
@@ -138,6 +146,8 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
     FAST_SECURITY_HEADERS.store(sec_headers, Ordering::Release);
     FAST_RATE_LIMIT_PER_MINUTE.store(rate_limit, Ordering::Release);
     FAST_RESPONSE_FORMAT.store(resp_fmt as u8, Ordering::Release);
+    FAST_TRUST_PROXY.store(trust_proxy, Ordering::Release);
+    FAST_AUTH_RATE_LIMIT.store(auth_rate_limit, Ordering::Release);
 
     let app_name = map_get_non_empty(cache, "APP_NAME")
         .unwrap_or("PadiBase Studio")
@@ -221,9 +231,6 @@ impl Env {
                 if let Some((name, value)) = Self::parse_line(line) {
                     let already_in_process = std::env::var_os(&name).is_some();
                     if force_reload || !already_in_process {
-                        unsafe {
-                            std::env::set_var(&name, &value);
-                        }
                         cache.insert(name, value);
                     } else if let Ok(process_val) = std::env::var(&name) {
                         cache.insert(name, process_val);
@@ -371,6 +378,20 @@ impl Env {
         ResponseFormat::from_u8(FAST_RESPONSE_FORMAT.load(Ordering::Relaxed))
     }
 
+    /// Lock-free O(1) check: True when `TRUST_PROXY=true`.
+    #[inline]
+    pub fn trust_proxy() -> bool {
+        Self::ensure_loaded();
+        FAST_TRUST_PROXY.load(Ordering::Relaxed)
+    }
+
+    /// Lock-free O(1) getter for `AUTH_RATE_LIMIT_PER_MINUTE`.
+    #[inline]
+    pub fn auth_rate_limit_per_minute() -> u64 {
+        Self::ensure_loaded();
+        FAST_AUTH_RATE_LIMIT.load(Ordering::Relaxed) as u64
+    }
+
     /// Get the cached `AppConfig` snapshot.
     #[inline]
     pub fn config() -> AppConfig {
@@ -381,16 +402,13 @@ impl Env {
             .clone()
     }
 
-    /// Set an environment variable in cache, process environment, and lock-free atomic flags.
+    /// Set an environment variable in the in-memory cache and lock-free atomic flags.
     pub fn set(key: &str, value: &str) {
         Self::ensure_loaded();
         let mut cache = CACHE
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.insert(key.to_string(), value.to_string());
-        unsafe {
-            std::env::set_var(key, value);
-        }
         refresh_derived_config(&cache);
     }
 }

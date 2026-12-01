@@ -217,10 +217,19 @@ pub async fn delete(
     Path(name_or_id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_admin(&state, &headers).await?;
-    if name_or_id.starts_with('_') {
+    let existing = get_collection_by_name_or_id(&state.db, &name_or_id)
+        .await
+        .map_err(|e| internal("Failed to load collection", e))?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "code": 404, "message": "Collection not found." })),
+            )
+        })?;
+    if existing.name.starts_with('_') || existing.name.eq_ignore_ascii_case("users") {
         return Err(bad_request("System tables cannot be deleted."));
     }
-    let deleted = delete_collection(&state.db, &name_or_id)
+    let deleted = delete_collection(&state.db, &existing.id)
         .await
         .map_err(|e| internal("Failed to delete collection", e))?;
 

@@ -33,13 +33,58 @@ pub fn jwt_secret_is_weak() -> bool {
     }
 }
 
-/// Run CPU-heavy work (Argon2) without starving the async executor.
+struct Argon2Limiter {
+    active: std::sync::Mutex<usize>,
+    cvar: std::sync::Condvar,
+    max: usize,
+}
+
+impl Argon2Limiter {
+    fn acquire(&self) -> Argon2Guard<'_> {
+        let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        while *active >= self.max {
+            active = self.cvar.wait(active).unwrap_or_else(|p| p.into_inner());
+        }
+        *active += 1;
+        Argon2Guard { limiter: self }
+    }
+}
+
+struct Argon2Guard<'a> {
+    limiter: &'a Argon2Limiter,
+}
+
+impl Drop for Argon2Guard<'_> {
+    fn drop(&mut self) {
+        let mut active = self.limiter.active.lock().unwrap_or_else(|p| p.into_inner());
+        *active = active.saturating_sub(1);
+        self.limiter.cvar.notify_one();
+    }
+}
+
+static ARGON2_LIMITER: LazyLock<Argon2Limiter> = LazyLock::new(|| {
+    let max = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 16);
+    Argon2Limiter {
+        active: std::sync::Mutex::new(0),
+        cvar: std::sync::Condvar::new(),
+        max,
+    }
+});
+
+/// Run CPU-heavy work (Argon2) without starving the async executor, bounded by `ARGON2_LIMITER`.
 fn run_blocking<T>(f: impl FnOnce() -> T) -> T {
+    let work = || {
+        let _permit = ARGON2_LIMITER.acquire();
+        f()
+    };
     match tokio::runtime::Handle::try_current() {
         Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-            tokio::task::block_in_place(f)
+            tokio::task::block_in_place(work)
         }
-        _ => f(),
+        _ => work(),
     }
 }
 
@@ -344,7 +389,7 @@ pub async fn check_claims_session(
                 map.get(&cache_key)
                     .and_then(|(k, _)| k.as_ref())
                     .map(|k| k == &tk)
-                    .unwrap_or(true)
+                    .unwrap_or(false)
             };
             if stale_ok {
                 Ok(())
@@ -525,10 +570,12 @@ pub fn has_role_constraint(rule: &str) -> bool {
         || lower.contains("user")
 }
 
-/// Helper to split an expression by an operator (e.g. `||` or `&&`) only at depth 0 (outside parentheses).
+/// Helper to split an expression by an operator (e.g. `||` or `&&`) only at depth 0 (outside parentheses and quotes).
 fn split_top_level_logical(s: &str, op: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0;
+    let mut in_single = false;
+    let mut in_double = false;
     let mut current = String::new();
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
@@ -536,17 +583,37 @@ fn split_top_level_logical(s: &str, op: &str) -> Vec<String> {
     let op_len = op_chars.len();
 
     while i < chars.len() {
-        if chars[i] == '(' {
+        let ch = chars[i];
+        if (in_single || in_double) && ch == '\\' && i + 1 < chars.len() {
+            current.push(ch);
+            current.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            current.push(ch);
+            i += 1;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+            current.push(ch);
+            i += 1;
+        } else if !in_single && !in_double && ch == '(' {
             depth += 1;
             current.push('(');
             i += 1;
-        } else if chars[i] == ')' {
+        } else if !in_single && !in_double && ch == ')' {
             if depth > 0 {
                 depth -= 1;
             }
             current.push(')');
             i += 1;
-        } else if depth == 0 && i + op_len <= chars.len() && chars[i..i + op_len] == op_chars[..] {
+        } else if !in_single
+            && !in_double
+            && depth == 0
+            && i + op_len <= chars.len()
+            && chars[i..i + op_len] == op_chars[..]
+        {
             let trimmed = current.trim();
             if !trimmed.is_empty() {
                 parts.push(trimmed.to_string());
@@ -554,7 +621,7 @@ fn split_top_level_logical(s: &str, op: &str) -> Vec<String> {
             current.clear();
             i += op_len;
         } else {
-            current.push(chars[i]);
+            current.push(ch);
             i += 1;
         }
     }
@@ -768,12 +835,12 @@ pub fn evaluate_rule_expression(
     if clean.starts_with('(') && clean.ends_with(')') {
         let mut depth = 0;
         let mut fully_enclosed = true;
-        for (idx, c) in clean.chars().enumerate() {
+        for (idx, c) in clean.char_indices() {
             if c == '(' {
                 depth += 1;
             } else if c == ')' {
                 depth -= 1;
-                if depth == 0 && idx < clean.len() - 1 {
+                if depth == 0 && idx + c.len_utf8() < clean.len() {
                     fully_enclosed = false;
                     break;
                 }
@@ -823,29 +890,81 @@ pub fn build_row_level_security_filter(
     };
 
     // Replace @request.auth tokens with actual values for SQL
-    let mut sql_filter = clean_rule.to_string();
-    sql_filter = sql_filter.replace("@request.auth.id", &format!("'{}'", claims.sub));
+    let escaped_sub = claims.sub.replace('\'', "''");
+    let mut sql_filter = clean_rule.replace("@request.auth.id", &format!("'{}'", escaped_sub));
 
+    // Replace `@request.auth.role <op> <quoted_or_bare_val>` even when adjacent to `(` / `)` or without spaces
     let user_role = claims.role.trim().to_lowercase();
-    let words: Vec<String> = sql_filter.split_whitespace().map(|s| s.to_string()).collect();
-    for window in words.windows(3) {
-        if window[0].eq_ignore_ascii_case("@request.auth.role") {
-            let op = &window[1];
-            let val = window[2]
-                .trim_matches(|c| c == '\'' || c == '"' || c == '(' || c == ')')
-                .to_lowercase();
-            let matches = user_role == val;
-            let target_phrase = format!("{} {} {}", window[0], op, window[2]);
-            let replacement = if (op == "=" || op == "==") && matches {
-                "1 = 1"
-            } else if (op == "!=" || op == "<>") && !matches {
-                "1 = 1"
-            } else {
-                "1 = 0"
-            };
-            sql_filter = sql_filter.replace(&target_phrase, replacement);
+    const ROLE_TOK: &str = "@request.auth.role";
+    let mut out_filter = String::with_capacity(sql_filter.len());
+    let mut pos = 0;
+    let lower_filter = sql_filter.to_ascii_lowercase();
+    while let Some(rel_idx) = lower_filter[pos..].find(ROLE_TOK) {
+        let start = pos + rel_idx;
+        out_filter.push_str(&sql_filter[pos..start]);
+        let mut cur = start + ROLE_TOK.len();
+        let rest_bytes = sql_filter.as_bytes();
+        while cur < rest_bytes.len() && rest_bytes[cur].is_ascii_whitespace() {
+            cur += 1;
         }
+        let op = if sql_filter[cur..].starts_with("==") {
+            cur += 2;
+            "=="
+        } else if sql_filter[cur..].starts_with("!=") {
+            cur += 2;
+            "!="
+        } else if sql_filter[cur..].starts_with("<>") {
+            cur += 2;
+            "<>"
+        } else if sql_filter[cur..].starts_with('=') {
+            cur += 1;
+            "="
+        } else {
+            // Not a comparison; keep literal token and advance
+            out_filter.push_str(&sql_filter[start..start + ROLE_TOK.len()]);
+            pos = start + ROLE_TOK.len();
+            continue;
+        };
+        while cur < rest_bytes.len() && rest_bytes[cur].is_ascii_whitespace() {
+            cur += 1;
+        }
+        let val_start = cur;
+        let val_raw = if cur < rest_bytes.len() && (rest_bytes[cur] == b'\'' || rest_bytes[cur] == b'"') {
+            let quote = rest_bytes[cur];
+            cur += 1;
+            let inner_start = cur;
+            while cur < rest_bytes.len() && rest_bytes[cur] != quote {
+                cur += 1;
+            }
+            let inner = &sql_filter[inner_start..cur];
+            if cur < rest_bytes.len() && rest_bytes[cur] == quote {
+                cur += 1;
+            }
+            inner
+        } else {
+            while cur < rest_bytes.len()
+                && !rest_bytes[cur].is_ascii_whitespace()
+                && rest_bytes[cur] != b')'
+                && rest_bytes[cur] != b'&'
+                && rest_bytes[cur] != b'|'
+            {
+                cur += 1;
+            }
+            &sql_filter[val_start..cur]
+        };
+        let matches = user_role == val_raw.trim().to_lowercase();
+        let replacement = if (op == "=" || op == "==") && matches {
+            "1 = 1"
+        } else if (op == "!=" || op == "<>") && !matches {
+            "1 = 1"
+        } else {
+            "1 = 0"
+        };
+        out_filter.push_str(replacement);
+        pos = cur;
     }
+    out_filter.push_str(&sql_filter[pos..]);
+    sql_filter = out_filter;
 
     if let Some(cf) = client_filter {
         let trimmed_cf = cf.trim();

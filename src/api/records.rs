@@ -10,14 +10,15 @@ use serde_json::{json, Map, Value};
 
 use crate::core::app::AppState;
 use crate::core::auth::{
-    authenticate_headers, build_row_level_security_filter, check_permission, Claims, RecordAction,
+    authenticate_headers, build_row_level_security_filter, check_permission, check_session,
+    Claims, RecordAction,
 };
 use crate::core::db::get_collection_by_name_or_id;
 use crate::core::realtime::RealtimeMessage;
 use crate::core::record::{
-    count_records, create_record, delete_record, delete_records_batch, get_all_records_with_limit,
-    get_record, get_record_with, list_records_with, project_record_fields, update_record,
-    PaginatedRecords,
+    count_records, create_record, delete_record, delete_records_batch,
+    get_all_records_with_limit_auth, get_record, get_record_with_auth, list_records_with_auth,
+    project_record_fields, update_record, PaginatedRecords,
 };
 use crate::core::schema::{Collection, CollectionType, FieldType};
 
@@ -275,6 +276,35 @@ pub fn resolve_resource_relations(
     None
 }
 
+pub fn validate_role_against_list(
+    valid_roles: &[String],
+    auth: Option<&crate::core::auth::Claims>,
+    payload: &Map<String, Value>,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if auth.map(|c| c.is_admin()).unwrap_or(false) {
+        return Ok(());
+    }
+    if let Some(role_val) = payload.get("role") {
+        if let Some(role_str) = role_val.as_str() {
+            let trimmed = role_str.trim();
+            if !trimmed.is_empty() && !valid_roles.iter().any(|r| r.eq_ignore_ascii_case(trimmed)) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "code": 400,
+                        "message": format!(
+                            "Role '{}' is not available. Available roles are: {}",
+                            trimmed,
+                            valid_roles.join(", ")
+                        )
+                    })),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn validate_role_if_present(
     db: &crate::core::db::DbPool,
     auth: Option<&crate::core::auth::Claims>,
@@ -285,22 +315,9 @@ pub async fn validate_role_if_present(
     }
     if let Some(role_val) = payload.get("role") {
         if let Some(role_str) = role_val.as_str() {
-            let trimmed = role_str.trim();
-            if !trimmed.is_empty() {
+            if !role_str.trim().is_empty() {
                 let valid_roles = crate::core::db::get_available_roles(db).await;
-                if !valid_roles.iter().any(|r| r.eq_ignore_ascii_case(trimmed)) {
-                    return Err((
-                        StatusCode::BAD_REQUEST,
-                        Json(json!({
-                            "code": 400,
-                            "message": format!(
-                                "Role '{}' is not available. Available roles are: {}",
-                                trimmed,
-                                valid_roles.join(", ")
-                            )
-                        })),
-                    ));
-                }
+                return validate_role_against_list(&valid_roles, auth, payload);
             }
         }
     }
@@ -423,6 +440,9 @@ pub async fn list(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::List, &col, auth.as_ref(), None)?;
 
     let (sort_clause, client_filter) = resolve_list_sort_and_filter(&params);
@@ -443,14 +463,14 @@ pub async fn list(
         .or(params.per_page_snake)
         .or(params.limit.map(|l| l as i64));
 
-    if params.all.unwrap_or(false) || effective_per_page == Some(-1) || effective_per_page == Some(0) {
+    if params.all.unwrap_or(false) || matches!(effective_per_page, Some(v) if v <= 0) {
         let requested_limit = params.limit;
         let effective_limit = match requested_limit {
             Some(l) if l > 0 => std::cmp::min(l, 5000),
             _ => 5000,
         };
 
-        let mut records = get_all_records_with_limit(
+        let mut records = get_all_records_with_limit_auth(
             &state.db,
             &col,
             sort_clause.as_deref(),
@@ -458,6 +478,7 @@ pub async fn list(
             with_refs.as_deref(),
             Some(effective_limit),
             None,
+            auth.as_ref(),
         )
         .await
         .map_err(|e| {
@@ -483,14 +504,15 @@ pub async fn list(
         }));
     }
 
-    let mut res = list_records_with(
+    let mut res = list_records_with_auth(
         &state.db,
         &col,
-        params.page.unwrap_or(1),
-        effective_per_page.unwrap_or(30),
+        params.page.unwrap_or(1).max(1),
+        effective_per_page.unwrap_or(30).clamp(1, 5000),
         sort_clause.as_deref(),
         filter_clause.as_deref(),
         with_refs.as_deref(),
+        auth.as_ref(),
     )
     .await
     .map_err(|e| {
@@ -531,6 +553,9 @@ pub async fn all(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::All, &col, auth.as_ref(), None)?;
 
     let (sort_clause, client_filter) = resolve_all_sort_and_filter(&params);
@@ -555,7 +580,7 @@ pub async fn all(
     };
     let offset = params.offset.or(params.skip);
 
-    let mut records = get_all_records_with_limit(
+    let mut records = get_all_records_with_limit_auth(
         &state.db,
         &col,
         sort_clause.as_deref(),
@@ -563,6 +588,7 @@ pub async fn all(
         with_refs.as_deref(),
         Some(effective_limit),
         offset,
+        auth.as_ref(),
     )
     .await
     .map_err(|e| {
@@ -603,6 +629,9 @@ pub async fn count(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::List, &col, auth.as_ref(), None)?;
 
     let (_, client_filter) = resolve_all_sort_and_filter(&params);
@@ -650,6 +679,9 @@ pub async fn first(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::View, &col, auth.as_ref(), None)?;
 
     let (sort_clause, client_filter) = resolve_all_sort_and_filter(&params);
@@ -666,7 +698,7 @@ pub async fn first(
     let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("all")), client_fields.as_deref());
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
-    let mut records = get_all_records_with_limit(
+    let mut records = get_all_records_with_limit_auth(
         &state.db,
         &col,
         sort_clause.as_deref(),
@@ -674,6 +706,7 @@ pub async fn first(
         with_refs.as_deref(),
         Some(1),
         None,
+        auth.as_ref(),
     )
     .await
     .map_err(|e| {
@@ -776,6 +809,9 @@ pub async fn get_one(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::View, &col, auth.as_ref(), None)?;
 
     let client_with = parse_with_param(params.with.as_deref(), params.expand.as_deref(), params.auto_load);
@@ -785,7 +821,7 @@ pub async fn get_one(
     let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("view")), client_fields.as_deref());
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
-    let mut record = get_record_with(&state.db, &col, &id, with_refs.as_deref())
+    let mut record = get_record_with_auth(&state.db, &col, &id, with_refs.as_deref(), auth.as_ref())
         .await
         .map_err(|e| {
             (
@@ -800,6 +836,8 @@ pub async fn get_one(
             )
         })?;
 
+    check_permission(RecordAction::View, &col, auth.as_ref(), Some(&record.data))?;
+
     if let Some(ref f_refs) = fields_refs {
         project_record_fields(&mut record, Some(f_refs));
     }
@@ -810,6 +848,7 @@ pub async fn get_one(
 async fn parse_request_payload(
     req: axum::extract::Request,
     state: &AppState,
+    col: &Collection,
 ) -> Result<(Map<String, Value>, Vec<(String, String, Vec<u8>)>), (StatusCode, Json<Value>)> {
     let is_multipart = req
         .headers()
@@ -831,8 +870,14 @@ async fn parse_request_payload(
 
         let mut payload = Map::new();
         let mut files = Vec::new();
+        let max_bytes = crate::api::files::max_file_bytes();
 
-        while let Ok(Some(field)) = multipart.next_field().await {
+        while let Some(field) = multipart.next_field().await.map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": format!("Invalid multipart field: {}", e) })),
+            )
+        })? {
             let field_name = field.name().unwrap_or("").to_string();
             if field_name.is_empty() {
                 continue;
@@ -842,26 +887,91 @@ async fn parse_request_payload(
             if let Some(orig_name) = file_name {
                 if !orig_name.trim().is_empty() {
                     let safe_name = crate::api::files::sanitize_filename(&orig_name);
-                    if let Ok(bytes) = field.bytes().await {
-                        files.push((field_name.clone(), safe_name.clone(), bytes.to_vec()));
-                        payload.insert(field_name, Value::String(safe_name));
+                    let bytes = field.bytes().await.map_err(|e| {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({ "code": 400, "message": format!("Failed to read uploaded file: {}", e) })),
+                        )
+                    })?;
+                    if bytes.len() > max_bytes {
+                        return Err((
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            Json(json!({
+                                "code": 413,
+                                "message": format!("File exceeds maximum size of {} MB.", max_bytes / 1024 / 1024)
+                            })),
+                        ));
                     }
+                    files.push((field_name.clone(), safe_name.clone(), bytes.to_vec()));
+                    payload.insert(field_name, Value::String(safe_name));
                 }
-            } else if let Ok(text) = field.text().await {
-                let val = if text.eq_ignore_ascii_case("true") {
-                    Value::Bool(true)
-                } else if text.eq_ignore_ascii_case("false") {
-                    Value::Bool(false)
-                } else if text.eq_ignore_ascii_case("null") {
-                    Value::Null
-                } else if let Ok(n) = text.parse::<i64>() {
-                    Value::from(n)
-                } else if let Ok(f) = text.parse::<f64>() {
-                    Value::from(f)
-                } else if text.starts_with('{') || text.starts_with('[') {
-                    serde_json::from_str(&text).unwrap_or(Value::String(text))
-                } else {
-                    Value::String(text)
+            } else {
+                let text = field.text().await.map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "code": 400, "message": format!("Failed to read form field: {}", e) })),
+                    )
+                })?;
+                let schema_type = col
+                    .schema
+                    .iter()
+                    .find(|f| f.name == field_name)
+                    .map(|f| &f.field_type);
+                let val = match schema_type {
+                    Some(FieldType::Text | FieldType::Email | FieldType::Url | FieldType::Date | FieldType::Select) => {
+                        if text.eq_ignore_ascii_case("null") {
+                            Value::Null
+                        } else {
+                            Value::String(text)
+                        }
+                    }
+                    Some(FieldType::Bool) => {
+                        if text.eq_ignore_ascii_case("true") || text == "1" {
+                            Value::Bool(true)
+                        } else if text.eq_ignore_ascii_case("false") || text == "0" {
+                            Value::Bool(false)
+                        } else if text.eq_ignore_ascii_case("null") {
+                            Value::Null
+                        } else {
+                            Value::String(text)
+                        }
+                    }
+                    Some(FieldType::Number) => {
+                        if text.eq_ignore_ascii_case("null") {
+                            Value::Null
+                        } else if let Ok(n) = text.parse::<i64>() {
+                            Value::from(n)
+                        } else if let Ok(f) = text.parse::<f64>() {
+                            if f.is_finite() {
+                                Value::from(f)
+                            } else {
+                                Value::String(text)
+                            }
+                        } else {
+                            Value::String(text)
+                        }
+                    }
+                    _ => {
+                        if text.eq_ignore_ascii_case("true") {
+                            Value::Bool(true)
+                        } else if text.eq_ignore_ascii_case("false") {
+                            Value::Bool(false)
+                        } else if text.eq_ignore_ascii_case("null") {
+                            Value::Null
+                        } else if let Ok(n) = text.parse::<i64>() {
+                            Value::from(n)
+                        } else if let Ok(f) = text.parse::<f64>() {
+                            if f.is_finite() {
+                                Value::from(f)
+                            } else {
+                                Value::String(text)
+                            }
+                        } else if text.starts_with('{') || text.starts_with('[') {
+                            serde_json::from_str(&text).unwrap_or(Value::String(text))
+                        } else {
+                            Value::String(text)
+                        }
+                    }
                 };
                 payload.insert(field_name, val);
             }
@@ -914,9 +1024,12 @@ pub async fn create(
         })?;
 
     let auth = authenticate_headers(req.headers())?;
+    if auth.is_some() {
+        check_session(&state, req.headers()).await?;
+    }
     check_permission(RecordAction::Create, &col, auth.as_ref(), None)?;
 
-    let (mut payload, mut pending_files) = parse_request_payload(req, &state).await?;
+    let (mut payload, mut pending_files) = parse_request_payload(req, &state, &col).await?;
     retain_file_fields(&col, &mut payload, &mut pending_files);
     strip_privileged_fields(&col, auth.as_ref(), &mut payload);
     validate_role_if_present(&state.db, auth.as_ref(), &payload).await?;
@@ -995,6 +1108,9 @@ pub async fn update(
         })?;
 
     let auth = authenticate_headers(req.headers())?;
+    if auth.is_some() {
+        check_session(&state, req.headers()).await?;
+    }
 
     let existing = get_record(&state.db, &col, &id)
         .await
@@ -1022,22 +1138,24 @@ pub async fn update(
         existing_map.as_ref(),
     )?;
 
-    let (mut payload, mut pending_files) = parse_request_payload(req, &state).await?;
+    let (mut payload, mut pending_files) = parse_request_payload(req, &state, &col).await?;
     retain_file_fields(&col, &mut payload, &mut pending_files);
     strip_privileged_fields(&col, auth.as_ref(), &mut payload);
     validate_role_if_present(&state.db, auth.as_ref(), &payload).await?;
 
+    let safe_id = crate::api::files::is_safe_segment(&id);
+
     // Save any uploaded files directly to storage for this record
-    if !pending_files.is_empty() {
+    if !pending_files.is_empty() && safe_id {
         let rec_dir = state.storage_dir.join(&col.name).join(&id);
         let _ = tokio::fs::create_dir_all(&rec_dir).await;
 
         for (field_name, safe_name, data) in pending_files {
             // Delete old file if present in existing record for this field to override cleanly
             if let Some(old_val) = existing.data.get(&field_name).and_then(|v| v.as_str()) {
-                if !old_val.is_empty() && old_val != safe_name {
+                if crate::api::files::is_safe_segment(old_val) && old_val != safe_name {
                     let old_dest = rec_dir.join(old_val);
-                    if old_dest.exists() {
+                    if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
                         let _ = tokio::fs::remove_file(&old_dest).await;
                     }
                 }
@@ -1050,16 +1168,18 @@ pub async fn update(
     }
 
     // Check if any file field was explicitly set to null/empty string to remove the file
-    for field in &col.schema {
-        if field.field_type == crate::core::schema::FieldType::File {
-            if let Some(new_val) = payload.get(&field.name) {
-                if new_val.is_null() || new_val.as_str() == Some("") {
-                    if let Some(old_val) = existing.data.get(&field.name).and_then(|v| v.as_str()) {
-                        if !old_val.is_empty() {
-                            let rec_dir = state.storage_dir.join(&col.name).join(&id);
-                            let old_dest = rec_dir.join(old_val);
-                            if old_dest.exists() {
-                                let _ = tokio::fs::remove_file(&old_dest).await;
+    if safe_id {
+        for field in &col.schema {
+            if field.field_type == crate::core::schema::FieldType::File {
+                if let Some(new_val) = payload.get(&field.name) {
+                    if new_val.is_null() || new_val.as_str() == Some("") {
+                        if let Some(old_val) = existing.data.get(&field.name).and_then(|v| v.as_str()) {
+                            if crate::api::files::is_safe_segment(old_val) {
+                                let rec_dir = state.storage_dir.join(&col.name).join(&id);
+                                let old_dest = rec_dir.join(old_val);
+                                if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
+                                    let _ = tokio::fs::remove_file(&old_dest).await;
+                                }
                             }
                         }
                     }
@@ -1153,9 +1273,11 @@ pub async fn delete(
 
     if deleted {
         // Remove storage directory for this record to clean up all uploaded files
-        let rec_dir = state.storage_dir.join(&col.name).join(&id);
-        if rec_dir.exists() {
-            let _ = tokio::fs::remove_dir_all(&rec_dir).await;
+        if crate::api::files::is_safe_segment(&id) {
+            let rec_dir = state.storage_dir.join(&col.name).join(&id);
+            if tokio::fs::try_exists(&rec_dir).await.unwrap_or(false) {
+                let _ = tokio::fs::remove_dir_all(&rec_dir).await;
+            }
         }
 
         // Realtime broadcast event (only if enabled on this collection)
@@ -1198,16 +1320,22 @@ pub async fn export_records(
 
     // Exporting dumps the whole table, so it needs at least the collection's list permission.
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::All, &col, auth.as_ref(), None)?;
+    let all_or_list_rule = col.all_rule.as_deref().or(col.list_rule.as_deref());
+    let filter_clause = build_row_level_security_filter(all_or_list_rule, auth.as_ref(), None);
 
-    let items = get_all_records_with_limit(
+    let items = get_all_records_with_limit_auth(
         &state.db,
         &col,
         Some("+created"),
-        None,
+        filter_clause.as_deref(),
         None,
         Some(MAX_EXPORT_ROWS),
         None,
+        auth.as_ref(),
     )
     .await
         .map_err(|e| {
@@ -1275,12 +1403,13 @@ pub async fn import_records(
         ));
     }
 
+    let valid_roles = crate::core::db::get_available_roles(&state.db).await;
     let mut imported_count = 0;
     let mut errors = Vec::new();
 
     for (index, mut payload) in items.into_iter().enumerate() {
         strip_privileged_fields(&col, auth.as_ref(), &mut payload);
-        validate_role_if_present(&state.db, auth.as_ref(), &payload).await?;
+        validate_role_against_list(&valid_roles, auth.as_ref(), &payload)?;
         match create_record(&state.db, &col, payload).await {
             Ok(rec) => {
                 imported_count += 1;
@@ -1394,9 +1523,11 @@ pub async fn delete_batch(
         })?;
 
     for (id, existing) in authorized_ids {
-        let rec_dir = state.storage_dir.join(&col.name).join(&id);
-        if rec_dir.exists() {
-            let _ = tokio::fs::remove_dir_all(&rec_dir).await;
+        if crate::api::files::is_safe_segment(&id) {
+            let rec_dir = state.storage_dir.join(&col.name).join(&id);
+            if tokio::fs::try_exists(&rec_dir).await.unwrap_or(false) {
+                let _ = tokio::fs::remove_dir_all(&rec_dir).await;
+            }
         }
         if col.realtime {
             state.realtime.broadcast(RealtimeMessage::new(
@@ -1465,11 +1596,12 @@ pub async fn create_batch(
     }
 
     let auth_user_id = auth.as_ref().map(|c| c.sub.clone());
+    let valid_roles = crate::core::db::get_available_roles(&state.db).await;
     let mut created_records = Vec::with_capacity(items.len());
 
     for mut item in items {
         strip_privileged_fields(&col, auth.as_ref(), &mut item);
-        validate_role_if_present(&state.db, auth.as_ref(), &item).await?;
+        validate_role_against_list(&valid_roles, auth.as_ref(), &item)?;
         if col.blameable || col.collection_type == crate::core::schema::CollectionType::Auth {
             if let Some(ref uid) = auth_user_id {
                 if !item.contains_key("created_by") {

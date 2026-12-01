@@ -60,30 +60,45 @@ pub async fn serve_admin_ui(
     path: axum::extract::Path<Option<String>>,
 ) -> impl IntoResponse {
     let file_path = path.0.unwrap_or_else(|| "index.html".to_string());
-    let target = if file_path.is_empty() || file_path == "/" {
+    let trimmed = file_path.trim_start_matches('/');
+    let target = if trimmed.is_empty() {
         "index.html"
     } else {
-        &file_path
+        trimmed
     };
 
+    // Reject path traversal segments, backslashes, or NUL bytes
+    if target.contains("..") || target.contains('\\') || target.contains('\0') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
     // 1. In local development, prioritize live files from disk so UI updates are instant
-    let disk_file = std::path::Path::new("src/ui/static").join(target);
-    if disk_file.is_file() {
-        if let Ok(bytes) = std::fs::read(&disk_file) {
-            let mime = mime_guess::from_path(target).first_or_octet_stream();
-            let builder = Response::builder()
-                .header(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_str(mime.as_ref())
-                        .unwrap_or(HeaderValue::from_static("text/html")),
-                )
-                .header(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("no-cache, no-store, must-revalidate"),
-                );
-            return builder
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    let base_dir = std::path::Path::new("src/ui/static");
+    if let Ok(canon_base) = tokio::fs::canonicalize(base_dir).await {
+        let candidate = canon_base.join(target);
+        if let Ok(canon_file) = tokio::fs::canonicalize(&candidate).await {
+            let is_file = tokio::fs::metadata(&canon_file)
+                .await
+                .map(|m| m.is_file())
+                .unwrap_or(false);
+            if canon_file.starts_with(&canon_base) && is_file {
+                if let Ok(bytes) = tokio::fs::read(&canon_file).await {
+                    let mime = mime_guess::from_path(target).first_or_octet_stream();
+                    let builder = Response::builder()
+                        .header(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_str(mime.as_ref())
+                                .unwrap_or(HeaderValue::from_static("text/html")),
+                        )
+                        .header(
+                            header::CACHE_CONTROL,
+                            HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+                        );
+                    return builder
+                        .body(Body::from(bytes))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
         }
     }
 
@@ -103,22 +118,20 @@ pub async fn serve_admin_ui(
 
     // 4. SPA Fallback: for routes like /tables, /tables/:name, /monitor, /storage, /settings, serve index.html
     // Prioritize live disk file if present
-    let disk_index = std::path::Path::new("src/ui/static/index.html");
-    if disk_index.is_file() {
-        if let Ok(bytes) = std::fs::read(&disk_index) {
-            let builder = Response::builder()
-                .header(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("text/html; charset=utf-8"),
-                )
-                .header(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("no-cache, no-store, must-revalidate"),
-                );
-            return builder
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-        }
+    let disk_index = base_dir.join("index.html");
+    if let Ok(bytes) = tokio::fs::read(&disk_index).await {
+        let builder = Response::builder()
+            .header(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            )
+            .header(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+            );
+        return builder
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
     // Fallback to embedded index.html
