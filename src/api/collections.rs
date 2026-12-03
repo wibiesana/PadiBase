@@ -10,7 +10,8 @@ use crate::core::app::AppState;
 use crate::core::auth::require_admin;
 use crate::core::db::{
     create_or_update_collection_table, delete_collection, get_collection_by_name_or_id,
-    is_safe_identifier, list_collections, rename_collection, save_collection_metadata,
+    is_safe_identifier, is_system_schema_field, list_collections, rename_collection,
+    save_collection_metadata,
 };
 use crate::core::schema::{generate_id, Collection};
 
@@ -108,6 +109,7 @@ pub async fn create(
     require_admin(&state, &headers).await?;
     payload.name = payload.name.trim().to_lowercase();
     validate_collection(&payload)?;
+    payload.schema.retain(|f| !is_system_schema_field(&f.name));
 
     // Periksa apakah nama sudah ada
     if let Ok(Some(_)) = get_collection_by_name_or_id(&state.db, &payload.name).await {
@@ -157,6 +159,7 @@ pub async fn update(
     payload.created = existing.created;
     payload.updated = chrono::Utc::now().to_rfc3339();
     validate_collection(&payload)?;
+    payload.schema.retain(|f| !is_system_schema_field(&f.name));
 
     // Sinkronisasi skema tabel (tambah kolom baru jika ada)
     create_or_update_collection_table(&state.db, &payload)

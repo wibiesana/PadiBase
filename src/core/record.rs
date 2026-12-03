@@ -1070,6 +1070,127 @@ pub async fn eager_load_relations(
     .await
 }
 
+struct PreparedRelationFetch<'a> {
+    rel: &'a super::db::DetectedRelation,
+    requested_fields: Option<Vec<String>>,
+    ids: Vec<Val>,
+}
+
+async fn fetch_relation_map<'a>(
+    pool: &'a DbPool,
+    rel: &'a super::db::DetectedRelation,
+    requested_fields: Option<Vec<String>>,
+    ids: Vec<Val>,
+    auth: Option<&'a crate::core::auth::Claims>,
+) -> (&'a super::db::DetectedRelation, std::collections::HashMap<String, Value>) {
+    let target_col = super::db::get_collection_by_name_or_id(pool, &rel.target_table)
+        .await
+        .ok()
+        .flatten();
+
+    let (cols_select, filter_fields) = if let Some(ref fields) = requested_fields {
+        let target_meta = super::db::get_table_metadata(pool, &rel.target_table).await.ok();
+        let mut selected_cols: Vec<String> = Vec::new();
+        // Always ensure target_pk is included in the SELECT query so foreign rows can be mapped back
+        selected_cols.push(rel.target_pk.clone());
+
+        for f in fields {
+            let clean = f.trim();
+            if clean.is_empty() || is_hidden_sensitive_column(clean) {
+                continue;
+            }
+            // Check if valid identifier (alphanumeric and underscore) to protect against injection
+            if !clean.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+                continue;
+            }
+            if let Some(ref meta) = target_meta {
+                if !meta.has_column(clean) {
+                    continue;
+                }
+            }
+            if !selected_cols.iter().any(|c| c.eq_ignore_ascii_case(clean)) {
+                selected_cols.push(clean.to_string());
+            }
+        }
+
+        let cols_str = selected_cols
+            .iter()
+            .map(|c| format!("`{}`", c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (cols_str, Some(fields.clone()))
+    } else {
+        let default_str = if rel.display_col == rel.target_pk {
+            format!("`{}`", rel.target_pk)
+        } else {
+            format!("`{}`, `{}`", rel.target_pk, rel.display_col)
+        };
+        (default_str, None)
+    };
+
+    let mut rows = Vec::new();
+    for chunk in ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT {} FROM `{}` WHERE `{}` IN ({});",
+            cols_select, rel.target_table, rel.target_pk, placeholders
+        );
+        if let Ok(mut chunk_rows) = pool.fetch_all(&sql, chunk).await {
+            rows.append(&mut chunk_rows);
+        }
+    }
+
+    let mut map: std::collections::HashMap<String, Value> = std::collections::HashMap::with_capacity(rows.len());
+    for row in rows {
+        if let Some(ref tc) = target_col {
+            if let Some(row_obj) = row.as_object() {
+                if crate::core::auth::check_permission(
+                    crate::core::auth::RecordAction::View,
+                    tc,
+                    auth,
+                    Some(row_obj),
+                )
+                .is_err()
+                {
+                    continue;
+                }
+            }
+        }
+        let pk_val = json_get_str(&row, &rel.target_pk);
+        let pk_val = if pk_val.is_empty() {
+            json_get_str(&row, "id")
+        } else {
+            pk_val
+        };
+
+        let mut rel_obj = Map::new();
+        if let Value::Object(obj) = row {
+            for (k, v) in obj {
+                if is_hidden_sensitive_column(&k) {
+                    continue;
+                }
+                if let Some(ref allowed) = filter_fields {
+                    if allowed.iter().any(|af| af.eq_ignore_ascii_case(&k))
+                        || k.eq_ignore_ascii_case(&rel.target_pk)
+                        || k == "id"
+                    {
+                        rel_obj.insert(k, v);
+                    }
+                } else {
+                    rel_obj.insert(k, v);
+                }
+            }
+        }
+        if !rel_obj.contains_key("id") && !pk_val.is_empty() {
+            rel_obj.insert("id".to_string(), Value::String(pk_val.clone()));
+        }
+
+        map.insert(pk_val, Value::Object(rel_obj));
+    }
+
+    (rel, map)
+}
+
 pub async fn eager_load_relations_with_auth(
     pool: &DbPool,
     table_name: &str,
@@ -1127,6 +1248,7 @@ pub async fn eager_load_relations_with_auth(
         all_relations.iter().map(|r| (r, None)).collect()
     };
 
+    let mut prepared: Vec<PreparedRelationFetch<'_>> = Vec::with_capacity(target_relations.len());
     for (rel, requested_fields) in target_relations {
         let mut ids = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -1152,112 +1274,30 @@ pub async fn eager_load_relations_with_auth(
             }
         }
 
-        if ids.is_empty() {
-            continue;
+        if !ids.is_empty() {
+            prepared.push(PreparedRelationFetch {
+                rel,
+                requested_fields,
+                ids,
+            });
         }
+    }
 
-        let target_col = super::db::get_collection_by_name_or_id(pool, &rel.target_table)
-            .await
-            .ok()
-            .flatten();
+    if prepared.is_empty() {
+        return Ok(());
+    }
 
-        let (cols_select, filter_fields) = if let Some(ref fields) = requested_fields {
-            let target_meta = super::db::get_table_metadata(pool, &rel.target_table).await.ok();
-            let mut selected_cols: Vec<String> = Vec::new();
-            // Always ensure target_pk is included in the SELECT query so foreign rows can be mapped back
-            selected_cols.push(rel.target_pk.clone());
+    let fetched_maps = if prepared.len() == 1 {
+        let item = prepared.pop().unwrap();
+        vec![fetch_relation_map(pool, item.rel, item.requested_fields, item.ids, auth).await]
+    } else {
+        let futs = prepared.into_iter().map(|item| {
+            fetch_relation_map(pool, item.rel, item.requested_fields, item.ids, auth)
+        });
+        futures::future::join_all(futs).await
+    };
 
-            for f in fields {
-                let clean = f.trim();
-                if clean.is_empty() || is_hidden_sensitive_column(clean) {
-                    continue;
-                }
-                // Check if valid identifier (alphanumeric and underscore) to protect against injection
-                if !clean.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
-                    continue;
-                }
-                if let Some(ref meta) = target_meta {
-                    if !meta.has_column(clean) {
-                        continue;
-                    }
-                }
-                if !selected_cols.iter().any(|c| c.eq_ignore_ascii_case(clean)) {
-                    selected_cols.push(clean.to_string());
-                }
-            }
-
-            let cols_str = selected_cols
-                .iter()
-                .map(|c| format!("`{}`", c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            (cols_str, Some(fields.clone()))
-        } else {
-            let default_str = if rel.display_col == rel.target_pk {
-                format!("`{}`", rel.target_pk)
-            } else {
-                format!("`{}`, `{}`", rel.target_pk, rel.display_col)
-            };
-            (default_str, None)
-        };
-
-        let mut rows = Vec::new();
-        for chunk in ids.chunks(500) {
-            let placeholders = vec!["?"; chunk.len()].join(", ");
-            let sql = format!(
-                "SELECT {} FROM `{}` WHERE `{}` IN ({});",
-                cols_select, rel.target_table, rel.target_pk, placeholders
-            );
-            if let Ok(mut chunk_rows) = pool.fetch_all(&sql, chunk).await {
-                rows.append(&mut chunk_rows);
-            }
-        }
-
-        let mut map: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
-        for row in rows {
-            if let Some(ref tc) = target_col {
-                if let Some(row_obj) = row.as_object() {
-                    if crate::core::auth::check_permission(
-                        crate::core::auth::RecordAction::View,
-                        tc,
-                        auth,
-                        Some(row_obj),
-                    )
-                    .is_err()
-                    {
-                        continue;
-                    }
-                }
-            }
-            let pk_val = json_get_str(&row, &rel.target_pk);
-            let pk_val = if pk_val.is_empty() {
-                json_get_str(&row, "id")
-            } else {
-                pk_val
-            };
-
-            let mut rel_obj = Map::new();
-            if let Some(obj) = row.as_object() {
-                for (k, v) in obj {
-                    if is_hidden_sensitive_column(k) {
-                        continue;
-                    }
-                    if let Some(ref allowed) = filter_fields {
-                        if allowed.iter().any(|af| af.eq_ignore_ascii_case(k)) || k.eq_ignore_ascii_case(&rel.target_pk) || k == "id" {
-                            rel_obj.insert(k.clone(), v.clone());
-                        }
-                    } else {
-                        rel_obj.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-            if !rel_obj.contains_key("id") && !pk_val.is_empty() {
-                rel_obj.insert("id".to_string(), Value::String(pk_val.clone()));
-            }
-
-            map.insert(pk_val, Value::Object(rel_obj));
-        }
-
+    for (rel, map) in fetched_maps {
         for rec in records.iter_mut() {
             let fk_val = rec.data.get(&rel.column).cloned();
             if let Some(val) = fk_val {
@@ -1347,9 +1387,14 @@ pub async fn get_all_records_with_limit_auth(
     );
     let rows = pool.fetch_all(&sql, &[]).await?;
 
+    let has_bool_or_json = col.collection_type == CollectionType::Auth
+        || col
+            .schema
+            .iter()
+            .any(|f| matches!(f.field_type, FieldType::Bool | FieldType::Json));
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
-        items.push(json_row_into_record(row, col, &meta)?);
+        items.push(json_row_into_record_fast(row, col, &meta, has_bool_or_json)?);
     }
 
     let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
@@ -1390,6 +1435,31 @@ pub async fn list_records_with_auth(
     with_relations: Option<&[&str]>,
     auth: Option<&crate::core::auth::Claims>,
 ) -> Result<PaginatedRecords> {
+    list_records_with_options(
+        pool,
+        col,
+        page,
+        per_page,
+        sort,
+        filter,
+        with_relations,
+        auth,
+        false,
+    )
+    .await
+}
+
+pub async fn list_records_with_options(
+    pool: &DbPool,
+    col: &Collection,
+    page: i64,
+    per_page: i64,
+    sort: Option<&str>,
+    filter: Option<&str>,
+    with_relations: Option<&[&str]>,
+    auth: Option<&crate::core::auth::Claims>,
+    skip_total: bool,
+) -> Result<PaginatedRecords> {
     if per_page <= 0 {
         let items = get_all_records_with_limit_auth(pool, col, sort, filter, with_relations, Some(5000), None, auth).await?;
         let total_items = items.len() as i64;
@@ -1410,34 +1480,45 @@ pub async fn list_records_with_auth(
     let (filter_sql, sort_sql) = build_filter_and_sort_sql(&meta, col, sort, filter)?;
     let cols_sql = build_select_columns(&meta);
 
-    // Execute COUNT(*) and SELECT items concurrently in parallel to halve pagination latency
-    let count_sql = format!(
-        "SELECT COUNT(*) as `total` FROM `{}` {};",
-        col.name, filter_sql
-    );
     let sql = format!(
         "SELECT {} FROM `{}` {} {} LIMIT ? OFFSET ?;",
         cols_sql, col.name, filter_sql, sort_sql
     );
     let bind_params = [Val::Int(per_page), Val::Int(offset)];
 
-    let (total_row_res, rows_res) = tokio::join!(
-        pool.fetch_one(&count_sql, &[]),
-        pool.fetch_all(&sql, &bind_params)
-    );
-
-    let total_row = total_row_res?;
-    let rows = rows_res?;
-    let total_items = json_get_i64(&total_row, "total");
-    let total_pages = if total_items <= 0 {
-        1
+    let (total_items, total_pages, rows) = if skip_total {
+        let rows = pool.fetch_all(&sql, &bind_params).await?;
+        (-1, -1, rows)
     } else {
-        total_items.saturating_add(per_page - 1) / per_page
+        // Execute COUNT(*) and SELECT items concurrently in parallel to halve pagination latency
+        let count_sql = format!(
+            "SELECT COUNT(*) as `total` FROM `{}` {};",
+            col.name, filter_sql
+        );
+        let (total_row_res, rows_res) = tokio::join!(
+            pool.fetch_one(&count_sql, &[]),
+            pool.fetch_all(&sql, &bind_params)
+        );
+
+        let total_row = total_row_res?;
+        let rows = rows_res?;
+        let total_items = json_get_i64(&total_row, "total");
+        let total_pages = if total_items <= 0 {
+            1
+        } else {
+            total_items.saturating_add(per_page - 1) / per_page
+        };
+        (total_items, total_pages, rows)
     };
 
+    let has_bool_or_json = col.collection_type == CollectionType::Auth
+        || col
+            .schema
+            .iter()
+            .any(|f| matches!(f.field_type, FieldType::Bool | FieldType::Json));
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
-        items.push(json_row_into_record(row, col, &meta)?);
+        items.push(json_row_into_record_fast(row, col, &meta, has_bool_or_json)?);
     }
 
     let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
@@ -1472,7 +1553,56 @@ fn canonical_field_name<'a>(raw_name: &'a str, col: &'a Collection) -> &'a str {
     raw_name
 }
 
-fn json_row_into_record(row: Value, col: &Collection, meta: &TableMetadata) -> Result<Record> {
+#[derive(Clone, Copy)]
+enum FieldKind {
+    Normal,
+    Bool,
+    Json,
+}
+
+#[inline]
+fn resolve_field_kind(name: &str, col: &Collection) -> FieldKind {
+    if name == "verified" || name == "emailVisibility" {
+        return FieldKind::Bool;
+    }
+    for f in &col.schema {
+        if f.name == name {
+            return match f.field_type {
+                FieldType::Bool => FieldKind::Bool,
+                FieldType::Json => FieldKind::Json,
+                _ => FieldKind::Normal,
+            };
+        }
+    }
+    FieldKind::Normal
+}
+
+#[inline]
+fn map_record_field_value(raw_val: Value, kind: FieldKind) -> Value {
+    match kind {
+        FieldKind::Bool => match raw_val {
+            Value::Bool(b) => Value::Bool(b),
+            Value::Number(n) => Value::Bool(n.as_i64().unwrap_or(0) != 0),
+            Value::String(s) => Value::Bool(s == "1" || s.eq_ignore_ascii_case("true")),
+            _ => Value::Bool(false),
+        },
+        FieldKind::Json => {
+            if let Value::String(s) = raw_val {
+                serde_json::from_str::<Value>(&s).unwrap_or(Value::String(s))
+            } else {
+                raw_val
+            }
+        }
+        FieldKind::Normal => raw_val,
+    }
+}
+
+fn json_row_into_record_fast(
+    row: Value,
+    col: &Collection,
+    meta: &TableMetadata,
+    has_bool_or_json: bool,
+) -> Result<Record> {
     let id_str = json_get_str(&row, &meta.pk_column);
     let id_str = if id_str.is_empty() {
         json_get_str(&row, "id")
@@ -1480,67 +1610,64 @@ fn json_row_into_record(row: Value, col: &Collection, meta: &TableMetadata) -> R
         id_str
     };
 
-    let mut data = match row {
-        Value::Object(obj) => {
-            let mut out = Map::with_capacity(obj.len() + 1);
-            for (raw_name, raw_val) in obj {
-                // Do not expose sensitive credentials in record output (matching padi_rust / padi_go / padi_php hidden fields)
-                if is_hidden_sensitive_column(&raw_name) {
-                    continue;
-                }
+    let data = match row {
+        Value::Object(mut obj) => {
+            let needs_rebuild = obj
+                .keys()
+                .any(|k| is_hidden_sensitive_column(k) || canonical_field_name(k, col) != k);
 
-                let name = canonical_field_name(&raw_name, col);
-                let schema_field = col.schema.iter().find(|f| f.name == name);
-
-                let is_bool_field = name == "verified"
-                    || name == "emailVisibility"
-                    || schema_field
-                        .map(|f| f.field_type == FieldType::Bool)
-                        .unwrap_or(false);
-
-                let is_json_field = schema_field
-                    .map(|f| f.field_type == FieldType::Json)
-                    .unwrap_or(false);
-
-                let val: Value = if is_bool_field {
-                    match raw_val {
-                        Value::Bool(b) => Value::Bool(b),
-                        Value::Number(n) => Value::Bool(n.as_i64().unwrap_or(0) != 0),
-                        Value::String(s) => {
-                            Value::Bool(s == "1" || s.eq_ignore_ascii_case("true"))
+            if !needs_rebuild {
+                if has_bool_or_json {
+                    for (k, v) in obj.iter_mut() {
+                        let kind = resolve_field_kind(k, col);
+                        if !matches!(kind, FieldKind::Normal) {
+                            let taken = std::mem::replace(v, Value::Null);
+                            *v = map_record_field_value(taken, kind);
                         }
-                        _ => Value::Bool(false),
                     }
-                } else if is_json_field {
-                    if let Value::String(s) = raw_val {
-                        serde_json::from_str::<Value>(&s).unwrap_or(Value::String(s))
+                }
+                if !obj.contains_key("id") && !id_str.is_empty() {
+                    obj.insert("id".to_string(), Value::String(id_str.clone()));
+                }
+                obj
+            } else {
+                let mut out = Map::with_capacity(obj.len() + 1);
+                for (raw_name, raw_val) in obj {
+                    if is_hidden_sensitive_column(&raw_name) {
+                        continue;
+                    }
+                    let name = canonical_field_name(&raw_name, col);
+                    let kind = if has_bool_or_json {
+                        resolve_field_kind(name, col)
                     } else {
-                        raw_val
-                    }
-                } else {
-                    raw_val
-                };
-
-                let key = if name == raw_name {
-                    raw_name
-                } else {
-                    name.to_string()
-                };
-                out.insert(key, val);
+                        FieldKind::Normal
+                    };
+                    let key = if name == raw_name {
+                        raw_name
+                    } else {
+                        name.to_string()
+                    };
+                    out.insert(key, map_record_field_value(raw_val, kind));
+                }
+                if !out.contains_key("id") && !id_str.is_empty() {
+                    out.insert("id".to_string(), Value::String(id_str.clone()));
+                }
+                out
             }
-            out
         }
         _ => Map::new(),
     };
 
-    if !data.contains_key("id") && !id_str.is_empty() {
-        data.insert("id".to_string(), Value::String(id_str.clone()));
-    }
+    Ok(Record { id: id_str, data })
+}
 
-    Ok(Record {
-        id: id_str,
-        data,
-    })
+fn json_row_into_record(row: Value, col: &Collection, meta: &TableMetadata) -> Result<Record> {
+    let has_bool_or_json = col.collection_type == CollectionType::Auth
+        || col
+            .schema
+            .iter()
+            .any(|f| matches!(f.field_type, FieldType::Bool | FieldType::Json));
+    json_row_into_record_fast(row, col, meta, has_bool_or_json)
 }
 
 fn json_row_to_record(row: &Value, col: &Collection, meta: &TableMetadata) -> Result<Record> {

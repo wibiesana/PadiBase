@@ -17,7 +17,7 @@ use crate::core::db::get_collection_by_name_or_id;
 use crate::core::realtime::RealtimeMessage;
 use crate::core::record::{
     count_records, create_record, delete_record, delete_records_batch,
-    get_all_records_with_limit_auth, get_record, get_record_with_auth, list_records_with_auth,
+    get_all_records_with_limit_auth, get_record, get_record_with_auth, list_records_with_options,
     project_record_fields, update_record, PaginatedRecords,
 };
 use crate::core::schema::{Collection, CollectionType, FieldType};
@@ -115,6 +115,10 @@ pub struct ListParams {
     pub limit: Option<usize>,
     pub fields: Option<String>,
     pub select: Option<String>,
+    #[serde(rename = "skipTotal")]
+    pub skip_total: Option<bool>,
+    #[serde(rename = "skip_total")]
+    pub skip_total_snake: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -144,6 +148,10 @@ pub struct AllParams {
     pub skip: Option<usize>,
     pub fields: Option<String>,
     pub select: Option<String>,
+    #[serde(rename = "skipTotal")]
+    pub skip_total: Option<bool>,
+    #[serde(rename = "skip_total")]
+    pub skip_total_snake: Option<bool>,
 }
 
 pub fn parse_fields_param(fields: Option<&str>, select: Option<&str>) -> Option<Vec<String>> {
@@ -504,7 +512,8 @@ pub async fn list(
         }));
     }
 
-    let mut res = list_records_with_auth(
+    let skip_total = params.skip_total.or(params.skip_total_snake).unwrap_or(false);
+    let mut res = list_records_with_options(
         &state.db,
         &col,
         params.page.unwrap_or(1).max(1),
@@ -513,6 +522,7 @@ pub async fn list(
         filter_clause.as_deref(),
         with_refs.as_deref(),
         auth.as_ref(),
+        skip_total,
     )
     .await
     .map_err(|e| {

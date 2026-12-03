@@ -1019,6 +1019,7 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
                     }
                 }
             }
+            let sqlite_cache_kb = Env::get_int("SQLITE_CACHE_SIZE_KB", 64_000).clamp(4_000, 1_048_576);
             #[allow(unused_mut)]
             let mut options = SqliteConnectOptions::from_str(&db_url)?
                 .create_if_missing(true)
@@ -1027,7 +1028,7 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
                 .synchronous(SqliteSynchronous::Normal)
                 .statement_cache_capacity(512)
                 .pragma("temp_store", "MEMORY")
-                .pragma("cache_size", "-16000")
+                .pragma("cache_size", format!("-{}", sqlite_cache_kb))
                 .busy_timeout(std::time::Duration::from_secs(15));
             #[cfg(not(target_os = "windows"))]
             {
@@ -1251,20 +1252,6 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
                 },
                 super::schema::SchemaField {
                     name: "last_login_at".to_string(),
-                    field_type: FieldType::Text,
-                    required: false,
-                    unique: false,
-                    options: serde_json::json!({}),
-                },
-                super::schema::SchemaField {
-                    name: "created_by".to_string(),
-                    field_type: FieldType::Text,
-                    required: false,
-                    unique: false,
-                    options: serde_json::json!({}),
-                },
-                super::schema::SchemaField {
-                    name: "updated_by".to_string(),
                     field_type: FieldType::Text,
                     required: false,
                     unique: false,
@@ -2424,6 +2411,14 @@ pub fn map_column_to_schema_field(col: &IntrospectedColumn) -> SchemaField {
     }
 }
 
+/// Returns `true` if `name` is a built-in system/audit column managed automatically by PadiBase.
+pub fn is_system_schema_field(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "id" | "created" | "updated" | "created_at" | "updated_at" | "created_by" | "updated_by"
+    )
+}
+
 /// Automatically inspect physical tables in the database and synchronize them into `_collections`.
 pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
     let tables = list_physical_tables(pool).await?;
@@ -2439,6 +2434,11 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
         // Check if collection already exists in _collections
         if let Ok(Some(mut existing_col)) = get_collection_by_name_or_id(pool, table_name).await {
             let mut schema_updated = false;
+            let before_len = existing_col.schema.len();
+            existing_col.schema.retain(|f| !is_system_schema_field(&f.name));
+            if existing_col.schema.len() != before_len {
+                schema_updated = true;
+            }
             let mut has_email = false;
             let mut has_password = false;
             for col_info in &cols {
@@ -2449,10 +2449,7 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
                 if col_name_lower.contains("password") {
                     has_password = true;
                 }
-                if col_info.name.eq_ignore_ascii_case("id")
-                    || col_info.name.eq_ignore_ascii_case("created")
-                    || col_info.name.eq_ignore_ascii_case("updated")
-                {
+                if is_system_schema_field(&col_info.name) {
                     continue;
                 }
                 let already_has = existing_col
@@ -2493,11 +2490,8 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
                 has_password = true;
             }
 
-            // Exclude id, created, updated as base record attributes in PadiBase
-            if col_info.name.eq_ignore_ascii_case("id")
-                || col_info.name.eq_ignore_ascii_case("created")
-                || col_info.name.eq_ignore_ascii_case("updated")
-            {
+            // Exclude system/audit fields as base record attributes in PadiBase
+            if is_system_schema_field(&col_info.name) {
                 continue;
             }
 
