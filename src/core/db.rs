@@ -8,7 +8,7 @@ use sqlx::{
     mysql::MySqlPoolOptions,
     postgres::PgPoolOptions,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
-    Column, Row,
+    Column, Row, TypeInfo, ValueRef,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -811,20 +811,40 @@ fn sqlite_row_to_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let cols = row.columns();
     let mut map = Map::with_capacity(cols.len());
     for (i, col) in cols.iter().enumerate() {
-        let v = if let Ok(v) = row.try_get::<Option<i64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<f64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<bool>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<String>, _>(i) {
-            v.map(parse_json_str_or_val)
-        } else if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(i) {
-            v.map(|x| String::from_utf8(x).map(parse_json_str_or_val).unwrap_or(Value::Null))
-        } else {
-            None
+        let v = match row.try_get_raw(i) {
+            Ok(raw) => {
+                if raw.is_null() {
+                    Value::Null
+                } else {
+                    match raw.type_info().name() {
+                        "INTEGER" => row.try_get::<i64, _>(i).map(Value::from).unwrap_or(Value::Null),
+                        "REAL" => row.try_get::<f64, _>(i).map(|x| json!(x)).unwrap_or(Value::Null),
+                        "BOOLEAN" => row.try_get::<bool, _>(i).map(Value::Bool).unwrap_or(Value::Null),
+                        "TEXT" | "DATE" | "TIME" | "DATETIME" => row
+                            .try_get::<String, _>(i)
+                            .map(parse_json_str_or_val)
+                            .unwrap_or(Value::Null),
+                        "BLOB" => row
+                            .try_get::<Vec<u8>, _>(i)
+                            .map(|x| String::from_utf8(x).map(parse_json_str_or_val).unwrap_or(Value::Null))
+                            .unwrap_or(Value::Null),
+                        _ => {
+                            if let Ok(v) = row.try_get::<i64, _>(i) {
+                                Value::from(v)
+                            } else if let Ok(v) = row.try_get::<f64, _>(i) {
+                                json!(v)
+                            } else if let Ok(v) = row.try_get::<String, _>(i) {
+                                parse_json_str_or_val(v)
+                            } else {
+                                Value::Null
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => Value::Null,
         };
-        map.insert(col.name().to_string(), v.unwrap_or(Value::Null));
+        map.insert(col.name().to_string(), v);
     }
     Value::Object(map)
 }
@@ -1019,7 +1039,7 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
                     }
                 }
             }
-            let sqlite_cache_kb = Env::get_int("SQLITE_CACHE_SIZE_KB", 64_000).clamp(4_000, 1_048_576);
+            let sqlite_cache_kb = Env::get_int("SQLITE_CACHE_SIZE_KB", 16_000).clamp(4_000, 1_048_576);
             #[allow(unused_mut)]
             let mut options = SqliteConnectOptions::from_str(&db_url)?
                 .create_if_missing(true)

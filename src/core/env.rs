@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{LazyLock, RwLock};
@@ -410,5 +411,196 @@ impl Env {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.insert(key.to_string(), value.to_string());
         refresh_derived_config(&cache);
+    }
+
+    /// Create a default English `.env` file with a random 64-character `JWT_SECRET`
+    /// and `localhost` / `127.0.0.1` CORS examples if the file does not already exist.
+    ///
+    /// Returns `Ok(true)` if a new file was created, or `Ok(false)` if it already existed.
+    pub fn ensure_default_file(path: impl AsRef<Path>) -> std::io::Result<bool> {
+        let path = path.as_ref();
+        if path.exists() {
+            return Ok(false);
+        }
+
+        let jwt_secret = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+
+        let content = format!(
+            r#"# ============================================================================
+# PadiBase - Environment & Database Configuration (.env)
+# Compatible with Padi Rust API Framework (padi_core)
+# ============================================================================
+
+APP_NAME="PadiBase Studio"
+APP_ENV=development
+APP_DEBUG=true
+APP_HOST=127.0.0.1
+APP_PORT=8085
+
+# ============================================================================
+# DATABASE SELECTION
+# Default: SQLite (Active).
+# To switch databases, comment out ('#') the SQLite configuration below,
+# then uncomment the database block you want to use.
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# 1. SQLITE (Default - Active)
+# ----------------------------------------------------------------------------
+DB_DRIVER=sqlite
+DB_DATABASE=padi_data/data.db
+DB_MAX_CONNECTIONS=20
+
+# ----------------------------------------------------------------------------
+# 2. MYSQL (Uncomment to use MySQL)
+# ----------------------------------------------------------------------------
+# DB_DRIVER=mysql
+# DB_HOST=127.0.0.1
+# DB_PORT=3306
+# DB_DATABASE=db_padi
+# DB_USERNAME=root
+# DB_PASSWORD=
+# DB_MAX_CONNECTIONS=20
+
+# ----------------------------------------------------------------------------
+# 3. MARIADB (Uncomment to use MariaDB)
+# ----------------------------------------------------------------------------
+# DB_DRIVER=mariadb
+# DB_HOST=127.0.0.1
+# DB_PORT=3306
+# DB_DATABASE=db_padi
+# DB_USERNAME=root
+# DB_PASSWORD=
+# DB_MAX_CONNECTIONS=20
+
+# ----------------------------------------------------------------------------
+# 4. POSTGRESQL (Uncomment to use PostgreSQL)
+# ----------------------------------------------------------------------------
+# DB_DRIVER=postgres
+# DB_HOST=127.0.0.1
+# DB_PORT=5432
+# DB_DATABASE=db_padi
+# DB_USERNAME=postgres
+# DB_PASSWORD=postgres
+# DB_MAX_CONNECTIONS=20
+
+# ----------------------------------------------------------------------------
+# 5. OR USE A SINGLE FULL DATABASE_URL LINE (Optional)
+# ----------------------------------------------------------------------------
+# DATABASE_URL=sqlite://padi_data/data.db
+# DATABASE_URL=mysql://root:@127.0.0.1:3306/db_padi
+# DATABASE_URL=mariadb://root:@127.0.0.1:3306/db_padi
+# DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/db_padi
+
+# ============================================================================
+# API Response Format (Padi Rust Standard)
+# Options: full (default: message, message_code, success, item, meta, debug)
+#          simple (message, success, item, meta)
+#          raw (raw data without envelope)
+# ============================================================================
+RESPONSE_FORMAT=full
+
+# ============================================================================
+# Relationships & Eager Loading (Padi Rust Standard)
+# Auto-loads related models (e.g. author_id -> author: {{ id, name }})
+# Global option:
+#   true  = Eager load relations automatically for ALL tables globally.
+#   false = Follow per-table setting configured in Dashboard (table default: false).
+# ============================================================================
+AUTO_LOAD_RELATIONS=false
+
+# ============================================================================
+# Security, Rate Limiting & CORS (Padi Framework Standard)
+# CORS_ALLOWED_ORIGINS:
+#   * = Allow all origins (default for development; restrict in production)
+#   Or provide a comma-separated list of allowed origins (localhost / 127.0.0.1):
+#   e.g. http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173
+# ============================================================================
+JWT_SECRET={jwt_secret}
+CORS_ALLOWED_ORIGINS=*
+# CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173
+SECURITY_HEADERS=true
+RATE_LIMIT_PER_MINUTE=0
+
+# ============================================================================
+# SMTP & Outgoing Email Configuration (PadiBase Standard)
+# Can also be configured directly from Dashboard -> Settings -> Mail & SMTP
+# ============================================================================
+SMTP_ENABLED=false
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_ENCRYPTION=starttls # starttls | tls | none
+SMTP_FROM_NAME="PadiBase Studio"
+SMTP_FROM_ADDRESS=noreply@example.com
+"#
+        );
+
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(e) => return Err(e),
+        };
+
+        file.write_all(content.as_bytes())?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Env;
+    use std::fs;
+
+    #[test]
+    fn ensure_default_file_creates_english_env_with_cors_examples_and_random_jwt() {
+        let path = std::env::temp_dir().join(format!(
+            "padibase_test_env_{}.env",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = fs::remove_file(&path);
+
+        let created = Env::ensure_default_file(&path).expect("first call should succeed");
+        assert!(created);
+
+        let contents = fs::read_to_string(&path).expect("created .env should be readable");
+        assert!(contents.contains("DATABASE SELECTION"));
+        assert!(contents.contains("Default: SQLite (Active)."));
+        assert!(contents.contains("Uncomment to use MySQL"));
+        assert!(contents.contains(
+            "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173"
+        ));
+
+        let jwt_line = contents
+            .lines()
+            .find(|l| l.starts_with("JWT_SECRET="))
+            .expect("JWT_SECRET line should exist");
+        let jwt_val = jwt_line.trim_start_matches("JWT_SECRET=");
+        assert_eq!(jwt_val.len(), 64);
+        assert_ne!(jwt_val, "PadiBase_default_secure_secret_key_change_me_in_prod");
+
+        for indonesian in ["Aktif", "Untuk ganti", "jika ingin", "tanpa envelope"] {
+            assert!(
+                !contents.contains(indonesian),
+                "unexpected Indonesian text found: {indonesian}"
+            );
+        }
+
+        let created_again = Env::ensure_default_file(&path).expect("second call should succeed");
+        assert!(!created_again);
+
+        let contents_after = fs::read_to_string(&path).expect("file should remain readable");
+        assert_eq!(contents, contents_after);
+
+        let _ = fs::remove_file(&path);
     }
 }

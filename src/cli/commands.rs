@@ -163,13 +163,23 @@ async fn export_api_collection_cli(
 }
 
 pub async fn run_cli() -> Result<()> {
-    Env::load(".env");
     let cli = Cli::parse();
     let data_dir = cli.dir;
     let db_url = cli.db_url;
 
     match cli.command.unwrap_or(Commands::Serve { http: None }) {
         Commands::Serve { http } => {
+            match Env::ensure_default_file(".env") {
+                Ok(true) => {
+                    info!("📝 Created default .env configuration file.");
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::warn!("⚠️  Could not auto-create .env file: {}", err);
+                }
+            }
+            Env::load(".env");
+
             if Env::is_production() && crate::core::auth::jwt_secret_is_weak() {
                 anyhow::bail!(
                     "Refusing to start in production mode with a default or weak JWT_SECRET (< 32 chars). Set a strong JWT_SECRET in your .env or environment."
@@ -243,6 +253,7 @@ pub async fn run_cli() -> Result<()> {
         }
         Commands::Admin { action } => match action {
             AdminCommands::Create { email, password } => {
+                Env::load(".env");
                 let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
                 state.create_admin(&email, &password).await?;
                 println!("Successfully created admin account: {}", email);
@@ -254,6 +265,7 @@ pub async fn run_cli() -> Result<()> {
             base_url,
             force,
         } => {
+            Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force).await?;
         }
