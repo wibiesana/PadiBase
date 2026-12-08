@@ -97,10 +97,10 @@ pub async fn create_job(
         .map(|s| s.trim().to_lowercase())
         .unwrap_or_else(|| "sql".to_string());
 
-    if job_type != "sql" && job_type != "http" {
+    if job_type != "sql" && job_type != "http" && job_type != "function" {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(json!({ "code": 400, "message": "Job 'job_type' must be 'sql' or 'http'." })),
+            Json(json!({ "code": 400, "message": "Job 'job_type' must be 'sql', 'http', or 'function'." })),
         ));
     }
 
@@ -133,6 +133,16 @@ pub async fn create_job(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
+    let function_name = payload
+        .get("function_name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+
+    let function_payload = payload
+        .get("function_payload")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
     if job_type == "sql" && sql_query.as_ref().map_or(true, |q| q.is_empty()) {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -144,6 +154,13 @@ pub async fn create_job(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({ "code": 400, "message": "Field 'http_url' cannot be empty for HTTP jobs." })),
+        ));
+    }
+
+    if job_type == "function" && function_name.as_ref().map_or(true, |f| f.is_empty()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Field 'function_name' cannot be empty for function jobs." })),
         ));
     }
 
@@ -159,6 +176,8 @@ pub async fn create_job(
         http_url,
         http_headers,
         http_body,
+        function_name,
+        function_payload,
         last_run_at: None,
         last_status: None,
         last_duration_ms: None,
@@ -229,7 +248,7 @@ pub async fn update_job(
 
     if let Some(jt) = payload.get("job_type").and_then(|v| v.as_str()) {
         let jt_lower = jt.trim().to_lowercase();
-        if jt_lower == "sql" || jt_lower == "http" {
+        if jt_lower == "sql" || jt_lower == "http" || jt_lower == "function" {
             existing.job_type = jt_lower;
         }
     }
@@ -256,6 +275,14 @@ pub async fn update_job(
 
     if let Some(hb) = payload.get("http_body") {
         existing.http_body = hb.as_str().map(|s| s.to_string());
+    }
+
+    if let Some(fn_name) = payload.get("function_name") {
+        existing.function_name = fn_name.as_str().map(|s| s.trim().to_string());
+    }
+
+    if let Some(fn_payload) = payload.get("function_payload") {
+        existing.function_payload = fn_payload.as_str().map(|s| s.to_string());
     }
 
     existing.updated_at = Utc::now().to_rfc3339();
@@ -316,10 +343,24 @@ pub async fn run_job_now(
     })?;
 
     let is_ok = res.status == "success";
-    let status_code = if is_ok { StatusCode::OK } else { StatusCode::BAD_REQUEST };
-
-    Ok((
-        status_code,
-        Json(json!(res)),
-    ))
+    if is_ok {
+        Ok((StatusCode::OK, Json(json!(res))))
+    } else {
+        let err_msg = res
+            .error
+            .clone()
+            .unwrap_or_else(|| "Cron job execution failed".to_string());
+        Ok((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": 400,
+                "message": err_msg,
+                "job_id": res.job_id,
+                "status": res.status,
+                "duration_ms": res.duration_ms,
+                "result": res.result,
+                "error": res.error,
+            })),
+        ))
+    }
 }

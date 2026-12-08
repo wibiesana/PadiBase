@@ -203,6 +203,9 @@ pub async fn run_cli() -> Result<()> {
             }
 
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
+            }
             let db_driver = state.db.driver_name();
             let app_env = Env::get_or("APP_ENV", "development");
             let app_debug = Env::is_debug();
@@ -255,6 +258,9 @@ pub async fn run_cli() -> Result<()> {
             AdminCommands::Create { email, password } => {
                 Env::load(".env");
                 let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
+            }
                 state.create_admin(&email, &password).await?;
                 println!("Successfully created admin account: {}", email);
             }
@@ -267,6 +273,9 @@ pub async fn run_cli() -> Result<()> {
         } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
+            }
             export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force).await?;
         }
         Commands::Version => {

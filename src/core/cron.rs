@@ -15,7 +15,7 @@ pub struct CronJob {
     pub id: String,
     pub name: String,
     pub schedule: String,
-    pub job_type: String, // "sql" | "http"
+    pub job_type: String, // "sql" | "http" | "function"
     pub enabled: bool,
 
     // SQL options
@@ -31,6 +31,12 @@ pub struct CronJob {
     pub http_headers: Option<HashMap<String, String>>,
     #[serde(default)]
     pub http_body: Option<String>,
+
+    // Server-Side JS Function options
+    #[serde(default)]
+    pub function_name: Option<String>,
+    #[serde(default)]
+    pub function_payload: Option<String>,
 
     // Execution statistics
     #[serde(default)]
@@ -333,6 +339,7 @@ pub async fn save_cron_jobs(pool: &DbPool, jobs: &[CronJob]) -> Result<()> {
 
 /// Add or update a specific cron job.
 pub async fn upsert_cron_job(pool: &DbPool, job: CronJob) -> Result<CronJob> {
+    let _guard = CRON_JOBS_MUTEX.lock().await;
     let mut jobs = get_cron_jobs(pool).await?;
     let mut found = false;
 
@@ -354,6 +361,7 @@ pub async fn upsert_cron_job(pool: &DbPool, job: CronJob) -> Result<CronJob> {
 
 /// Delete a cron job by ID.
 pub async fn delete_cron_job(pool: &DbPool, id: &str) -> Result<bool> {
+    let _guard = CRON_JOBS_MUTEX.lock().await;
     let mut jobs = get_cron_jobs(pool).await?;
     let initial_len = jobs.len();
     jobs.retain(|j| j.id != id);
@@ -513,6 +521,60 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
                                 error_msg = Some(format!("HTTP request failed: {}", e));
                             }
                         }
+                    }
+                }
+            }
+        }
+        "function" => {
+            let fn_name = job.function_name.as_deref().unwrap_or("").trim();
+            if fn_name.is_empty() {
+                status = "failed".to_string();
+                error_msg = Some("Function name is empty".to_string());
+            } else {
+                let fn_dir = Env::get("PADI_FUNCTIONS_DIR")
+                    .filter(|s| !s.trim().is_empty())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::path::PathBuf::from("padi_functions"));
+
+                let payload_val = match job.function_payload.as_deref().map(str::trim) {
+                    Some(s) if !s.is_empty() => serde_json::from_str::<serde_json::Value>(s)
+                        .unwrap_or_else(|_| serde_json::Value::String(s.to_string())),
+                    _ => serde_json::Value::Null,
+                };
+
+                let req = crate::core::functions::FunctionRequest {
+                    method: "POST".to_string(),
+                    path: format!("/api/fn/{}", fn_name.trim_start_matches('/')),
+                    query: serde_json::Map::new(),
+                    headers: serde_json::Map::new(),
+                    body: payload_val,
+                };
+                let auth = Some(crate::core::functions::FunctionAuth {
+                    id: "cron_scheduler".to_string(),
+                    email: "cron@padibase.local".to_string(),
+                    role: "admin".to_string(),
+                    is_admin: true,
+                });
+
+                match crate::core::functions::execute_function(pool, &fn_dir, fn_name, req, auth).await {
+                    Ok(fn_res) => {
+                        let body_str = serde_json::to_string(&fn_res.body).unwrap_or_default();
+                        let preview = if body_str.chars().count() > 500 {
+                            let cut: String = body_str.chars().take(500).collect();
+                            format!("{}... (truncated)", cut)
+                        } else {
+                            body_str
+                        };
+                        if fn_res.status < 400 {
+                            result_msg = Some(format!("FN {} OK: {}", fn_res.status, preview));
+                        } else {
+                            status = "failed".to_string();
+                            error_msg = Some(format!("FN Error {}: {}", fn_res.status, preview));
+                        }
+                    }
+                    Err(e) => {
+                        status = "failed".to_string();
+                        error_msg = Some(format!("Function execution failed: {}", e));
                     }
                 }
             }

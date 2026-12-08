@@ -133,6 +133,7 @@ pub async fn create(
         .await
         .map_err(|e| internal("Failed to save metadata", e))?;
 
+    let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
     Ok((StatusCode::CREATED, Json(payload)))
 }
 
@@ -170,6 +171,7 @@ pub async fn update(
         .await
         .map_err(|e| internal("Failed to save metadata", e))?;
 
+    let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
     Ok(Json(payload))
 }
 
@@ -211,6 +213,7 @@ pub async fn rename(
     let renamed = rename_collection(&state.db, &existing.id, &probe.name)
         .await
         .map_err(|e| internal("Failed to rename table", e))?;
+    let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
     Ok(Json(renamed))
 }
 
@@ -237,6 +240,7 @@ pub async fn delete(
         .map_err(|e| internal("Failed to delete collection", e))?;
 
     if deleted {
+        let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err((
@@ -286,6 +290,7 @@ pub async fn import_collections(
             .await
             .map_err(|e| internal("Failed to import collection metadata", e))?;
     }
+    let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

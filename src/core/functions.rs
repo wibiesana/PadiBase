@@ -1,0 +1,1611 @@
+use anyhow::{anyhow, Result};
+use boa_engine::{js_string, Context, JsNativeError, JsObject, JsValue, NativeFunction, Source};
+use chrono::{DateTime, Utc};
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use tokio::runtime::Handle;
+use uuid::Uuid;
+
+use crate::core::db::{list_collections, DbPool, DbTx, Val};
+use crate::core::env::Env;
+use crate::core::schema::{Collection, FieldType};
+
+type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionConfig {
+    pub methods: Vec<String>,
+    pub rule: String,
+    pub timeout_ms: u64,
+}
+
+impl Default for FunctionConfig {
+    fn default() -> Self {
+        Self {
+            methods: vec!["GET".to_string(), "POST".to_string()],
+            rule: "public".to_string(),
+            timeout_ms: 10_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionMeta {
+    pub name: String,
+    pub path: String,
+    pub endpoint: String,
+    pub methods: Vec<String>,
+    pub rule: String,
+    pub timeout_ms: u64,
+    pub size_bytes: u64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionRequest {
+    pub method: String,
+    pub path: String,
+    pub query: Map<String, Value>,
+    pub headers: Map<String, Value>,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionAuth {
+    pub id: String,
+    pub email: String,
+    pub role: String,
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FunctionExecResult {
+    pub status: u16,
+    pub headers: HashMap<String, String>,
+    pub body: Value,
+    pub logs: Vec<String>,
+    pub duration_ms: u64,
+}
+
+static FUNCTION_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
+    std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::limited(3))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+
+/// Validate and normalize a function name (e.g. "checkout" or "reports/dashboard").
+pub fn sanitize_function_name(raw: &str) -> Result<String> {
+    let mut s = raw.trim().replace('\\', "/");
+    while s.starts_with('/') {
+        s.remove(0);
+    }
+    while s.ends_with('/') {
+        s.pop();
+    }
+    if let Some(stripped) = s.strip_suffix(".js") {
+        s = stripped.to_string();
+    }
+    if s.is_empty() {
+        return Err(anyhow!("Function name cannot be empty."));
+    }
+    if s.contains("..") {
+        return Err(anyhow!("Invalid function name: '..' is not allowed."));
+    }
+
+    let mut clean_segments = Vec::new();
+    for seg in s.split('/') {
+        if seg.is_empty() || seg.starts_with('.') || seg.starts_with('_') {
+            return Err(anyhow!(
+                "Invalid function path segment '{}': cannot be empty or start with '.' or '_'.",
+                seg
+            ));
+        }
+        if !seg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(anyhow!(
+                "Invalid character in function name '{}': only alphanumeric, '_', '-', and '/' are allowed.",
+                seg
+            ));
+        }
+        clean_segments.push(seg);
+    }
+
+    Ok(clean_segments.join("/"))
+}
+
+pub fn resolve_function_file(functions_dir: &Path, name: &str) -> Result<(String, PathBuf)> {
+    let clean = sanitize_function_name(name)?;
+    let mut path = functions_dir.to_path_buf();
+    for seg in clean.split('/') {
+        path.push(seg);
+    }
+    path.set_extension("js");
+    Ok((clean, path))
+}
+
+/// Extract `methods`, `rule`, and `timeoutMs` from comment directives or `export const config = { ... }`.
+pub fn parse_function_config(code: &str) -> FunctionConfig {
+    let mut cfg = FunctionConfig::default();
+
+    // 1. Comment directives: // @methods POST,GET  // @rule authenticated  // @timeout 10000
+    for line in code.lines().take(60) {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("//") {
+            let directive = rest.trim();
+            if let Some(val) = directive.strip_prefix("@methods") {
+                let methods: Vec<String> = val
+                    .split([',', ' '])
+                    .map(|s| s.trim().to_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !methods.is_empty() {
+                    cfg.methods = methods;
+                }
+            } else if let Some(val) = directive.strip_prefix("@rule") {
+                let r = val.trim();
+                if !r.is_empty() {
+                    cfg.rule = r.to_string();
+                }
+            } else if let Some(val) = directive.strip_prefix("@timeout") {
+                if let Ok(ms) = val.trim().parse::<u64>() {
+                    cfg.timeout_ms = ms.clamp(100, 60_000);
+                }
+            }
+        }
+    }
+
+    // 2. Simple `export const config = { ... }` / `const config = { ... }` extraction
+    if let Some(cfg_idx) = code
+        .find("export const config")
+        .or_else(|| code.find("const config"))
+    {
+        let slice = &code[cfg_idx..];
+        if let (Some(open), Some(close)) = (slice.find('{'), slice.find('}')) {
+            if close > open {
+                let block = &slice[open + 1..close];
+                for raw_line in block.lines() {
+                    let line = raw_line.trim().trim_end_matches(',');
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim().trim_matches('"').trim_matches('\'');
+                        let val = v.trim();
+                        match key {
+                            "rule" => {
+                                let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+                                if !unquoted.is_empty() {
+                                    cfg.rule = unquoted.to_string();
+                                }
+                            }
+                            "timeoutMs" | "timeout_ms" => {
+                                if let Ok(ms) = val.parse::<u64>() {
+                                    cfg.timeout_ms = ms.clamp(100, 60_000);
+                                }
+                            }
+                            "methods" => {
+                                let inner = val.trim_start_matches('[').trim_end_matches(']');
+                                let methods: Vec<String> = inner
+                                    .split(',')
+                                    .map(|m| {
+                                        m.trim()
+                                            .trim_matches('"')
+                                            .trim_matches('\'')
+                                            .trim()
+                                            .to_uppercase()
+                                    })
+                                    .filter(|m| !m.is_empty())
+                                    .collect();
+                                if !methods.is_empty() {
+                                    cfg.methods = methods;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    cfg
+}
+
+fn collect_js_files_recursive(
+    root: &Path,
+    current: &Path,
+    out: &mut Vec<FunctionMeta>,
+) -> Result<()> {
+    if !current.exists() {
+        return Ok(());
+    }
+    let mut entries: Vec<_> = std::fs::read_dir(current)?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let path = entry.path();
+        let file_name = entry.file_name();
+        let fname = file_name.to_string_lossy();
+        if fname.starts_with('.') || fname.starts_with('_') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_js_files_recursive(root, &path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("js") {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let name = rel.strip_suffix(".js").unwrap_or(&rel).to_string();
+            let code = std::fs::read_to_string(&path).unwrap_or_default();
+            let cfg = parse_function_config(&code);
+            let meta = std::fs::metadata(&path)?;
+            let updated_at = meta
+                .modified()
+                .ok()
+                .map(|t| DateTime::<Utc>::from(t).to_rfc3339())
+                .unwrap_or_else(|| Utc::now().to_rfc3339());
+
+            out.push(FunctionMeta {
+                endpoint: format!("/api/fn/{}", name),
+                path: rel,
+                name,
+                methods: cfg.methods,
+                rule: cfg.rule,
+                timeout_ms: cfg.timeout_ms,
+                size_bytes: meta.len(),
+                updated_at,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub fn list_functions(functions_dir: &Path) -> Result<Vec<FunctionMeta>> {
+    if !functions_dir.exists() {
+        std::fs::create_dir_all(functions_dir)?;
+    }
+    let mut out = Vec::new();
+    collect_js_files_recursive(functions_dir, functions_dir, &mut out)?;
+    Ok(out)
+}
+
+pub fn read_function_source(functions_dir: &Path, name: &str) -> Result<(FunctionMeta, String)> {
+    let (clean, file_path) = resolve_function_file(functions_dir, name)?;
+    if !file_path.exists() {
+        return Err(anyhow!("Function '{}' not found.", clean));
+    }
+    let code = std::fs::read_to_string(&file_path)?;
+    let cfg = parse_function_config(&code);
+    let meta = std::fs::metadata(&file_path)?;
+    let updated_at = meta
+        .modified()
+        .ok()
+        .map(|t| DateTime::<Utc>::from(t).to_rfc3339())
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
+
+    Ok((
+        FunctionMeta {
+            name: clean.clone(),
+            path: format!("{}.js", clean),
+            endpoint: format!("/api/fn/{}", clean),
+            methods: cfg.methods,
+            rule: cfg.rule,
+            timeout_ms: cfg.timeout_ms,
+            size_bytes: meta.len(),
+            updated_at,
+        },
+        code,
+    ))
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedSource {
+    pub mtime_nanos: u128,
+    pub size_bytes: u64,
+    pub updated_at: String,
+    pub config: FunctionConfig,
+    pub preprocessed_code: String,
+}
+
+static FUNCTION_SOURCE_CACHE: LazyLock<RwLock<HashMap<PathBuf, Arc<CachedSource>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+pub fn get_cached_function(
+    functions_dir: &Path,
+    name: &str,
+) -> Result<(String, PathBuf, Arc<CachedSource>)> {
+    let (clean, file_path) = resolve_function_file(functions_dir, name)?;
+    if !file_path.exists() {
+        return Err(anyhow!("Function '{}' not found.", clean));
+    }
+
+    let meta = std::fs::metadata(&file_path)?;
+    let size_bytes = meta.len();
+    let modified = meta.modified().ok();
+    let mtime_nanos = modified
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+
+    if let Ok(guard) = FUNCTION_SOURCE_CACHE.read() {
+        if let Some(cached) = guard.get(&file_path) {
+            if cached.mtime_nanos == mtime_nanos && cached.size_bytes == size_bytes {
+                return Ok((clean, file_path, cached.clone()));
+            }
+        }
+    }
+
+    let code = std::fs::read_to_string(&file_path)?;
+    let config = parse_function_config(&code);
+    let preprocessed_code = preprocess_js_module(&code);
+    let updated_at = modified
+        .map(|t| DateTime::<Utc>::from(t).to_rfc3339())
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
+
+    let entry = Arc::new(CachedSource {
+        mtime_nanos,
+        size_bytes,
+        updated_at,
+        config,
+        preprocessed_code,
+    });
+
+    if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
+        guard.insert(file_path.clone(), entry.clone());
+    }
+
+    Ok((clean, file_path, entry))
+}
+
+pub fn save_function_source(functions_dir: &Path, name: &str, code: &str) -> Result<FunctionMeta> {
+    let (clean, file_path) = resolve_function_file(functions_dir, name)?;
+    if let Some(parent) = file_path.parent() {
+        if !parent.exists() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(&file_path, code)?;
+    if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
+        guard.remove(&file_path);
+    }
+    let (meta, _) = read_function_source(functions_dir, &clean)?;
+    Ok(meta)
+}
+
+pub fn delete_function(functions_dir: &Path, name: &str) -> Result<bool> {
+    let (_, file_path) = resolve_function_file(functions_dir, name)?;
+    if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
+        guard.remove(&file_path);
+    }
+    if file_path.exists() {
+        std::fs::remove_file(&file_path)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+// ============================================================================
+// AI-READY CONTEXT GENERATOR (padibase.d.ts & AGENTS.md)
+// ============================================================================
+
+fn to_pascal_case(name: &str) -> String {
+    name.split(['_', '-', '/'])
+        .filter(|s| !s.is_empty())
+        .map(|seg| {
+            let mut chars = seg.chars();
+            match chars.next() {
+                None => String::new(),
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            }
+        })
+        .collect()
+}
+
+fn field_type_to_ts(ft: &FieldType) -> &'static str {
+    match ft {
+        FieldType::Number => "number",
+        FieldType::Bool => "boolean",
+        FieldType::Json => "any",
+        _ => "string",
+    }
+}
+
+fn generate_dts(collections: &[Collection]) -> String {
+    let mut out = String::from(
+        r#"// Auto-generated by PadiBase. Do not edit manually.
+// Re-synced automatically on startup and whenever table schemas change.
+
+export interface PadiRequest {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | string;
+  path: string;
+  query: Record<string, string>;
+  headers: Record<string, string>;
+  body: any;
+}
+
+export interface PadiAuth {
+  id: string;
+  email: string;
+  role: string;
+  isAdmin: boolean;
+}
+
+export interface PadiExecuteResult {
+  rowsAffected: number;
+  lastInsertId: number | null;
+}
+
+export interface PadiDbReader {
+  query<T = Record<string, any>>(sql: string, params?: any[]): T[];
+  queryOne<T = Record<string, any>>(sql: string, params?: any[]): T | null;
+  execute(sql: string, params?: any[]): PadiExecuteResult;
+}
+
+export interface PadiDb extends PadiDbReader {
+  transaction<T>(fn: (tx: PadiDbReader) => T): T;
+}
+
+export interface PadiHttpResponse {
+  status: number;
+  ok: boolean;
+  headers: Record<string, string>;
+  body: any;
+  text: string;
+}
+
+export interface PadiHttpOptions {
+  headers?: Record<string, string>;
+  body?: any;
+}
+
+export interface PadiHttp {
+  request(method: string, url: string, options?: PadiHttpOptions): PadiHttpResponse;
+  get(url: string, options?: PadiHttpOptions): PadiHttpResponse;
+  post(url: string, options?: PadiHttpOptions): PadiHttpResponse;
+  put(url: string, options?: PadiHttpOptions): PadiHttpResponse;
+  patch(url: string, options?: PadiHttpOptions): PadiHttpResponse;
+  delete(url: string, options?: PadiHttpOptions): PadiHttpResponse;
+}
+
+export interface PadiCrypto {
+  hmacSha256(secret: string, data: string): string;
+  sha256(data: string): string;
+  uuid(): string;
+}
+
+export interface PadiResponse {
+  __padi_response: true;
+  status: number;
+  headers?: Record<string, string>;
+  body: any;
+}
+
+export interface PadiContext {
+  auth: PadiAuth | null;
+  db: PadiDb;
+  http: PadiHttp;
+  crypto: PadiCrypto;
+  env(key: string, fallback?: string): string;
+  log(...args: any[]): void;
+  json(data: any, status?: number, headers?: Record<string, string>): PadiResponse;
+  error(message: string, status?: number): PadiResponse;
+}
+
+export interface PadiFunctionConfig {
+  methods?: string[];
+  rule?: "public" | "authenticated" | "admin" | string;
+  timeoutMs?: number;
+}
+
+// ================= AUTO-GENERATED TABLE INTERFACES =================
+"#,
+    );
+
+    for col in collections {
+        let iface_name = format!("{}Record", to_pascal_case(&col.name));
+        out.push_str(&format!("\nexport interface {} {{\n", iface_name));
+        out.push_str("  id: string | number;\n");
+        for f in &col.schema {
+            if f.name.eq_ignore_ascii_case("id") {
+                continue;
+            }
+            let ts_type = field_type_to_ts(&f.field_type);
+            let opt = if f.required { "" } else { "?" };
+            out.push_str(&format!("  {}{}: {};\n", f.name, opt, ts_type));
+        }
+        out.push_str("  created_at?: string;\n");
+        out.push_str("  updated_at?: string;\n");
+        out.push_str("}\n");
+    }
+
+    out
+}
+
+const AGENTS_MD_CONTENT: &str = r#"# PadiBase Server-Side Functions Guide (`padi_functions/`)
+
+Each `.js` file in this folder is automatically hot-reloaded and exposed at `/api/fn/<filename>`.
+See `padibase.d.ts` in this directory for exact API signatures and auto-generated database table interfaces.
+
+## File Structure
+```js
+export const config = {
+  methods: ["POST"],       // Allowed HTTP methods (default: ["GET", "POST"])
+  rule: "authenticated",   // "public" | "authenticated" | "admin" | rule expression
+  timeoutMs: 10000,        // Max execution time in ms (100 - 60000)
+};
+
+export default function handler(req, ctx) {
+  return ctx.json({ ok: true });
+}
+```
+
+## Important Runtime Notes
+- `ctx.db.*` and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
+- Use `?` placeholders in SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
+- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => { ... })` automatically rolls back the entire transaction.
+
+## Pattern 1: Atomic Multi-Table Transaction (`padi_functions/checkout.js`)
+```js
+export const config = { methods: ["POST"], rule: "authenticated" };
+
+export default function handler(req, ctx) {
+  const { items } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return ctx.error("Cart items are required", 400);
+  }
+
+  const order = ctx.db.transaction((tx) => {
+    let total = 0;
+    for (const item of items) {
+      const prod = tx.queryOne("SELECT id, price, stock FROM products WHERE id = ?", [item.product_id]);
+      if (!prod || prod.stock < item.qty) {
+        throw new Error(`Insufficient stock for product ${item.product_id}`);
+      }
+      total += prod.price * item.qty;
+    }
+
+    const res = tx.execute(
+      "INSERT INTO orders (user_id, total, status) VALUES (?, ?, 'pending')",
+      [ctx.auth.id, total]
+    );
+    const orderId = res.lastInsertId;
+
+    for (const item of items) {
+      tx.execute(
+        "INSERT INTO order_items (order_id, product_id, qty) VALUES (?, ?, ?)",
+        [orderId, item.product_id, item.qty]
+      );
+      tx.execute("UPDATE products SET stock = stock - ? WHERE id = ?", [item.qty, item.product_id]);
+    }
+    return { orderId, total };
+  });
+
+  return ctx.json(order, 201);
+}
+```
+
+## Pattern 2: Multi-Query Dashboard (`padi_functions/dashboard.js`)
+```js
+export const config = { methods: ["GET"], rule: "authenticated" };
+
+export default function handler(req, ctx) {
+  const summary = ctx.db.queryOne("SELECT COUNT(*) AS total_orders, COALESCE(SUM(total), 0) AS revenue FROM orders");
+  const recent = ctx.db.query("SELECT * FROM orders ORDER BY id DESC LIMIT 5");
+  return ctx.json({ summary, recent });
+}
+```
+
+## Pattern 3: Webhook Signature Verification (`padi_functions/webhook.js`)
+```js
+export const config = { methods: ["POST"], rule: "public" };
+
+export default function handler(req, ctx) {
+  const signature = req.headers["x-signature"] || "";
+  const expected = ctx.crypto.hmacSha256(ctx.env("WEBHOOK_SECRET", "dev-secret"), JSON.stringify(req.body));
+  if (signature !== expected) {
+    return ctx.error("Invalid signature", 401);
+  }
+  return ctx.json({ received: true });
+}
+```
+"#;
+
+pub async fn sync_ai_context(pool: &DbPool, functions_dir: &Path) -> Result<()> {
+    if !functions_dir.exists() {
+        std::fs::create_dir_all(functions_dir)?;
+    }
+    let collections = list_collections(pool).await?;
+    let dts = generate_dts(&collections);
+    std::fs::write(functions_dir.join("padibase.d.ts"), dts)?;
+
+    let agents_path = functions_dir.join("AGENTS.md");
+    if !agents_path.exists() {
+        std::fs::write(agents_path, AGENTS_MD_CONTENT)?;
+    }
+    Ok(())
+}
+
+// ============================================================================
+// EMBEDDED JS EXECUTION ENGINE (boa_engine)
+// ============================================================================
+
+fn json_params_to_vals(v: Value) -> Vec<Val> {
+    let arr = match v {
+        Value::Array(a) => a,
+        Value::Null => return Vec::new(),
+        other => vec![other],
+    };
+    arr.into_iter()
+        .map(|item| match item {
+            Value::Null => Val::Null,
+            Value::Bool(b) => Val::Bool(b),
+            Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    Val::Int(i)
+                } else if let Some(f) = n.as_f64() {
+                    Val::Float(f)
+                } else {
+                    Val::Str(n.to_string())
+                }
+            }
+            Value::String(s) => Val::Str(s),
+            other => Val::Str(other.to_string()),
+        })
+        .collect()
+}
+
+fn preprocess_js_module(code: &str) -> String {
+    let mut out = String::with_capacity(code.len() + 64);
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len() - trimmed.len()];
+        if let Some(rest) = trimmed.strip_prefix("export default async function ") {
+            let fn_rest = rest.trim_start();
+            if fn_rest.starts_with('(') {
+                out.push_str(indent);
+                out.push_str("function __padi_handler");
+                out.push_str(fn_rest);
+            } else if let Some(paren_idx) = fn_rest.find('(') {
+                out.push_str(indent);
+                out.push_str("function __padi_handler");
+                out.push_str(&fn_rest[paren_idx..]);
+            } else {
+                out.push_str(line);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("export default function ") {
+            let fn_rest = rest.trim_start();
+            if fn_rest.starts_with('(') {
+                out.push_str(indent);
+                out.push_str("function __padi_handler");
+                out.push_str(fn_rest);
+            } else if let Some(paren_idx) = fn_rest.find('(') {
+                out.push_str(indent);
+                out.push_str("function __padi_handler");
+                out.push_str(&fn_rest[paren_idx..]);
+            } else {
+                out.push_str(line);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("export default ") {
+            out.push_str(indent);
+            out.push_str("const __padi_handler = ");
+            out.push_str(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("export const ") {
+            out.push_str(indent);
+            out.push_str("const ");
+            out.push_str(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("export let ") {
+            out.push_str(indent);
+            out.push_str("let ");
+            out.push_str(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("export function ") {
+            out.push_str(indent);
+            out.push_str("function ");
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn js_err(msg: impl Into<String>) -> boa_engine::JsError {
+    JsNativeError::error().with_message(msg.into()).into()
+}
+
+fn arg_str(args: &[JsValue], idx: usize, ctx: &mut Context) -> boa_engine::JsResult<String> {
+    match args.get(idx) {
+        Some(v) if !v.is_undefined() && !v.is_null() => {
+            Ok(v.to_string(ctx)?.to_std_string_escaped())
+        }
+        _ => Ok(String::new()),
+    }
+}
+
+struct InvocationState {
+    pool: DbPool,
+    handle: Handle,
+    tx: Option<DbTx<'static>>,
+    logs: Vec<String>,
+}
+
+struct WorkerJob {
+    cache_key: String,
+    mtime_nanos: u128,
+    size_bytes: u64,
+    preprocessed_code: String,
+    pool: DbPool,
+    handle: Handle,
+    req: FunctionRequest,
+    auth: Option<FunctionAuth>,
+    reply: tokio::sync::oneshot::Sender<Result<FunctionExecResult>>,
+}
+
+static JS_WORKER_POOL: LazyLock<std::sync::mpsc::Sender<WorkerJob>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<WorkerJob>();
+    let rx = Arc::new(Mutex::new(rx));
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4);
+
+    for idx in 0..workers {
+        let rx_clone = rx.clone();
+        std::thread::Builder::new()
+            .name(format!("padi-js-worker-{}", idx))
+            .spawn(move || run_js_worker_loop(rx_clone))
+            .expect("Failed to spawn padi-js-worker thread");
+    }
+
+    tx
+});
+
+fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Result<(Context, JsObject)> {
+    let mut context = Context::default();
+    context.runtime_limits_mut().set_loop_iteration_limit(200_000);
+    context.runtime_limits_mut().set_recursion_limit(128);
+
+    // __padi_db_query(sql, paramsJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_db_query"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let sql = arg_str(args, 0, ctx)?;
+                        let params_str = arg_str(args, 1, ctx)?;
+                        let params_val: Value = if params_str.is_empty() {
+                            Value::Array(vec![])
+                        } else {
+                            serde_json::from_str(&params_str)
+                                .map_err(|e| js_err(format!("Invalid SQL params JSON: {}", e)))?
+                        };
+                        let vals = json_params_to_vals(params_val);
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let rows = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    tx.fetch_all(p, &sql, &vals).await
+                                } else {
+                                    p.fetch_all(&sql, &vals).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("DB query error: {}", e)))?;
+
+                        let json_str = serde_json::to_string(&rows)
+                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_db_query: {}", e))?;
+    }
+
+    // __padi_db_query_one(sql, paramsJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_db_query_one"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let sql = arg_str(args, 0, ctx)?;
+                        let params_str = arg_str(args, 1, ctx)?;
+                        let params_val: Value = if params_str.is_empty() {
+                            Value::Array(vec![])
+                        } else {
+                            serde_json::from_str(&params_str)
+                                .map_err(|e| js_err(format!("Invalid SQL params JSON: {}", e)))?
+                        };
+                        let vals = json_params_to_vals(params_val);
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let row = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    tx.fetch_optional(p, &sql, &vals).await
+                                } else {
+                                    p.fetch_optional(&sql, &vals).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("DB queryOne error: {}", e)))?;
+
+                        let json_str = serde_json::to_string(&row)
+                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_db_query_one: {}", e))?;
+    }
+
+    // __padi_db_execute(sql, paramsJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_db_execute"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let sql = arg_str(args, 0, ctx)?;
+                        let params_str = arg_str(args, 1, ctx)?;
+                        let params_val: Value = if params_str.is_empty() {
+                            Value::Array(vec![])
+                        } else {
+                            serde_json::from_str(&params_str)
+                                .map_err(|e| js_err(format!("Invalid SQL params JSON: {}", e)))?
+                        };
+                        let vals = json_params_to_vals(params_val);
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let (affected, last_id) = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    tx.execute(p, &sql, &vals).await
+                                } else {
+                                    p.execute(&sql, &vals).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("DB execute error: {}", e)))?;
+
+                        let res_json = json!({
+                            "rowsAffected": affected,
+                            "lastInsertId": last_id,
+                        })
+                        .to_string();
+                        Ok(JsValue::from(js_string!(res_json)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_db_execute: {}", e))?;
+    }
+
+    // __padi_db_tx_begin()
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_db_tx_begin"),
+                0,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, _args, _ctx| {
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        if inv.tx.is_some() {
+                            return Err(js_err("Nested transactions are not supported."));
+                        }
+                        let tx = inv
+                            .handle
+                            .block_on(inv.pool.begin())
+                            .map_err(|e| js_err(format!("Failed to begin transaction: {}", e)))?;
+                        inv.tx = Some(tx);
+                        Ok(JsValue::undefined())
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_db_tx_begin: {}", e))?;
+    }
+
+    // __padi_db_tx_commit()
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_db_tx_commit"),
+                0,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, _args, _ctx| {
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let tx = inv
+                            .tx
+                            .take()
+                            .ok_or_else(|| js_err("No active transaction to commit."))?;
+                        inv.handle
+                            .block_on(tx.commit())
+                            .map_err(|e| js_err(format!("Transaction commit failed: {}", e)))?;
+                        Ok(JsValue::undefined())
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_db_tx_commit: {}", e))?;
+    }
+
+    // __padi_db_tx_rollback()
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_db_tx_rollback"),
+                0,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, _args, _ctx| {
+                        let mut borrow = st.borrow_mut();
+                        if let Some(inv) = borrow.as_mut() {
+                            if let Some(tx) = inv.tx.take() {
+                                let _ = inv.handle.block_on(tx.rollback());
+                            }
+                        }
+                        Ok(JsValue::undefined())
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_db_tx_rollback: {}", e))?;
+    }
+
+    // __padi_http(method, url, optsJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_http"),
+                3,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let method_str = arg_str(args, 0, ctx)?.to_uppercase();
+                        let raw_url = arg_str(args, 1, ctx)?;
+                        let opts_str = arg_str(args, 2, ctx)?;
+                        let opts: Value = if opts_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&opts_str).unwrap_or_else(|_| json!({}))
+                        };
+
+                        let final_url = if raw_url.starts_with('/') {
+                            let host = Env::get_or("APP_HOST", "127.0.0.1");
+                            let port = Env::get_or("APP_PORT", "8085");
+                            format!("http://{}:{}{}", host, port, raw_url)
+                        } else {
+                            raw_url
+                        };
+
+                        let method = match method_str.as_str() {
+                            "POST" => reqwest::Method::POST,
+                            "PUT" => reqwest::Method::PUT,
+                            "PATCH" => reqwest::Method::PATCH,
+                            "DELETE" => reqwest::Method::DELETE,
+                            "HEAD" => reqwest::Method::HEAD,
+                            _ => reqwest::Method::GET,
+                        };
+
+                        let borrow = st.borrow();
+                        let inv = borrow
+                            .as_ref()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+
+                        let resp_val = inv
+                            .handle
+                            .block_on(async {
+                                let mut rb = FUNCTION_HTTP_CLIENT
+                                    .request(method, &final_url)
+                                    .header("User-Agent", "PadiBase-Functions/1.0");
+
+                                let mut has_ct = false;
+                                if let Some(hdrs) = opts.get("headers").and_then(|v| v.as_object()) {
+                                    for (k, v) in hdrs {
+                                        if k.eq_ignore_ascii_case("content-type") {
+                                            has_ct = true;
+                                        }
+                                        if let Some(vs) = v.as_str() {
+                                            rb = rb.header(k, vs);
+                                        }
+                                    }
+                                }
+
+                                if let Some(body) = opts.get("body") {
+                                    if !body.is_null() {
+                                        if let Some(s) = body.as_str() {
+                                            rb = rb.body(s.to_string());
+                                        } else {
+                                            if !has_ct {
+                                                rb = rb.header("Content-Type", "application/json");
+                                            }
+                                            rb = rb.body(body.to_string());
+                                        }
+                                    }
+                                }
+
+                                let resp = rb.send().await?;
+                                let status = resp.status().as_u16();
+                                let ok = resp.status().is_success();
+                                let mut resp_headers = Map::new();
+                                for (k, v) in resp.headers() {
+                                    if let Ok(s) = v.to_str() {
+                                        resp_headers
+                                            .insert(k.as_str().to_string(), Value::String(s.to_string()));
+                                    }
+                                }
+                                let text = resp.text().await.unwrap_or_default();
+                                let parsed_body = serde_json::from_str::<Value>(&text)
+                                    .unwrap_or_else(|_| Value::String(text.clone()));
+
+                                Ok::<Value, anyhow::Error>(json!({
+                                    "status": status,
+                                    "ok": ok,
+                                    "headers": resp_headers,
+                                    "body": parsed_body,
+                                    "text": text,
+                                }))
+                            })
+                            .map_err(|e| js_err(format!("HTTP request failed: {}", e)))?;
+
+                        Ok(JsValue::from(js_string!(resp_val.to_string())))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_http: {}", e))?;
+    }
+
+    // __padi_hmac_sha256(secret, data)
+    context
+        .register_global_builtin_callable(
+            js_string!("__padi_hmac_sha256"),
+            2,
+            NativeFunction::from_copy_closure(|_this, args, ctx| {
+                let secret = arg_str(args, 0, ctx)?;
+                let data = arg_str(args, 1, ctx)?;
+                let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+                    .map_err(|e| js_err(format!("HMAC init error: {}", e)))?;
+                mac.update(data.as_bytes());
+                let digest = mac.finalize().into_bytes();
+                Ok(JsValue::from(js_string!(hex::encode(digest))))
+            }),
+        )
+        .map_err(|e| anyhow!("Failed to register __padi_hmac_sha256: {}", e))?;
+
+    // __padi_sha256(data)
+    context
+        .register_global_builtin_callable(
+            js_string!("__padi_sha256"),
+            1,
+            NativeFunction::from_copy_closure(|_this, args, ctx| {
+                let data = arg_str(args, 0, ctx)?;
+                let mut hasher = Sha256::new();
+                hasher.update(data.as_bytes());
+                Ok(JsValue::from(js_string!(hex::encode(hasher.finalize()))))
+            }),
+        )
+        .map_err(|e| anyhow!("Failed to register __padi_sha256: {}", e))?;
+
+    // __padi_uuid()
+    context
+        .register_global_builtin_callable(
+            js_string!("__padi_uuid"),
+            0,
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
+                Ok(JsValue::from(js_string!(Uuid::new_v4().to_string())))
+            }),
+        )
+        .map_err(|e| anyhow!("Failed to register __padi_uuid: {}", e))?;
+
+    // __padi_env(key, fallback)
+    context
+        .register_global_builtin_callable(
+            js_string!("__padi_env"),
+            2,
+            NativeFunction::from_copy_closure(|_this, args, ctx| {
+                let key = arg_str(args, 0, ctx)?;
+                let fallback = arg_str(args, 1, ctx)?;
+                let val = Env::get(&key).unwrap_or(fallback);
+                Ok(JsValue::from(js_string!(val)))
+            }),
+        )
+        .map_err(|e| anyhow!("Failed to register __padi_env: {}", e))?;
+
+    // __padi_log(msg)
+    {
+        let st = state_cell;
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_log"),
+                1,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let msg = arg_str(args, 0, ctx)?;
+                        if let Some(inv) = st.borrow_mut().as_mut() {
+                            inv.logs.push(msg);
+                        }
+                        Ok(JsValue::undefined())
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_log: {}", e))?;
+    }
+
+    let bootstrap = r#"
+globalThis.__padi_handlers = Object.create(null);
+
+globalThis.__padi_db_reader = {
+  query(sql, params) {
+    return JSON.parse(__padi_db_query(String(sql), JSON.stringify(params || [])));
+  },
+  queryOne(sql, params) {
+    return JSON.parse(__padi_db_query_one(String(sql), JSON.stringify(params || [])));
+  },
+  execute(sql, params) {
+    return JSON.parse(__padi_db_execute(String(sql), JSON.stringify(params || [])));
+  },
+};
+
+globalThis.__padi_db = {
+  query: globalThis.__padi_db_reader.query,
+  queryOne: globalThis.__padi_db_reader.queryOne,
+  execute: globalThis.__padi_db_reader.execute,
+  transaction(fn) {
+    __padi_db_tx_begin();
+    try {
+      const res = fn(globalThis.__padi_db_reader);
+      __padi_db_tx_commit();
+      return res;
+    } catch (err) {
+      __padi_db_tx_rollback();
+      throw err;
+    }
+  },
+};
+
+globalThis.__padi_http_api = {
+  request(method, url, options) {
+    return JSON.parse(__padi_http(String(method || "GET"), String(url || ""), JSON.stringify(options || {})));
+  },
+  get(url, options) { return this.request("GET", url, options); },
+  post(url, options) { return this.request("POST", url, options); },
+  put(url, options) { return this.request("PUT", url, options); },
+  patch(url, options) { return this.request("PATCH", url, options); },
+  delete(url, options) { return this.request("DELETE", url, options); },
+};
+
+globalThis.__padi_crypto_api = {
+  hmacSha256(secret, data) { return __padi_hmac_sha256(String(secret), String(data)); },
+  sha256(data) { return __padi_sha256(String(data)); },
+  uuid() { return __padi_uuid(); },
+};
+
+function __padi_log_impl(...args) {
+  const formatted = args.map((a) => (typeof a === "object" && a !== null ? JSON.stringify(a) : String(a))).join(" ");
+  __padi_log(formatted);
+}
+
+globalThis.console = {
+  log: (...args) => __padi_log_impl(...args),
+  warn: (...args) => __padi_log_impl("[WARN]", ...args),
+  error: (...args) => __padi_log_impl("[ERROR]", ...args),
+};
+
+globalThis.__padi_make_ctx = function(authObj) {
+  return {
+    auth: authObj,
+    db: globalThis.__padi_db,
+    http: globalThis.__padi_http_api,
+    crypto: globalThis.__padi_crypto_api,
+    env(key, fallback) {
+      return __padi_env(String(key), fallback === undefined ? "" : String(fallback));
+    },
+    log: __padi_log_impl,
+    json(data, status = 200, headers = {}) {
+      return { __padi_response: true, status: Number(status) || 200, headers: headers || {}, body: data };
+    },
+    error(message, status = 400) {
+      return { __padi_response: true, status: Number(status) || 400, headers: {}, body: { code: Number(status) || 400, message: String(message) } };
+    },
+  };
+};
+
+globalThis.__padi_invoke = function(cacheKey, reqJson, authJson) {
+  const fn = globalThis.__padi_handlers[cacheKey];
+  if (typeof fn !== "function") {
+    throw new Error("Function handler not compiled for key: " + cacheKey);
+  }
+  const req = JSON.parse(reqJson);
+  const auth = JSON.parse(authJson);
+  const ctx = globalThis.__padi_make_ctx(auth);
+  const res = fn(req, ctx);
+  if (res && typeof res === "object" && res.__padi_response === true) {
+    return JSON.stringify(res);
+  }
+  return JSON.stringify({
+    __padi_response: true,
+    status: 200,
+    headers: {},
+    body: res === undefined ? null : res,
+  });
+};
+"#;
+
+    context
+        .eval(Source::from_bytes(bootstrap.as_bytes()))
+        .map_err(|e| anyhow!("Failed to initialize JS worker bootstrap: {}", e))?;
+
+    let invoke_val = context
+        .global_object()
+        .get(js_string!("__padi_invoke"), &mut context)
+        .map_err(|e| anyhow!("Missing __padi_invoke: {}", e))?;
+    let invoke_fn = invoke_val
+        .as_object()
+        .cloned()
+        .ok_or_else(|| anyhow!("__padi_invoke is not an object"))?;
+
+    Ok((context, invoke_fn))
+}
+
+fn run_js_worker_loop(rx: Arc<Mutex<std::sync::mpsc::Receiver<WorkerJob>>>) {
+    let state_cell: Rc<RefCell<Option<InvocationState>>> = Rc::new(RefCell::new(None));
+    let (mut context, invoke_fn) = match create_worker_context(state_cell.clone()) {
+        Ok(pair) => pair,
+        Err(e) => {
+            tracing::error!("JS worker initialization failed: {}", e);
+            return;
+        }
+    };
+    let mut compiled_versions: HashMap<String, (u128, u64)> = HashMap::new();
+
+    loop {
+        let job = {
+            let guard = match rx.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            match guard.recv() {
+                Ok(j) => j,
+                Err(_) => break,
+            }
+        };
+
+        let start = Instant::now();
+        let version = (job.mtime_nanos, job.size_bytes);
+        let mut compile_err: Option<anyhow::Error> = None;
+
+        if compiled_versions.get(&job.cache_key) != Some(&version) {
+            let key_json = serde_json::to_string(&job.cache_key).unwrap_or_else(|_| "\"\"".to_string());
+            let compile_script = format!(
+                r#"
+globalThis.__padi_handlers[{key_json}] = (() => {{
+{user_code}
+  const fn = typeof __padi_handler === "function"
+    ? __padi_handler
+    : (typeof handler === "function" ? handler : null);
+  if (!fn) {{
+    throw new Error("Function must export a default handler: export default function handler(req, ctx) {{ ... }}");
+  }}
+  return fn;
+}})();
+"#,
+                key_json = key_json,
+                user_code = job.preprocessed_code
+            );
+
+            if let Err(e) = context.eval(Source::from_bytes(compile_script.as_bytes())) {
+                compile_err = Some(anyhow!("JS compile error: {}", e));
+            } else {
+                compiled_versions.insert(job.cache_key.clone(), version);
+            }
+        }
+
+        if let Some(err) = compile_err {
+            let _ = job.reply.send(Err(err));
+            continue;
+        }
+
+        let req_json = match serde_json::to_string(&job.req) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = job.reply.send(Err(anyhow!("Request serialization error: {}", e)));
+                continue;
+            }
+        };
+        let auth_json = match serde_json::to_string(&job.auth.map(|a| {
+            json!({
+                "id": a.id,
+                "email": a.email,
+                "role": a.role,
+                "isAdmin": a.is_admin,
+            })
+        })) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = job.reply.send(Err(anyhow!("Auth serialization error: {}", e)));
+                continue;
+            }
+        };
+
+        let handle_for_cleanup = job.handle.clone();
+        *state_cell.borrow_mut() = Some(InvocationState {
+            pool: job.pool,
+            handle: job.handle,
+            tx: None,
+            logs: Vec::new(),
+        });
+
+        let call_res = invoke_fn.call(
+            &JsValue::undefined(),
+            &[
+                JsValue::from(js_string!(job.cache_key)),
+                JsValue::from(js_string!(req_json)),
+                JsValue::from(js_string!(auth_json)),
+            ],
+            &mut context,
+        );
+
+        let inv_after = state_cell.borrow_mut().take();
+        let logs = if let Some(mut inv) = inv_after {
+            if let Some(tx) = inv.tx.take() {
+                let _ = handle_for_cleanup.block_on(tx.rollback());
+            }
+            inv.logs
+        } else {
+            Vec::new()
+        };
+
+        let final_res = (|| -> Result<FunctionExecResult> {
+            let js_val = call_res.map_err(|e| anyhow!("JS execution error: {}", e))?;
+            let json_str = js_val
+                .to_string(&mut context)
+                .map_err(|e| anyhow!("Failed to stringify JS result: {}", e))?
+                .to_std_string_escaped();
+
+            let parsed: Value = serde_json::from_str(&json_str)
+                .map_err(|e| anyhow!("Invalid JSON returned by function: {}", e))?;
+
+            let status = parsed
+                .get("status")
+                .and_then(|v| v.as_u64())
+                .map(|s| s as u16)
+                .unwrap_or(200);
+            let headers: HashMap<String, String> = parsed
+                .get("headers")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let body = parsed.get("body").cloned().unwrap_or(Value::Null);
+
+            Ok(FunctionExecResult {
+                status,
+                headers,
+                body,
+                logs,
+                duration_ms: start.elapsed().as_millis() as u64,
+            })
+        })();
+
+        let _ = job.reply.send(final_res);
+    }
+}
+
+pub async fn execute_function(
+    pool: &DbPool,
+    functions_dir: &Path,
+    name: &str,
+    req: FunctionRequest,
+    auth: Option<FunctionAuth>,
+) -> Result<FunctionExecResult> {
+    let (clean, file_path, cached) = get_cached_function(functions_dir, name)?;
+    let timeout_ms = cached.config.timeout_ms.clamp(100, 60_000);
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+
+    let job = WorkerJob {
+        cache_key: file_path.to_string_lossy().into_owned(),
+        mtime_nanos: cached.mtime_nanos,
+        size_bytes: cached.size_bytes,
+        preprocessed_code: cached.preprocessed_code.clone(),
+        pool: pool.clone(),
+        handle: Handle::current(),
+        req,
+        auth,
+        reply: reply_tx,
+    };
+
+    JS_WORKER_POOL
+        .send(job)
+        .map_err(|_| anyhow!("JS worker pool is unavailable"))?;
+
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), reply_rx).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(_)) => Err(anyhow!("JS worker dropped response for '{}'", clean)),
+        Err(_) => Err(anyhow!("Function '{}' timed out after {}ms", clean, timeout_ms)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::db::init_db_with_url;
+
+    #[tokio::test]
+    async fn test_js_function_json_log_crypto_and_transaction() {
+        let base_dir = std::env::temp_dir().join(format!("padi_fn_test_{}", Uuid::new_v4()));
+        let data_dir = base_dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let fn_dir = base_dir.join("padi_functions");
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        let pool = init_db_with_url(&data_dir, None).await.unwrap();
+        pool.execute(
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, total INTEGER)",
+            &[],
+        )
+        .await
+        .unwrap();
+        pool.execute(
+            "CREATE TABLE order_items (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, qty INTEGER)",
+            &[],
+        )
+        .await
+        .unwrap();
+
+        // 1. Test JSON + log + crypto + committed transaction
+        let code = r#"
+export const config = { methods: ["POST"], rule: "public" };
+export default function handler(req, ctx) {
+  ctx.log("processing", req.body.qty);
+  const sig = ctx.crypto.hmacSha256("secret", "hello");
+  const out = ctx.db.transaction((tx) => {
+    const o = tx.execute("INSERT INTO orders (total) VALUES (?)", [req.body.qty * 100]);
+    tx.execute("INSERT INTO order_items (order_id, qty) VALUES (?, ?)", [o.lastInsertId, req.body.qty]);
+    return { orderId: o.lastInsertId };
+  });
+  return ctx.json({ orderId: out.orderId, sig }, 201);
+}
+"#;
+        save_function_source(&fn_dir, "checkout", code).unwrap();
+
+        let res = execute_function(
+            &pool,
+            &fn_dir,
+            "checkout",
+            FunctionRequest {
+                method: "POST".to_string(),
+                path: "/api/fn/checkout".to_string(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: json!({ "qty": 3 }),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(res.status, 201);
+        assert_eq!(res.logs, vec!["processing 3".to_string()]);
+        assert_eq!(
+            res.body.get("sig").and_then(|v| v.as_str()),
+            Some("88aab3ede8d3adf94d26ab90d3bafd4a2083070c3bcce9c014ee04a443847c0b")
+        );
+
+        let orders = pool.fetch_all("SELECT * FROM orders", &[]).await.unwrap();
+        assert_eq!(orders.len(), 1);
+        let items = pool.fetch_all("SELECT * FROM order_items", &[]).await.unwrap();
+        assert_eq!(items.len(), 1);
+
+        // 2. Test transaction rollback on error
+        let fail_code = r#"
+export default function handler(req, ctx) {
+  ctx.db.transaction((tx) => {
+    tx.execute("INSERT INTO orders (total) VALUES (999)", []);
+    throw new Error("force rollback");
+  });
+}
+"#;
+        save_function_source(&fn_dir, "fail_tx", fail_code).unwrap();
+        let err = execute_function(
+            &pool,
+            &fn_dir,
+            "fail_tx",
+            FunctionRequest {
+                method: "GET".to_string(),
+                path: "/api/fn/fail_tx".to_string(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await;
+        assert!(err.is_err());
+        let orders_after = pool.fetch_all("SELECT * FROM orders", &[]).await.unwrap();
+        assert_eq!(orders_after.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[tokio::test]
+    async fn test_js_function_in_memory_cache_and_hot_reload() {
+        let base_dir = std::env::temp_dir().join(format!("padi_fn_hot_{}", Uuid::new_v4()));
+        let data_dir = base_dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let fn_dir = base_dir.join("padi_functions");
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        let pool = init_db_with_url(&data_dir, None).await.unwrap();
+
+        save_function_source(
+            &fn_dir,
+            "ver",
+            r#"export default function handler(req, ctx) { return ctx.json({ version: 1 }); }"#,
+        )
+        .unwrap();
+
+        let make_req = || FunctionRequest {
+            method: "GET".to_string(),
+            path: "/api/fn/ver".to_string(),
+            query: Map::new(),
+            headers: Map::new(),
+            body: Value::Null,
+        };
+
+        let r1 = execute_function(&pool, &fn_dir, "ver", make_req(), None).await.unwrap();
+        assert_eq!(r1.body.get("version").and_then(|v| v.as_i64()), Some(1));
+
+        // Second call hits in-memory source & compiled handler cache
+        let r2 = execute_function(&pool, &fn_dir, "ver", make_req(), None).await.unwrap();
+        assert_eq!(r2.body.get("version").and_then(|v| v.as_i64()), Some(1));
+
+        // Overwrite with v2 (different size & mtime) -> must hot-reload automatically
+        save_function_source(
+            &fn_dir,
+            "ver",
+            r#"export default function handler(req, ctx) { return ctx.json({ version: 2, reloaded: true }); }"#,
+        )
+        .unwrap();
+
+        let r3 = execute_function(&pool, &fn_dir, "ver", make_req(), None).await.unwrap();
+        assert_eq!(r3.body.get("version").and_then(|v| v.as_i64()), Some(2));
+        assert_eq!(r3.body.get("reloaded").and_then(|v| v.as_bool()), Some(true));
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+}

@@ -1,0 +1,385 @@
+use axum::{
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{HeaderMap, Method, StatusCode},
+    response::IntoResponse,
+    Json,
+};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+
+use crate::core::app::AppState;
+use crate::core::auth::{
+    authenticate_headers, check_session, evaluate_rule_expression, require_admin, Claims,
+};
+use crate::core::functions::{
+    delete_function as delete_fn_file, execute_function, get_cached_function,
+    list_functions as list_fn_files, read_function_source, save_function_source, sync_ai_context,
+    FunctionAuth, FunctionRequest,
+};
+
+fn check_function_permission(
+    rule: &str,
+    auth: Option<&Claims>,
+    params: &Map<String, Value>,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if let Some(c) = auth {
+        if c.is_admin() {
+            return Ok(());
+        }
+    }
+
+    let r = rule.trim();
+    if r.is_empty()
+        || r.eq_ignore_ascii_case("public")
+        || r == "*"
+        || r.eq_ignore_ascii_case("anyone")
+        || r.eq_ignore_ascii_case("allow_all")
+    {
+        return Ok(());
+    }
+
+    if r.eq_ignore_ascii_case("admin") || r.eq_ignore_ascii_case("locked") {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Only administrators are allowed to access this function."
+            })),
+        ));
+    }
+
+    let claims = auth.ok_or_else(|| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "code": 401,
+                "message": "Authentication required to access this function."
+            })),
+        )
+    })?;
+
+    if r.eq_ignore_ascii_case("authenticated") || r.eq_ignore_ascii_case("auth") {
+        return Ok(());
+    }
+
+    let existing_ctx = if params.is_empty() { None } else { Some(params) };
+    if !evaluate_rule_expression(r, Some(claims), existing_ctx) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": format!(
+                    "Permission denied. Your account (role '{}') does not satisfy the function access rule.",
+                    claims.role
+                )
+            })),
+        ));
+    }
+
+    Ok(())
+}
+
+/// GET /api/functions - List all JS server-side functions (Admin Only).
+pub async fn list_functions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    let items = list_fn_files(&state.functions_dir).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(json!({
+        "code": 200,
+        "items": items
+    })))
+}
+
+/// GET /api/functions/{*name} - Read a JS function source & metadata (Admin Only).
+pub async fn get_function(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    let (meta, code) = read_function_source(&state.functions_dir, &name).map_err(|e| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "code": 404, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(json!({
+        "name": meta.name,
+        "path": meta.path,
+        "endpoint": meta.endpoint,
+        "methods": meta.methods,
+        "rule": meta.rule,
+        "timeout_ms": meta.timeout_ms,
+        "size_bytes": meta.size_bytes,
+        "updated_at": meta.updated_at,
+        "code": code
+    })))
+}
+
+/// PUT /api/functions/{*name} - Save/update a JS function file (Admin Only).
+pub async fn save_function(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    let code = payload
+        .get("code")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Field 'code' (string) is required." })),
+            )
+        })?;
+
+    let meta = save_function_source(&state.functions_dir, &name, code).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(json!(meta)))
+}
+
+/// POST /api/functions - Create or save a JS function file by `{ name, code }` (Admin Only).
+pub async fn create_function(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    let name = payload
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Field 'name' is required." })),
+            )
+        })?;
+
+    let code = payload
+        .get("code")
+        .and_then(|v| v.as_str())
+        .unwrap_or("export const config = { methods: [\"GET\", \"POST\"], rule: \"public\" };\n\nexport default function handler(req, ctx) {\n  return ctx.json({ ok: true });\n}\n");
+
+    let meta = save_function_source(&state.functions_dir, name, code).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok((StatusCode::CREATED, Json(json!(meta))))
+}
+
+/// DELETE /api/functions/{*name} - Delete a JS function file (Admin Only).
+pub async fn delete_function(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    let deleted = delete_fn_file(&state.functions_dir, &name).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": e.to_string() })),
+        )
+    })?;
+
+    if deleted {
+        Ok(Json(json!({
+            "code": 200,
+            "message": format!("Function '{}' deleted successfully.", name)
+        })))
+    } else {
+        Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "code": 404, "message": format!("Function '{}' not found.", name) })),
+        ))
+    }
+}
+
+/// POST /api/functions/sync-types - Regenerate `padibase.d.ts` and `AGENTS.md` (Admin Only).
+pub async fn sync_types(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    sync_ai_context(&state.db, &state.functions_dir)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    Ok(Json(json!({
+        "code": 200,
+        "message": "AI context (padibase.d.ts & AGENTS.md) synchronized successfully."
+    })))
+}
+
+/// POST /api/functions/test/{*name} - Execute a function from Studio Test Runner (Admin Only).
+pub async fn test_function(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let admin = require_admin(&state, &headers).await?;
+
+    let method = payload
+        .get("method")
+        .and_then(|v| v.as_str())
+        .unwrap_or("POST")
+        .to_uppercase();
+    let query = payload
+        .get("query")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let req_headers = payload
+        .get("headers")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let body = payload.get("body").cloned().unwrap_or(Value::Null);
+
+    let req = FunctionRequest {
+        method,
+        path: format!("/api/fn/{}", name.trim_start_matches('/')),
+        query,
+        headers: req_headers,
+        body,
+    };
+    let auth = Some(FunctionAuth {
+        id: admin.sub.clone(),
+        email: admin.email.clone(),
+        role: admin.role.clone(),
+        is_admin: admin.is_admin(),
+    });
+
+    match execute_function(&state.db, &state.functions_dir, &name, req, auth).await {
+        Ok(res) => Ok(Json(json!(res))),
+        Err(e) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": 400,
+                "message": e.to_string()
+            })),
+        )),
+    }
+}
+
+/// ANY /api/fn/{*path} - Public/Rule-protected execution endpoint for server-side JS functions.
+pub async fn invoke_function(
+    State(state): State<AppState>,
+    method: Method,
+    Path(path): Path<String>,
+    Query(query_map): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    raw_body: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let (_, _, cached) = get_cached_function(&state.functions_dir, &path).map_err(|_| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "code": 404, "message": format!("Function '{}' not found.", path) })),
+        )
+    })?;
+
+    let cfg = &cached.config;
+    let method_str = method.as_str().to_uppercase();
+    if !cfg.methods.iter().any(|m| m == "*" || m == "ANY" || m == &method_str) {
+        return Err((
+            StatusCode::METHOD_NOT_ALLOWED,
+            Json(json!({
+                "code": 405,
+                "message": format!("Method {} is not allowed for function '{}'.", method_str, path)
+            })),
+        ));
+    }
+
+    let claims = authenticate_headers(&headers)?;
+    if claims.is_some() {
+        check_session(&state, &headers).await?;
+    }
+
+    let mut q_obj = Map::new();
+    for (k, v) in query_map {
+        q_obj.insert(k, Value::String(v));
+    }
+
+    let mut h_obj = Map::new();
+    for (k, v) in &headers {
+        if let Ok(s) = v.to_str() {
+            h_obj.insert(k.as_str().to_lowercase(), Value::String(s.to_string()));
+        }
+    }
+
+    let body_val = if raw_body.is_empty() {
+        Value::Null
+    } else if let Ok(v) = serde_json::from_slice::<Value>(&raw_body) {
+        v
+    } else {
+        Value::String(String::from_utf8_lossy(&raw_body).into_owned())
+    };
+
+    let mut rule_ctx = q_obj.clone();
+    if let Value::Object(ref map) = body_val {
+        for (k, v) in map {
+            rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+
+    check_function_permission(&cfg.rule, claims.as_ref(), &rule_ctx)?;
+
+    let fn_auth = claims.map(|c| FunctionAuth {
+        id: c.sub.clone(),
+        email: c.email.clone(),
+        role: c.role.clone(),
+        is_admin: c.is_admin(),
+    });
+
+    let fn_req = FunctionRequest {
+        method: method_str,
+        path: format!("/api/fn/{}", path.trim_start_matches('/')),
+        query: q_obj,
+        headers: h_obj,
+        body: body_val,
+    };
+
+    let res = execute_function(&state.db, &state.functions_dir, &path, fn_req, fn_auth)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    let status = StatusCode::from_u16(res.status).unwrap_or(StatusCode::OK);
+    Ok((status, Json(res.body)))
+}

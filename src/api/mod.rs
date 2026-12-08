@@ -6,6 +6,7 @@ pub mod collections;
 pub mod cron;
 pub mod custom;
 pub mod files;
+pub mod functions;
 pub mod health;
 pub mod realtime;
 pub mod records;

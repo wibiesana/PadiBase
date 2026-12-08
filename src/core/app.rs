@@ -13,6 +13,7 @@ pub struct AppState {
     pub realtime: RealtimeHub,
     pub data_dir: PathBuf,
     pub storage_dir: PathBuf,
+    pub functions_dir: PathBuf,
 }
 
 impl AppState {
@@ -30,6 +31,14 @@ impl AppState {
             std::fs::create_dir_all(&storage_dir)?;
         }
 
+        let functions_dir = super::env::Env::get("PADI_FUNCTIONS_DIR")
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("padi_functions"));
+        if !functions_dir.exists() {
+            std::fs::create_dir_all(&functions_dir)?;
+        }
+
         let db = init_db_with_url(&data_dir, db_url).await?;
         let realtime = RealtimeHub::new();
 
@@ -38,6 +47,7 @@ impl AppState {
             realtime,
             data_dir,
             storage_dir,
+            functions_dir,
         })
     }
 

@@ -20,8 +20,8 @@ use crate::core::response::padi_response_middleware;
 use crate::ui::serve_admin_ui;
 
 use super::{
-    admins, api_collection, auth_records, backups, collections, cron, custom, files, health, realtime,
-    records, transactions,
+    admins, api_collection, auth_records, backups, collections, cron, custom, files, functions,
+    health, realtime, records, transactions,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -88,6 +88,20 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/cron/jobs", get(cron::list_jobs).post(cron::create_job))
         .route("/api/cron/jobs/{id}", patch(cron::update_job).delete(cron::delete_job))
         .route("/api/cron/jobs/{id}/run", post(cron::run_job_now))
+        // Server-Side JS Functions (File-based ./padi_functions/*.js)
+        .route(
+            "/api/functions",
+            get(functions::list_functions).post(functions::create_function),
+        )
+        .route("/api/functions/sync-types", post(functions::sync_types))
+        .route("/api/functions/test/{*name}", post(functions::test_function))
+        .route(
+            "/api/functions/{*name}",
+            get(functions::get_function)
+                .put(functions::save_function)
+                .delete(functions::delete_function),
+        )
+        .route("/api/fn/{*path}", any(functions::invoke_function))
         // Tables & Collections (dual routing: /api/tables and /api/collections)
         .route("/api/collections", get(collections::list).post(collections::create))
         .route("/api/collections/sync", post(collections::sync).get(collections::sync))

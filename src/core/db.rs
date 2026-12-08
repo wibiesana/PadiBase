@@ -614,7 +614,7 @@ impl DbPool {
 
     /// Start a new database transaction (`BEGIN`).
     /// If the returned `DbTx` is dropped without calling `.commit().await`, it automatically rolls back.
-    pub async fn begin(&self) -> Result<DbTx<'_>> {
+    pub async fn begin(&self) -> Result<DbTx<'static>> {
         let start = std::time::Instant::now();
         let tx = match &self.driver_pool {
             DbDriverPool::Sqlite(p) => DbTx::Sqlite(p.begin().await?),

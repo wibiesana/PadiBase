@@ -5,6 +5,7 @@ pub mod cron;
 pub mod db;
 pub mod email;
 pub mod env;
+pub mod functions;
 pub mod realtime;
 pub mod record;
 pub mod response;
