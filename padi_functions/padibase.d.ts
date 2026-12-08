@@ -25,10 +25,76 @@ export interface PadiDbReader {
   query<T = Record<string, any>>(sql: string, params?: any[]): T[];
   queryOne<T = Record<string, any>>(sql: string, params?: any[]): T | null;
   execute(sql: string, params?: any[]): PadiExecuteResult;
+  collection<T = Record<string, any>>(name: string): PadiCollection<T>;
 }
 
 export interface PadiDb extends PadiDbReader {
   transaction<T>(fn: (tx: PadiDbReader) => T): T;
+}
+
+export interface PadiPaginatedRecords<T = Record<string, any>> {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  totalPages: number;
+  items: T[];
+}
+
+export interface PadiListOptions {
+  page?: number;
+  perPage?: number;
+  sort?: string;
+  filter?: string;
+  expand?: string | string[];
+  with?: string | string[];
+  skipTotal?: boolean;
+}
+
+export interface PadiGetOneOptions {
+  expand?: string | string[];
+  with?: string | string[];
+}
+
+export interface PadiDeleteResult {
+  deleted: boolean;
+  id: string;
+}
+
+export interface PadiCollectionQuery<T = Record<string, any>> {
+  where(filter: string): PadiCollectionQuery<T>;
+  sort(expr: string): PadiCollectionQuery<T>;
+  orderBy(expr: string): PadiCollectionQuery<T>;
+  expand(rel: string | string[]): PadiCollectionQuery<T>;
+  with(rel: string | string[]): PadiCollectionQuery<T>;
+  page(n: number): PadiCollectionQuery<T>;
+  perPage(n: number): PadiCollectionQuery<T>;
+  limit(n: number): PadiCollectionQuery<T>;
+  skipTotal(flag?: boolean): PadiCollectionQuery<T>;
+  list(opts?: PadiListOptions): PadiPaginatedRecords<T>;
+  get(opts?: PadiListOptions): PadiPaginatedRecords<T>;
+  first(opts?: PadiListOptions): T | null;
+  count(): number;
+}
+
+export interface PadiCollection<T = Record<string, any>> {
+  list(opts?: PadiListOptions): PadiPaginatedRecords<T>;
+  getOne(id: string | number, opts?: PadiGetOneOptions): T | null;
+  findById(id: string | number, opts?: PadiGetOneOptions): T | null;
+  first(filter?: string | PadiListOptions, opts?: PadiListOptions): T | null;
+  create(data: Partial<T> & Record<string, any>): T;
+  update(id: string | number, data: Partial<T> & Record<string, any>): T;
+  save(data: Partial<T> & Record<string, any>): T;
+  delete(id: string | number): PadiDeleteResult;
+  remove(id: string | number): PadiDeleteResult;
+  count(filter?: string): number;
+  where(filter: string): PadiCollectionQuery<T>;
+  sort(expr: string): PadiCollectionQuery<T>;
+  orderBy(expr: string): PadiCollectionQuery<T>;
+  expand(rel: string | string[]): PadiCollectionQuery<T>;
+  with(rel: string | string[]): PadiCollectionQuery<T>;
+  page(n: number): PadiCollectionQuery<T>;
+  perPage(n: number): PadiCollectionQuery<T>;
+  limit(n: number): PadiCollectionQuery<T>;
 }
 
 export interface PadiHttpResponse {
@@ -71,6 +137,8 @@ export interface PadiContext {
   db: PadiDb;
   http: PadiHttp;
   crypto: PadiCrypto;
+  collection<T = Record<string, any>>(name: string): PadiCollection<T>;
+  model<T = Record<string, any>>(name: string): PadiCollection<T>;
   env(key: string, fallback?: string): string;
   log(...args: any[]): void;
   json(data: any, status?: number, headers?: Record<string, string>): PadiResponse;

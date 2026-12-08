@@ -1,5 +1,5 @@
 export const config = {
-  methods: ["GET"],
+  methods: ["GET", "POST"],
   rule: "public",
   timeoutMs: 10000,
 };
@@ -10,15 +10,9 @@ export const config = {
  */
 export default function handler(req, ctx) {
   ctx.log("Called with method:", req.method);
-
-
-  const res = ctx.db.execute("INSERT INTO items (code, name, stock) VALUES (?, ?, ?)", [req.body?.code, req.body?.name, req.body?.stock]);
-
-
   return ctx.json({
     ok: true,
     query: req.query,
     body: req.body,
-    data: rows 
   });
 }

@@ -15,8 +15,12 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
-use crate::core::db::{list_collections, DbPool, DbTx, Val};
+use crate::core::db::{get_collection_by_name_or_id, list_collections, DbPool, DbTx, Val};
 use crate::core::env::Env;
+use crate::core::record::{
+    count_records, create_record, create_record_tx, delete_record, delete_record_tx, get_record_tx,
+    get_record_with, list_records_with_options, update_record, update_record_tx,
+};
 use crate::core::schema::{Collection, FieldType};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -474,10 +478,76 @@ export interface PadiDbReader {
   query<T = Record<string, any>>(sql: string, params?: any[]): T[];
   queryOne<T = Record<string, any>>(sql: string, params?: any[]): T | null;
   execute(sql: string, params?: any[]): PadiExecuteResult;
+  collection<T = Record<string, any>>(name: string): PadiCollection<T>;
 }
 
 export interface PadiDb extends PadiDbReader {
   transaction<T>(fn: (tx: PadiDbReader) => T): T;
+}
+
+export interface PadiPaginatedRecords<T = Record<string, any>> {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  totalPages: number;
+  items: T[];
+}
+
+export interface PadiListOptions {
+  page?: number;
+  perPage?: number;
+  sort?: string;
+  filter?: string;
+  expand?: string | string[];
+  with?: string | string[];
+  skipTotal?: boolean;
+}
+
+export interface PadiGetOneOptions {
+  expand?: string | string[];
+  with?: string | string[];
+}
+
+export interface PadiDeleteResult {
+  deleted: boolean;
+  id: string;
+}
+
+export interface PadiCollectionQuery<T = Record<string, any>> {
+  where(filter: string): PadiCollectionQuery<T>;
+  sort(expr: string): PadiCollectionQuery<T>;
+  orderBy(expr: string): PadiCollectionQuery<T>;
+  expand(rel: string | string[]): PadiCollectionQuery<T>;
+  with(rel: string | string[]): PadiCollectionQuery<T>;
+  page(n: number): PadiCollectionQuery<T>;
+  perPage(n: number): PadiCollectionQuery<T>;
+  limit(n: number): PadiCollectionQuery<T>;
+  skipTotal(flag?: boolean): PadiCollectionQuery<T>;
+  list(opts?: PadiListOptions): PadiPaginatedRecords<T>;
+  get(opts?: PadiListOptions): PadiPaginatedRecords<T>;
+  first(opts?: PadiListOptions): T | null;
+  count(): number;
+}
+
+export interface PadiCollection<T = Record<string, any>> {
+  list(opts?: PadiListOptions): PadiPaginatedRecords<T>;
+  getOne(id: string | number, opts?: PadiGetOneOptions): T | null;
+  findById(id: string | number, opts?: PadiGetOneOptions): T | null;
+  first(filter?: string | PadiListOptions, opts?: PadiListOptions): T | null;
+  create(data: Partial<T> & Record<string, any>): T;
+  update(id: string | number, data: Partial<T> & Record<string, any>): T;
+  save(data: Partial<T> & Record<string, any>): T;
+  delete(id: string | number): PadiDeleteResult;
+  remove(id: string | number): PadiDeleteResult;
+  count(filter?: string): number;
+  where(filter: string): PadiCollectionQuery<T>;
+  sort(expr: string): PadiCollectionQuery<T>;
+  orderBy(expr: string): PadiCollectionQuery<T>;
+  expand(rel: string | string[]): PadiCollectionQuery<T>;
+  with(rel: string | string[]): PadiCollectionQuery<T>;
+  page(n: number): PadiCollectionQuery<T>;
+  perPage(n: number): PadiCollectionQuery<T>;
+  limit(n: number): PadiCollectionQuery<T>;
 }
 
 export interface PadiHttpResponse {
@@ -520,6 +590,8 @@ export interface PadiContext {
   db: PadiDb;
   http: PadiHttp;
   crypto: PadiCrypto;
+  collection<T = Record<string, any>>(name: string): PadiCollection<T>;
+  model<T = Record<string, any>>(name: string): PadiCollection<T>;
   env(key: string, fallback?: string): string;
   log(...args: any[]): void;
   json(data: any, status?: number, headers?: Record<string, string>): PadiResponse;
@@ -646,13 +718,53 @@ export default function handler(req, ctx) {{
 ```
 
 ### Runtime Notes
-- `ctx.db.*` and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
-- Always use `?` placeholders in SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
-- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction.
+- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations) and returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`).
+- `ctx.db.*`, `ctx.collection(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
+- Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
+- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction (both raw SQL and `tx.collection(...)`).
 
 ---
 
 ## 4. Examples
+
+### Pattern 0: Active Record CRUD with Native PadiBase Responses (`padi_functions/customer.js`)
+```js
+export const config = {{ methods: ["GET", "POST", "PATCH", "DELETE"], rule: "authenticated", timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const customers = ctx.collection("customer");
+
+  if (req.method === "GET") {{
+    if (req.query.id) {{
+      const item = customers.getOne(req.query.id);
+      return item || ctx.error("Customer not found", 404);
+    }}
+    return customers
+      .where(req.query.status ? `status = '${{req.query.status}}'` : "")
+      .sort("-created_at")
+      .page(req.query.page || 1)
+      .perPage(req.query.perPage || 30)
+      .list();
+  }}
+
+  if (req.method === "POST") {{
+    const created = customers.create(req.body);
+    return ctx.json(created, 201);
+  }}
+
+  if (req.method === "PATCH") {{
+    return customers.update(req.body?.id ?? req.query.id, req.body);
+  }}
+
+  if (req.method === "DELETE") {{
+    return customers.delete(req.body?.id ?? req.query.id);
+  }}
+}}
+```
 
 ### Pattern 1: Atomic Multi-Table Transaction (`padi_functions/checkout.js`)
 ```js
@@ -976,6 +1088,39 @@ static JS_WORKER_POOL: LazyLock<JsWorkerPool> = LazyLock::new(|| {
     }
 });
 
+fn parse_expand_list(opts: &Map<String, Value>) -> Option<Vec<String>> {
+    let val = opts.get("expand").or_else(|| opts.get("with"))?;
+    let list: Vec<String> = match val {
+        Value::String(s) => s
+            .split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect(),
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+            .filter(|x| !x.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    };
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
+fn resolve_collection_sync(
+    handle: &Handle,
+    pool: &DbPool,
+    name: &str,
+) -> std::result::Result<Collection, boa_engine::JsError> {
+    handle
+        .block_on(get_collection_by_name_or_id(pool, name))
+        .map_err(|e| js_err(format!("Failed to load collection '{}': {}", name, e)))?
+        .ok_or_else(|| js_err(format!("Collection '{}' not found.", name)))
+}
+
 fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Result<(Context, JsObject)> {
     let mut context = Context::default();
     context.runtime_limits_mut().set_loop_iteration_limit(200_000);
@@ -1193,6 +1338,298 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
             .map_err(|e| anyhow!("Failed to register __padi_db_tx_rollback: {}", e))?;
     }
 
+    // __padi_ar_list(collection, optsJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_ar_list"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let col_name = arg_str(args, 0, ctx)?;
+                        let opts_str = arg_str(args, 1, ctx)?;
+                        let opts_val: Value = if opts_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&opts_str)
+                                .map_err(|e| js_err(format!("Invalid list options JSON: {}", e)))?
+                        };
+                        let opts = opts_val.as_object().cloned().unwrap_or_default();
+
+                        let page = opts.get("page").and_then(|v| v.as_i64()).unwrap_or(1);
+                        let per_page = opts
+                            .get("perPage")
+                            .or_else(|| opts.get("per_page"))
+                            .or_else(|| opts.get("limit"))
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(30);
+                        let sort = opts
+                            .get("sort")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty());
+                        let filter = opts
+                            .get("filter")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty());
+                        let skip_total = opts
+                            .get("skipTotal")
+                            .or_else(|| opts.get("skip_total"))
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let expand_vec = parse_expand_list(&opts);
+                        let expand_refs: Option<Vec<&str>> = expand_vec
+                            .as_ref()
+                            .map(|v| v.iter().map(|s| s.as_str()).collect());
+
+                        let borrow = st.borrow();
+                        let inv = borrow
+                            .as_ref()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)?;
+                        let paginated = inv
+                            .handle
+                            .block_on(list_records_with_options(
+                                &inv.pool,
+                                &col,
+                                page,
+                                per_page,
+                                sort,
+                                filter,
+                                expand_refs.as_deref(),
+                                None,
+                                skip_total,
+                            ))
+                            .map_err(|e| js_err(format!("Active Record list error: {}", e)))?;
+
+                        let json_str = serde_json::to_string(&paginated)
+                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_ar_list: {}", e))?;
+    }
+
+    // __padi_ar_get_one(collection, id, optsJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_ar_get_one"),
+                3,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let col_name = arg_str(args, 0, ctx)?;
+                        let id = arg_str(args, 1, ctx)?;
+                        let opts_str = arg_str(args, 2, ctx)?;
+                        let opts_val: Value = if opts_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&opts_str)
+                                .map_err(|e| js_err(format!("Invalid getOne options JSON: {}", e)))?
+                        };
+                        let opts = opts_val.as_object().cloned().unwrap_or_default();
+                        let expand_vec = parse_expand_list(&opts);
+                        let expand_refs: Option<Vec<&str>> = expand_vec
+                            .as_ref()
+                            .map(|v| v.iter().map(|s| s.as_str()).collect());
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let col = resolve_collection_sync(h, p, &col_name)?;
+                        let rec_opt = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    get_record_tx(tx, p, &col, &id).await
+                                } else {
+                                    get_record_with(p, &col, &id, expand_refs.as_deref()).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("Active Record getOne error: {}", e)))?;
+
+                        let json_str = serde_json::to_string(&rec_opt)
+                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_ar_get_one: {}", e))?;
+    }
+
+    // __padi_ar_create(collection, dataJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_ar_create"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let col_name = arg_str(args, 0, ctx)?;
+                        let data_str = arg_str(args, 1, ctx)?;
+                        let data_val: Value = if data_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&data_str)
+                                .map_err(|e| js_err(format!("Invalid create payload JSON: {}", e)))?
+                        };
+                        let payload = data_val
+                            .as_object()
+                            .cloned()
+                            .ok_or_else(|| js_err("Active Record create() expects a JSON object payload"))?;
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let col = resolve_collection_sync(h, p, &col_name)?;
+                        let created = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    create_record_tx(tx, p, &col, payload).await
+                                } else {
+                                    create_record(p, &col, payload).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("Active Record create error: {}", e)))?;
+
+                        let json_str = serde_json::to_string(&created)
+                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_ar_create: {}", e))?;
+    }
+
+    // __padi_ar_update(collection, id, dataJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_ar_update"),
+                3,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let col_name = arg_str(args, 0, ctx)?;
+                        let id = arg_str(args, 1, ctx)?;
+                        let data_str = arg_str(args, 2, ctx)?;
+                        let data_val: Value = if data_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&data_str)
+                                .map_err(|e| js_err(format!("Invalid update payload JSON: {}", e)))?
+                        };
+                        let payload = data_val
+                            .as_object()
+                            .cloned()
+                            .ok_or_else(|| js_err("Active Record update() expects a JSON object payload"))?;
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let col = resolve_collection_sync(h, p, &col_name)?;
+                        let updated = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    update_record_tx(tx, p, &col, &id, payload).await
+                                } else {
+                                    update_record(p, &col, &id, payload).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("Active Record update error: {}", e)))?;
+
+                        let json_str = serde_json::to_string(&updated)
+                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_ar_update: {}", e))?;
+    }
+
+    // __padi_ar_delete(collection, id)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_ar_delete"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let col_name = arg_str(args, 0, ctx)?;
+                        let id = arg_str(args, 1, ctx)?;
+
+                        let mut borrow = st.borrow_mut();
+                        let inv = borrow
+                            .as_mut()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let p = &inv.pool;
+                        let h = &inv.handle;
+                        let col = resolve_collection_sync(h, p, &col_name)?;
+                        let deleted = h
+                            .block_on(async {
+                                if let Some(ref mut tx) = inv.tx {
+                                    delete_record_tx(tx, p, &col, &id).await
+                                } else {
+                                    delete_record(p, &col, &id).await
+                                }
+                            })
+                            .map_err(|e| js_err(format!("Active Record delete error: {}", e)))?;
+
+                        let json_str = json!({ "deleted": deleted, "id": id }).to_string();
+                        Ok(JsValue::from(js_string!(json_str)))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_ar_delete: {}", e))?;
+    }
+
+    // __padi_ar_count(collection, filterStr)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_ar_count"),
+                2,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let col_name = arg_str(args, 0, ctx)?;
+                        let filter_str = arg_str(args, 1, ctx)?;
+                        let filter_opt = {
+                            let t = filter_str.trim();
+                            if t.is_empty() { None } else { Some(t) }
+                        };
+
+                        let borrow = st.borrow();
+                        let inv = borrow
+                            .as_ref()
+                            .ok_or_else(|| js_err("Missing invocation state"))?;
+                        let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)?;
+                        let total = inv
+                            .handle
+                            .block_on(count_records(&inv.pool, &col, filter_opt))
+                            .map_err(|e| js_err(format!("Active Record count error: {}", e)))?;
+
+                        Ok(JsValue::from(js_string!(total.to_string())))
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_ar_count: {}", e))?;
+    }
+
     // __padi_http(method, url, optsJson)
     {
         let st = state_cell.clone();
@@ -1375,6 +1812,75 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
     let bootstrap = r#"
 globalThis.__padi_handlers = Object.create(null);
 
+globalThis.__padi_make_collection = function(name) {
+  const colName = String(name || "");
+  function makeQuery(state) {
+    const st = { ...state };
+    return {
+      where(filter) {
+        const f = String(filter || "").trim();
+        if (!f) return makeQuery(st);
+        const combined = st.filter ? `(${st.filter}) && (${f})` : f;
+        return makeQuery({ ...st, filter: combined });
+      },
+      sort(expr) { return makeQuery({ ...st, sort: String(expr || "") }); },
+      orderBy(expr) { return makeQuery({ ...st, sort: String(expr || "") }); },
+      expand(rel) { return makeQuery({ ...st, expand: rel }); },
+      with(rel) { return makeQuery({ ...st, expand: rel }); },
+      page(n) { return makeQuery({ ...st, page: Number(n) || 1 }); },
+      perPage(n) { return makeQuery({ ...st, perPage: Number(n) || 30 }); },
+      limit(n) { return makeQuery({ ...st, perPage: Number(n) || 30 }); },
+      skipTotal(flag = true) { return makeQuery({ ...st, skipTotal: Boolean(flag) }); },
+      list(overrideOpts) {
+        const merged = { ...st, ...(overrideOpts || {}) };
+        return JSON.parse(__padi_ar_list(colName, JSON.stringify(merged)));
+      },
+      get(overrideOpts) {
+        return this.list(overrideOpts);
+      },
+      first(overrideOpts) {
+        const res = this.list({ ...(overrideOpts || {}), page: 1, perPage: 1 });
+        return Array.isArray(res.items) && res.items.length > 0 ? res.items[0] : null;
+      },
+      count() {
+        return Number(__padi_ar_count(colName, st.filter || ""));
+      },
+    };
+  }
+
+  return {
+    list(opts) { return makeQuery({}).list(opts); },
+    getOne(id, opts) { return JSON.parse(__padi_ar_get_one(colName, String(id), JSON.stringify(opts || {}))); },
+    findById(id, opts) { return this.getOne(id, opts); },
+    first(filterOrOpts, opts) {
+      const base = typeof filterOrOpts === "string"
+        ? { filter: filterOrOpts }
+        : (filterOrOpts || {});
+      return makeQuery(base).first(opts);
+    },
+    create(data) { return JSON.parse(__padi_ar_create(colName, JSON.stringify(data || {}))); },
+    update(id, data) { return JSON.parse(__padi_ar_update(colName, String(id), JSON.stringify(data || {}))); },
+    save(data) {
+      const d = data || {};
+      if (d.id !== undefined && d.id !== null && String(d.id).trim() !== "") {
+        return this.update(d.id, d);
+      }
+      return this.create(d);
+    },
+    delete(id) { return JSON.parse(__padi_ar_delete(colName, String(id))); },
+    remove(id) { return this.delete(id); },
+    count(filter) { return Number(__padi_ar_count(colName, filter ? String(filter) : "")); },
+    where(filter) { return makeQuery({}).where(filter); },
+    sort(expr) { return makeQuery({}).sort(expr); },
+    orderBy(expr) { return makeQuery({}).orderBy(expr); },
+    expand(rel) { return makeQuery({}).expand(rel); },
+    with(rel) { return makeQuery({}).with(rel); },
+    page(n) { return makeQuery({}).page(n); },
+    perPage(n) { return makeQuery({}).perPage(n); },
+    limit(n) { return makeQuery({}).limit(n); },
+  };
+};
+
 globalThis.__padi_db_reader = {
   query(sql, params) {
     return JSON.parse(__padi_db_query(String(sql), JSON.stringify(params || [])));
@@ -1385,12 +1891,14 @@ globalThis.__padi_db_reader = {
   execute(sql, params) {
     return JSON.parse(__padi_db_execute(String(sql), JSON.stringify(params || [])));
   },
+  collection: globalThis.__padi_make_collection,
 };
 
 globalThis.__padi_db = {
   query: globalThis.__padi_db_reader.query,
   queryOne: globalThis.__padi_db_reader.queryOne,
   execute: globalThis.__padi_db_reader.execute,
+  collection: globalThis.__padi_make_collection,
   transaction(fn) {
     __padi_db_tx_begin();
     try {
@@ -1438,6 +1946,8 @@ globalThis.__padi_make_ctx = function(authObj) {
     db: globalThis.__padi_db,
     http: globalThis.__padi_http_api,
     crypto: globalThis.__padi_crypto_api,
+    collection: globalThis.__padi_make_collection,
+    model: globalThis.__padi_make_collection,
     env(key, fallback) {
       return __padi_env(String(key), fallback === undefined ? "" : String(fallback));
     },
@@ -1809,6 +2319,127 @@ export default function handler(req, ctx) {
         let r3 = execute_function(&pool, &fn_dir, "ver", make_req(), None).await.unwrap();
         assert_eq!(r3.body.get("version").and_then(|v| v.as_i64()), Some(2));
         assert_eq!(r3.body.get("reloaded").and_then(|v| v.as_bool()), Some(true));
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[tokio::test]
+    async fn test_js_function_active_record_crud_and_tx() {
+        use crate::core::db::{create_or_update_collection_table, save_collection_metadata};
+        use crate::core::schema::{CollectionType, SchemaField};
+
+        let base_dir = std::env::temp_dir().join(format!("padi_fn_ar_{}", Uuid::new_v4()));
+        let data_dir = base_dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let fn_dir = base_dir.join("padi_functions");
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        let pool = init_db_with_url(&data_dir, None).await.unwrap();
+
+        let mut col = Collection::new("customers".to_string(), CollectionType::Base);
+        col.blameable = false;
+        col.schema = vec![
+            SchemaField {
+                name: "name".to_string(),
+                field_type: FieldType::Text,
+                required: true,
+                unique: false,
+                options: Value::Null,
+            },
+            SchemaField {
+                name: "phone".to_string(),
+                field_type: FieldType::Text,
+                required: false,
+                unique: false,
+                options: Value::Null,
+            },
+            SchemaField {
+                name: "status".to_string(),
+                field_type: FieldType::Text,
+                required: false,
+                unique: false,
+                options: json!({ "default": "active" }),
+            },
+        ];
+        create_or_update_collection_table(&pool, &col).await.unwrap();
+        save_collection_metadata(&pool, &col).await.unwrap();
+
+        let ar_code = r#"
+export const config = { methods: ["POST"], rule: "public" };
+export default function handler(req, ctx) {
+  const customers = ctx.collection("customers");
+  const c1 = customers.create({ name: "Budi", phone: "08123" });
+  const c2 = customers.save({ name: "Sari", phone: "08999", status: "vip" });
+  const list = customers.where("status = 'vip'").sort("-id").page(1).perPage(10).list();
+  const one = customers.getOne(c1.id);
+  const updated = customers.update(c1.id, { phone: "08111" });
+  const firstActive = customers.where("status = 'active'").first();
+  const total = customers.count();
+  const del = customers.delete(c2.id);
+  const totalAfter = customers.count();
+  return { c1, c2, list, one, updated, firstActive, total, del, totalAfter };
+}
+"#;
+        save_function_source(&fn_dir, "ar_crud", ar_code).unwrap();
+
+        let res = execute_function(
+            &pool,
+            &fn_dir,
+            "ar_crud",
+            FunctionRequest {
+                method: "POST".to_string(),
+                path: "/api/fn/ar_crud".to_string(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["c1"]["name"], "Budi");
+        assert_eq!(res.body["c1"]["status"], "active");
+        assert_eq!(res.body["list"]["page"], 1);
+        assert_eq!(res.body["list"]["perPage"], 10);
+        assert_eq!(res.body["list"]["totalItems"], 1);
+        assert_eq!(res.body["list"]["items"][0]["name"], "Sari");
+        assert_eq!(res.body["one"]["name"], "Budi");
+        assert_eq!(res.body["updated"]["phone"], "08111");
+        assert_eq!(res.body["firstActive"]["name"], "Budi");
+        assert_eq!(res.body["total"], 2);
+        assert_eq!(res.body["del"]["deleted"], true);
+        assert_eq!(res.body["totalAfter"], 1);
+
+        // Rolled-back transaction with tx.collection(...)
+        let tx_fail_code = r#"
+export default function handler(req, ctx) {
+  ctx.db.transaction((tx) => {
+    tx.collection("customers").create({ name: "RollbackMe" });
+    throw new Error("abort tx");
+  });
+}
+"#;
+        save_function_source(&fn_dir, "ar_tx_fail", tx_fail_code).unwrap();
+        let tx_err = execute_function(
+            &pool,
+            &fn_dir,
+            "ar_tx_fail",
+            FunctionRequest {
+                method: "GET".to_string(),
+                path: "/api/fn/ar_tx_fail".to_string(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await;
+        assert!(tx_err.is_err());
+
+        let count_after_tx = count_records(&pool, &col, None).await.unwrap();
+        assert_eq!(count_after_tx, 1);
 
         let _ = std::fs::remove_dir_all(&base_dir);
     }

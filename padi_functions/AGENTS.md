@@ -54,13 +54,53 @@ export default function handler(req, ctx) {
 ```
 
 ### Runtime Notes
-- `ctx.db.*` and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
-- Always use `?` placeholders in SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
-- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => { ... })` automatically rolls back the entire transaction.
+- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations) and returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`).
+- `ctx.db.*`, `ctx.collection(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
+- Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
+- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => { ... })` automatically rolls back the entire transaction (both raw SQL and `tx.collection(...)`).
 
 ---
 
 ## 4. Examples
+
+### Pattern 0: Active Record CRUD with Native PadiBase Responses (`padi_functions/customer.js`)
+```js
+export const config = { methods: ["GET", "POST", "PATCH", "DELETE"], rule: "authenticated", timeoutMs: 10000 };
+
+/**
+ * @param {import('./padibase').PadiRequest} req
+ * @param {import('./padibase').PadiContext} ctx
+ */
+export default function handler(req, ctx) {
+  const customers = ctx.collection("customer");
+
+  if (req.method === "GET") {
+    if (req.query.id) {
+      const item = customers.getOne(req.query.id);
+      return item || ctx.error("Customer not found", 404);
+    }
+    return customers
+      .where(req.query.status ? `status = '${req.query.status}'` : "")
+      .sort("-created_at")
+      .page(req.query.page || 1)
+      .perPage(req.query.perPage || 30)
+      .list();
+  }
+
+  if (req.method === "POST") {
+    const created = customers.create(req.body);
+    return ctx.json(created, 201);
+  }
+
+  if (req.method === "PATCH") {
+    return customers.update(req.body?.id ?? req.query.id, req.body);
+  }
+
+  if (req.method === "DELETE") {
+    return customers.delete(req.body?.id ?? req.query.id);
+  }
+}
+```
 
 ### Pattern 1: Atomic Multi-Table Transaction (`padi_functions/checkout.js`)
 ```js
