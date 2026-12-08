@@ -1,8 +1,8 @@
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::{HeaderMap, Method, StatusCode},
-    response::IntoResponse,
+    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use serde_json::{json, Map, Value};
@@ -13,7 +13,7 @@ use crate::core::auth::{
     authenticate_headers, check_session, evaluate_rule_expression, require_admin, Claims,
 };
 use crate::core::functions::{
-    delete_function as delete_fn_file, execute_function, execute_function_cached,
+    delete_function as delete_fn_file, execute_function, execute_function_cached_raw,
     get_cached_function, list_functions as list_fn_files, read_function_source,
     save_function_source, sync_ai_context, FunctionAuth, FunctionRequest,
 };
@@ -302,7 +302,7 @@ pub async fn invoke_function(
     Query(query_map): Query<HashMap<String, String>>,
     headers: HeaderMap,
     raw_body: Bytes,
-) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+) -> Result<Response, (StatusCode, Json<Value>)> {
     let (clean_name, file_path, cached) = get_cached_function(&state.functions_dir, &path).map_err(|_| {
         (
             StatusCode::NOT_FOUND,
@@ -385,7 +385,7 @@ pub async fn invoke_function(
         body: body_val,
     };
 
-    let res = execute_function_cached(&state.db, &clean_name, &file_path, cached, fn_req, fn_auth)
+    let res = execute_function_cached_raw(&state.db, &clean_name, &file_path, cached, fn_req, fn_auth)
         .await
         .map_err(|e| {
             (
@@ -395,5 +395,20 @@ pub async fn invoke_function(
         })?;
 
     let status = StatusCode::from_u16(res.status).unwrap_or(StatusCode::OK);
-    Ok((status, Json(res.body)))
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+    for (k, v) in res.headers {
+        if let (Ok(hn), Ok(hv)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(&v),
+        ) {
+            builder = builder.header(hn, hv);
+        }
+    }
+
+    Ok(builder
+        .body(Body::from(res.body_json))
+        .unwrap_or_else(|_| Response::new(Body::empty())))
 }

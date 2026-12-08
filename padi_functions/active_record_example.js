@@ -1,6 +1,6 @@
 export const config = {
   methods: ["GET", "POST", "PATCH", "DELETE"],
-  rule: "authenticated",
+  rule: "public",
   timeoutMs: 10000,
 };
 
@@ -16,7 +16,7 @@ export const config = {
  * @param {import('./padibase').PadiContext} ctx
  */
 export default function handler(req, ctx) {
-  const model = ctx.collection("users");
+  const model = ctx.collection("items");
 
   if (req.method === "GET") {
     if (req.query.id) {

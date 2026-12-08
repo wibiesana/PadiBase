@@ -15,11 +15,13 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
+use crate::api::records::{resolve_resource_fields, resolve_resource_relations};
 use crate::core::db::{get_collection_by_name_or_id, list_collections, DbPool, DbTx, Val};
 use crate::core::env::Env;
 use crate::core::record::{
     count_records, create_record, create_record_tx, delete_record, delete_record_tx, get_record_tx,
-    get_record_with, list_records_with_options, update_record, update_record_tx,
+    get_record_with, list_records_with_options, project_record_fields, update_record,
+    update_record_tx,
 };
 use crate::core::schema::{Collection, FieldType};
 
@@ -76,6 +78,15 @@ pub struct FunctionExecResult {
     pub status: u16,
     pub headers: HashMap<String, String>,
     pub body: Value,
+    pub logs: Vec<String>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct FunctionRawResult {
+    pub status: u16,
+    pub headers: HashMap<String, String>,
+    pub body_json: String,
     pub logs: Vec<String>,
     pub duration_ms: u64,
 }
@@ -500,12 +511,18 @@ export interface PadiListOptions {
   filter?: string;
   expand?: string | string[];
   with?: string | string[];
+  fields?: string | string[];
+  select?: string | string[];
   skipTotal?: boolean;
+  raw?: boolean;
 }
 
 export interface PadiGetOneOptions {
   expand?: string | string[];
   with?: string | string[];
+  fields?: string | string[];
+  select?: string | string[];
+  raw?: boolean;
 }
 
 export interface PadiDeleteResult {
@@ -519,6 +536,9 @@ export interface PadiCollectionQuery<T = Record<string, any>> {
   orderBy(expr: string): PadiCollectionQuery<T>;
   expand(rel: string | string[]): PadiCollectionQuery<T>;
   with(rel: string | string[]): PadiCollectionQuery<T>;
+  fields(cols: string | string[]): PadiCollectionQuery<T>;
+  select(cols: string | string[]): PadiCollectionQuery<T>;
+  raw(flag?: boolean): PadiCollectionQuery<T>;
   page(n: number): PadiCollectionQuery<T>;
   perPage(n: number): PadiCollectionQuery<T>;
   limit(n: number): PadiCollectionQuery<T>;
@@ -534,9 +554,9 @@ export interface PadiCollection<T = Record<string, any>> {
   getOne(id: string | number, opts?: PadiGetOneOptions): T | null;
   findById(id: string | number, opts?: PadiGetOneOptions): T | null;
   first(filter?: string | PadiListOptions, opts?: PadiListOptions): T | null;
-  create(data: Partial<T> & Record<string, any>): T;
-  update(id: string | number, data: Partial<T> & Record<string, any>): T;
-  save(data: Partial<T> & Record<string, any>): T;
+  create(data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
+  update(id: string | number, data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
+  save(data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
   delete(id: string | number): PadiDeleteResult;
   remove(id: string | number): PadiDeleteResult;
   count(filter?: string): number;
@@ -545,6 +565,9 @@ export interface PadiCollection<T = Record<string, any>> {
   orderBy(expr: string): PadiCollectionQuery<T>;
   expand(rel: string | string[]): PadiCollectionQuery<T>;
   with(rel: string | string[]): PadiCollectionQuery<T>;
+  fields(cols: string | string[]): PadiCollectionQuery<T>;
+  select(cols: string | string[]): PadiCollectionQuery<T>;
+  raw(flag?: boolean): PadiCollection<T>;
   page(n: number): PadiCollectionQuery<T>;
   perPage(n: number): PadiCollectionQuery<T>;
   limit(n: number): PadiCollectionQuery<T>;
@@ -1039,6 +1062,9 @@ struct InvocationState {
     handle: Handle,
     tx: Option<DbTx<'static>>,
     logs: Vec<String>,
+    resp_status: u16,
+    resp_headers_json: String,
+    resp_body_json: String,
 }
 
 struct WorkerJob {
@@ -1050,7 +1076,7 @@ struct WorkerJob {
     handle: Handle,
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
-    reply: tokio::sync::oneshot::Sender<Result<FunctionExecResult>>,
+    reply: tokio::sync::oneshot::Sender<Result<FunctionRawResult>>,
 }
 
 struct JsWorkerPool {
@@ -1108,6 +1134,33 @@ fn parse_expand_list(opts: &Map<String, Value>) -> Option<Vec<String>> {
     } else {
         Some(list)
     }
+}
+
+fn parse_fields_list(opts: &Map<String, Value>) -> Option<Vec<String>> {
+    let val = opts.get("fields").or_else(|| opts.get("select"))?;
+    let list: Vec<String> = match val {
+        Value::String(s) => s
+            .split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect(),
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+            .filter(|x| !x.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    };
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
+#[inline]
+fn is_raw_mode(opts: &Map<String, Value>) -> bool {
+    opts.get("raw").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 fn resolve_collection_sync(
@@ -1380,16 +1433,20 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
                         let expand_vec = parse_expand_list(&opts);
-                        let expand_refs: Option<Vec<&str>> = expand_vec
-                            .as_ref()
-                            .map(|v| v.iter().map(|s| s.as_str()).collect());
 
                         let borrow = st.borrow();
                         let inv = borrow
                             .as_ref()
                             .ok_or_else(|| js_err("Missing invocation state"))?;
                         let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)?;
-                        let paginated = inv
+                        let with_vec = resolve_resource_relations(
+                            col.effective_resource_relations(Some("list")),
+                            expand_vec,
+                        );
+                        let with_refs: Option<Vec<&str>> = with_vec
+                            .as_ref()
+                            .map(|v| v.iter().map(|s| s.as_str()).collect());
+                        let mut paginated = inv
                             .handle
                             .block_on(list_records_with_options(
                                 &inv.pool,
@@ -1398,11 +1455,25 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                                 per_page,
                                 sort,
                                 filter,
-                                expand_refs.as_deref(),
+                                with_refs.as_deref(),
                                 None,
                                 skip_total,
                             ))
                             .map_err(|e| js_err(format!("Active Record list error: {}", e)))?;
+
+                        if !is_raw_mode(&opts) {
+                            let client_fields = parse_fields_list(&opts);
+                            let fields_vec = resolve_resource_fields(
+                                col.effective_resource_fields(Some("list")),
+                                client_fields.as_deref(),
+                            );
+                            if let Some(ref fv) = fields_vec {
+                                let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                                for rec in &mut paginated.items {
+                                    project_record_fields(rec, Some(&f_refs));
+                                }
+                            }
+                        }
 
                         let json_str = serde_json::to_string(&paginated)
                             .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
@@ -1433,9 +1504,6 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                         };
                         let opts = opts_val.as_object().cloned().unwrap_or_default();
                         let expand_vec = parse_expand_list(&opts);
-                        let expand_refs: Option<Vec<&str>> = expand_vec
-                            .as_ref()
-                            .map(|v| v.iter().map(|s| s.as_str()).collect());
 
                         let mut borrow = st.borrow_mut();
                         let inv = borrow
@@ -1444,15 +1512,36 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                         let p = &inv.pool;
                         let h = &inv.handle;
                         let col = resolve_collection_sync(h, p, &col_name)?;
-                        let rec_opt = h
+                        let with_vec = resolve_resource_relations(
+                            col.effective_resource_relations(Some("view")),
+                            expand_vec,
+                        );
+                        let with_refs: Option<Vec<&str>> = with_vec
+                            .as_ref()
+                            .map(|v| v.iter().map(|s| s.as_str()).collect());
+                        let mut rec_opt = h
                             .block_on(async {
                                 if let Some(ref mut tx) = inv.tx {
                                     get_record_tx(tx, p, &col, &id).await
                                 } else {
-                                    get_record_with(p, &col, &id, expand_refs.as_deref()).await
+                                    get_record_with(p, &col, &id, with_refs.as_deref()).await
                                 }
                             })
                             .map_err(|e| js_err(format!("Active Record getOne error: {}", e)))?;
+
+                        if !is_raw_mode(&opts) {
+                            if let Some(ref mut rec) = rec_opt {
+                                let client_fields = parse_fields_list(&opts);
+                                let fields_vec = resolve_resource_fields(
+                                    col.effective_resource_fields(Some("view")),
+                                    client_fields.as_deref(),
+                                );
+                                if let Some(ref fv) = fields_vec {
+                                    let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                                    project_record_fields(rec, Some(&f_refs));
+                                }
+                            }
+                        }
 
                         let json_str = serde_json::to_string(&rec_opt)
                             .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
@@ -1463,17 +1552,25 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
             .map_err(|e| anyhow!("Failed to register __padi_ar_get_one: {}", e))?;
     }
 
-    // __padi_ar_create(collection, dataJson)
+    // __padi_ar_create(collection, dataJson, optsJson)
     {
         let st = state_cell.clone();
         context
             .register_global_builtin_callable(
                 js_string!("__padi_ar_create"),
-                2,
+                3,
                 unsafe {
                     NativeFunction::from_closure(move |_this, args, ctx| {
                         let col_name = arg_str(args, 0, ctx)?;
                         let data_str = arg_str(args, 1, ctx)?;
+                        let opts_str = arg_str(args, 2, ctx)?;
+                        let opts_val: Value = if opts_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&opts_str)
+                                .map_err(|e| js_err(format!("Invalid create options JSON: {}", e)))?
+                        };
+                        let opts = opts_val.as_object().cloned().unwrap_or_default();
                         let data_val: Value = if data_str.is_empty() {
                             json!({})
                         } else {
@@ -1492,7 +1589,7 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                         let p = &inv.pool;
                         let h = &inv.handle;
                         let col = resolve_collection_sync(h, p, &col_name)?;
-                        let created = h
+                        let mut created = h
                             .block_on(async {
                                 if let Some(ref mut tx) = inv.tx {
                                     create_record_tx(tx, p, &col, payload).await
@@ -1501,6 +1598,18 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                                 }
                             })
                             .map_err(|e| js_err(format!("Active Record create error: {}", e)))?;
+
+                        if !is_raw_mode(&opts) {
+                            let client_fields = parse_fields_list(&opts);
+                            let fields_vec = resolve_resource_fields(
+                                col.effective_resource_fields(Some("view")),
+                                client_fields.as_deref(),
+                            );
+                            if let Some(ref fv) = fields_vec {
+                                let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                                project_record_fields(&mut created, Some(&f_refs));
+                            }
+                        }
 
                         let json_str = serde_json::to_string(&created)
                             .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
@@ -1511,18 +1620,26 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
             .map_err(|e| anyhow!("Failed to register __padi_ar_create: {}", e))?;
     }
 
-    // __padi_ar_update(collection, id, dataJson)
+    // __padi_ar_update(collection, id, dataJson, optsJson)
     {
         let st = state_cell.clone();
         context
             .register_global_builtin_callable(
                 js_string!("__padi_ar_update"),
-                3,
+                4,
                 unsafe {
                     NativeFunction::from_closure(move |_this, args, ctx| {
                         let col_name = arg_str(args, 0, ctx)?;
                         let id = arg_str(args, 1, ctx)?;
                         let data_str = arg_str(args, 2, ctx)?;
+                        let opts_str = arg_str(args, 3, ctx)?;
+                        let opts_val: Value = if opts_str.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&opts_str)
+                                .map_err(|e| js_err(format!("Invalid update options JSON: {}", e)))?
+                        };
+                        let opts = opts_val.as_object().cloned().unwrap_or_default();
                         let data_val: Value = if data_str.is_empty() {
                             json!({})
                         } else {
@@ -1541,7 +1658,7 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                         let p = &inv.pool;
                         let h = &inv.handle;
                         let col = resolve_collection_sync(h, p, &col_name)?;
-                        let updated = h
+                        let mut updated = h
                             .block_on(async {
                                 if let Some(ref mut tx) = inv.tx {
                                     update_record_tx(tx, p, &col, &id, payload).await
@@ -1550,6 +1667,18 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
                                 }
                             })
                             .map_err(|e| js_err(format!("Active Record update error: {}", e)))?;
+
+                        if !is_raw_mode(&opts) {
+                            let client_fields = parse_fields_list(&opts);
+                            let fields_vec = resolve_resource_fields(
+                                col.effective_resource_fields(Some("view")),
+                                client_fields.as_deref(),
+                            );
+                            if let Some(ref fv) = fields_vec {
+                                let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                                project_record_fields(&mut updated, Some(&f_refs));
+                            }
+                        }
 
                         let json_str = serde_json::to_string(&updated)
                             .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
@@ -1789,6 +1918,35 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
         )
         .map_err(|e| anyhow!("Failed to register __padi_env: {}", e))?;
 
+    // __padi_set_response(status, headersJson, bodyJson)
+    {
+        let st = state_cell.clone();
+        context
+            .register_global_builtin_callable(
+                js_string!("__padi_set_response"),
+                3,
+                unsafe {
+                    NativeFunction::from_closure(move |_this, args, ctx| {
+                        let status_str = arg_str(args, 0, ctx)?;
+                        let status = status_str.trim().parse::<u16>().unwrap_or(200);
+                        let headers_json = arg_str(args, 1, ctx)?;
+                        let body_json = arg_str(args, 2, ctx)?;
+                        if let Some(inv) = st.borrow_mut().as_mut() {
+                            inv.resp_status = status;
+                            inv.resp_headers_json = headers_json;
+                            inv.resp_body_json = if body_json.is_empty() {
+                                "null".to_string()
+                            } else {
+                                body_json
+                            };
+                        }
+                        Ok(JsValue::undefined())
+                    })
+                },
+            )
+            .map_err(|e| anyhow!("Failed to register __padi_set_response: {}", e))?;
+    }
+
     // __padi_log(msg)
     {
         let st = state_cell;
@@ -1812,10 +1970,11 @@ fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Re
     let bootstrap = r#"
 globalThis.__padi_handlers = Object.create(null);
 
-globalThis.__padi_make_collection = function(name) {
+globalThis.__padi_make_collection = function(name, baseOpts) {
   const colName = String(name || "");
+  const defaults = baseOpts || {};
   function makeQuery(state) {
-    const st = { ...state };
+    const st = { ...defaults, ...state };
     return {
       where(filter) {
         const f = String(filter || "").trim();
@@ -1827,6 +1986,9 @@ globalThis.__padi_make_collection = function(name) {
       orderBy(expr) { return makeQuery({ ...st, sort: String(expr || "") }); },
       expand(rel) { return makeQuery({ ...st, expand: rel }); },
       with(rel) { return makeQuery({ ...st, expand: rel }); },
+      fields(cols) { return makeQuery({ ...st, fields: cols }); },
+      select(cols) { return makeQuery({ ...st, fields: cols }); },
+      raw(flag = true) { return makeQuery({ ...st, raw: Boolean(flag) }); },
       page(n) { return makeQuery({ ...st, page: Number(n) || 1 }); },
       perPage(n) { return makeQuery({ ...st, perPage: Number(n) || 30 }); },
       limit(n) { return makeQuery({ ...st, perPage: Number(n) || 30 }); },
@@ -1850,7 +2012,7 @@ globalThis.__padi_make_collection = function(name) {
 
   return {
     list(opts) { return makeQuery({}).list(opts); },
-    getOne(id, opts) { return JSON.parse(__padi_ar_get_one(colName, String(id), JSON.stringify(opts || {}))); },
+    getOne(id, opts) { return JSON.parse(__padi_ar_get_one(colName, String(id), JSON.stringify({ ...defaults, ...(opts || {}) }))); },
     findById(id, opts) { return this.getOne(id, opts); },
     first(filterOrOpts, opts) {
       const base = typeof filterOrOpts === "string"
@@ -1858,14 +2020,14 @@ globalThis.__padi_make_collection = function(name) {
         : (filterOrOpts || {});
       return makeQuery(base).first(opts);
     },
-    create(data) { return JSON.parse(__padi_ar_create(colName, JSON.stringify(data || {}))); },
-    update(id, data) { return JSON.parse(__padi_ar_update(colName, String(id), JSON.stringify(data || {}))); },
-    save(data) {
+    create(data, opts) { return JSON.parse(__padi_ar_create(colName, JSON.stringify(data || {}), JSON.stringify({ ...defaults, ...(opts || {}) }))); },
+    update(id, data, opts) { return JSON.parse(__padi_ar_update(colName, String(id), JSON.stringify(data || {}), JSON.stringify({ ...defaults, ...(opts || {}) }))); },
+    save(data, opts) {
       const d = data || {};
       if (d.id !== undefined && d.id !== null && String(d.id).trim() !== "") {
-        return this.update(d.id, d);
+        return this.update(d.id, d, opts);
       }
-      return this.create(d);
+      return this.create(d, opts);
     },
     delete(id) { return JSON.parse(__padi_ar_delete(colName, String(id))); },
     remove(id) { return this.delete(id); },
@@ -1875,6 +2037,9 @@ globalThis.__padi_make_collection = function(name) {
     orderBy(expr) { return makeQuery({}).orderBy(expr); },
     expand(rel) { return makeQuery({}).expand(rel); },
     with(rel) { return makeQuery({}).with(rel); },
+    fields(cols) { return makeQuery({}).fields(cols); },
+    select(cols) { return makeQuery({}).select(cols); },
+    raw(flag = true) { return globalThis.__padi_make_collection(colName, { ...defaults, raw: Boolean(flag) }); },
     page(n) { return makeQuery({}).page(n); },
     perPage(n) { return makeQuery({}).perPage(n); },
     limit(n) { return makeQuery({}).limit(n); },
@@ -1971,14 +2136,13 @@ globalThis.__padi_invoke = function(cacheKey, reqJson, authJson) {
   const ctx = globalThis.__padi_make_ctx(auth);
   const res = fn(req, ctx);
   if (res && typeof res === "object" && res.__padi_response === true) {
-    return JSON.stringify(res);
+    const hdrs = res.headers && Object.keys(res.headers).length > 0 ? JSON.stringify(res.headers) : "";
+    const bodyStr = res.body === undefined ? "null" : JSON.stringify(res.body);
+    __padi_set_response(Number(res.status) || 200, hdrs, bodyStr);
+    return;
   }
-  return JSON.stringify({
-    __padi_response: true,
-    status: 200,
-    headers: {},
-    body: res === undefined ? null : res,
-  });
+  const bodyStr = res === undefined ? "null" : JSON.stringify(res);
+  __padi_set_response(200, "", bodyStr);
 };
 "#;
 
@@ -2075,6 +2239,9 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             handle: job.handle,
             tx: None,
             logs: Vec::new(),
+            resp_status: 200,
+            resp_headers_json: String::new(),
+            resp_body_json: "null".to_string(),
         });
 
         let call_res = invoke_fn.call(
@@ -2088,57 +2255,45 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
         );
 
         let inv_after = state_cell.borrow_mut().take();
-        let logs = if let Some(mut inv) = inv_after {
+        let (logs, resp_status, resp_headers_json, resp_body_json) = if let Some(mut inv) = inv_after {
             if let Some(tx) = inv.tx.take() {
                 let _ = handle_for_cleanup.block_on(tx.rollback());
             }
-            inv.logs
+            (inv.logs, inv.resp_status, inv.resp_headers_json, inv.resp_body_json)
         } else {
-            Vec::new()
+            (Vec::new(), 200, String::new(), "null".to_string())
         };
 
-        let final_res = (|| -> Result<FunctionExecResult> {
-            let js_val = call_res.map_err(|e| anyhow!("JS execution error: {}", e))?;
-            let json_str = js_val
-                .to_string(&mut context)
-                .map_err(|e| anyhow!("Failed to stringify JS result: {}", e))?
-                .to_std_string_escaped();
-
-            let parsed: Value = serde_json::from_str(&json_str)
-                .map_err(|e| anyhow!("Invalid JSON returned by function: {}", e))?;
-
-            let status = parsed
-                .get("status")
-                .and_then(|v| v.as_u64())
-                .map(|s| s as u16)
-                .unwrap_or(200);
-            let headers: HashMap<String, String> = parsed
-                .get("headers")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let body = parsed.get("body").cloned().unwrap_or(Value::Null);
-
-            Ok(FunctionExecResult {
-                status,
-                headers,
-                body,
-                logs,
-                duration_ms: start.elapsed().as_millis() as u64,
-            })
-        })();
+        let final_res = match call_res {
+            Err(e) => Err(anyhow!("JS execution error: {}", e)),
+            Ok(_) => {
+                let headers: HashMap<String, String> = if resp_headers_json.is_empty() {
+                    HashMap::new()
+                } else {
+                    serde_json::from_str(&resp_headers_json).unwrap_or_default()
+                };
+                Ok(FunctionRawResult {
+                    status: resp_status,
+                    headers,
+                    body_json: resp_body_json,
+                    logs,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                })
+            }
+        };
 
         let _ = job.reply.send(final_res);
     }
 }
 
-pub async fn execute_function_cached(
+pub async fn execute_function_cached_raw(
     pool: &DbPool,
     clean: &str,
     file_path: &Path,
     cached: Arc<CachedSource>,
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
-) -> Result<FunctionExecResult> {
+) -> Result<FunctionRawResult> {
     let timeout_ms = cached.config.timeout_ms.clamp(100, 60_000);
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
 
@@ -2161,6 +2316,26 @@ pub async fn execute_function_cached(
         Ok(Err(_)) => Err(anyhow!("JS worker dropped response for '{}'", clean)),
         Err(_) => Err(anyhow!("Function '{}' timed out after {}ms", clean, timeout_ms)),
     }
+}
+
+pub async fn execute_function_cached(
+    pool: &DbPool,
+    clean: &str,
+    file_path: &Path,
+    cached: Arc<CachedSource>,
+    req: FunctionRequest,
+    auth: Option<FunctionAuth>,
+) -> Result<FunctionExecResult> {
+    let raw = execute_function_cached_raw(pool, clean, file_path, cached, req, auth).await?;
+    let body: Value = serde_json::from_str(&raw.body_json)
+        .map_err(|e| anyhow!("Invalid JSON returned by function: {}", e))?;
+    Ok(FunctionExecResult {
+        status: raw.status,
+        headers: raw.headers,
+        body,
+        logs: raw.logs,
+        duration_ms: raw.duration_ms,
+    })
 }
 
 pub async fn execute_function(
@@ -2440,6 +2615,65 @@ export default function handler(req, ctx) {
 
         let count_after_tx = count_records(&pool, &col, None).await.unwrap();
         assert_eq!(count_after_tx, 1);
+
+        // Verify Resource field projection (list/view/create/update) + .raw() override
+        let mut proj_col = Collection::new("items_proj".to_string(), CollectionType::Base);
+        proj_col.blameable = false;
+        proj_col.resource_fields = Some(vec!["id".to_string(), "name".to_string()]);
+        proj_col.schema = vec![
+            SchemaField {
+                name: "name".to_string(),
+                field_type: FieldType::Text,
+                required: true,
+                unique: false,
+                options: Value::Null,
+            },
+            SchemaField {
+                name: "buy_price".to_string(),
+                field_type: FieldType::Number,
+                required: false,
+                unique: false,
+                options: Value::Null,
+            },
+        ];
+        create_or_update_collection_table(&pool, &proj_col).await.unwrap();
+        save_collection_metadata(&pool, &proj_col).await.unwrap();
+
+        let proj_code = r#"
+export default function handler(req, ctx) {
+  const items = ctx.collection("items_proj");
+  const created = items.create({ name: "Kopi", buy_price: 5000 });
+  const listed = items.list();
+  const one = items.getOne(created.id);
+  const updated = items.update(created.id, { name: "Kopi Susu", buy_price: 7000 });
+  const rawOne = items.raw().getOne(created.id);
+  return { created, listed, one, updated, rawOne };
+}
+"#;
+        save_function_source(&fn_dir, "ar_proj", proj_code).unwrap();
+        let proj_res = execute_function(
+            &pool,
+            &fn_dir,
+            "ar_proj",
+            FunctionRequest {
+                method: "GET".to_string(),
+                path: "/api/fn/ar_proj".to_string(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(proj_res.body["created"]["name"], "Kopi");
+        assert!(proj_res.body["created"].get("buy_price").is_none());
+        assert!(proj_res.body["listed"]["items"][0].get("buy_price").is_none());
+        assert!(proj_res.body["one"].get("buy_price").is_none());
+        assert_eq!(proj_res.body["updated"]["name"], "Kopi Susu");
+        assert!(proj_res.body["updated"].get("buy_price").is_none());
+        assert_eq!(proj_res.body["rawOne"]["buy_price"], 7000);
 
         let _ = std::fs::remove_dir_all(&base_dir);
     }

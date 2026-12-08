@@ -47,12 +47,18 @@ export interface PadiListOptions {
   filter?: string;
   expand?: string | string[];
   with?: string | string[];
+  fields?: string | string[];
+  select?: string | string[];
   skipTotal?: boolean;
+  raw?: boolean;
 }
 
 export interface PadiGetOneOptions {
   expand?: string | string[];
   with?: string | string[];
+  fields?: string | string[];
+  select?: string | string[];
+  raw?: boolean;
 }
 
 export interface PadiDeleteResult {
@@ -66,6 +72,9 @@ export interface PadiCollectionQuery<T = Record<string, any>> {
   orderBy(expr: string): PadiCollectionQuery<T>;
   expand(rel: string | string[]): PadiCollectionQuery<T>;
   with(rel: string | string[]): PadiCollectionQuery<T>;
+  fields(cols: string | string[]): PadiCollectionQuery<T>;
+  select(cols: string | string[]): PadiCollectionQuery<T>;
+  raw(flag?: boolean): PadiCollectionQuery<T>;
   page(n: number): PadiCollectionQuery<T>;
   perPage(n: number): PadiCollectionQuery<T>;
   limit(n: number): PadiCollectionQuery<T>;
@@ -81,9 +90,9 @@ export interface PadiCollection<T = Record<string, any>> {
   getOne(id: string | number, opts?: PadiGetOneOptions): T | null;
   findById(id: string | number, opts?: PadiGetOneOptions): T | null;
   first(filter?: string | PadiListOptions, opts?: PadiListOptions): T | null;
-  create(data: Partial<T> & Record<string, any>): T;
-  update(id: string | number, data: Partial<T> & Record<string, any>): T;
-  save(data: Partial<T> & Record<string, any>): T;
+  create(data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
+  update(id: string | number, data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
+  save(data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
   delete(id: string | number): PadiDeleteResult;
   remove(id: string | number): PadiDeleteResult;
   count(filter?: string): number;
@@ -92,6 +101,9 @@ export interface PadiCollection<T = Record<string, any>> {
   orderBy(expr: string): PadiCollectionQuery<T>;
   expand(rel: string | string[]): PadiCollectionQuery<T>;
   with(rel: string | string[]): PadiCollectionQuery<T>;
+  fields(cols: string | string[]): PadiCollectionQuery<T>;
+  select(cols: string | string[]): PadiCollectionQuery<T>;
+  raw(flag?: boolean): PadiCollection<T>;
   page(n: number): PadiCollectionQuery<T>;
   perPage(n: number): PadiCollectionQuery<T>;
   limit(n: number): PadiCollectionQuery<T>;
