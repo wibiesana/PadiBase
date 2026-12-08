@@ -283,6 +283,8 @@ pub async fn update_settings(
         )
     })?;
 
+    let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
+
     Ok(Json(updated))
 }
 

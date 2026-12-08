@@ -13,9 +13,9 @@ use crate::core::auth::{
     authenticate_headers, check_session, evaluate_rule_expression, require_admin, Claims,
 };
 use crate::core::functions::{
-    delete_function as delete_fn_file, execute_function, get_cached_function,
-    list_functions as list_fn_files, read_function_source, save_function_source, sync_ai_context,
-    FunctionAuth, FunctionRequest,
+    delete_function as delete_fn_file, execute_function, execute_function_cached,
+    get_cached_function, list_functions as list_fn_files, read_function_source,
+    save_function_source, sync_ai_context, FunctionAuth, FunctionRequest,
 };
 
 fn check_function_permission(
@@ -303,7 +303,7 @@ pub async fn invoke_function(
     headers: HeaderMap,
     raw_body: Bytes,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let (_, _, cached) = get_cached_function(&state.functions_dir, &path).map_err(|_| {
+    let (clean_name, file_path, cached) = get_cached_function(&state.functions_dir, &path).map_err(|_| {
         (
             StatusCode::NOT_FOUND,
             Json(json!({ "code": 404, "message": format!("Function '{}' not found.", path) })),
@@ -347,14 +347,28 @@ pub async fn invoke_function(
         Value::String(String::from_utf8_lossy(&raw_body).into_owned())
     };
 
-    let mut rule_ctx = q_obj.clone();
-    if let Value::Object(ref map) = body_val {
-        for (k, v) in map {
-            rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-    }
+    let r_trimmed = cfg.rule.trim();
+    let needs_rule_ctx = !r_trimmed.is_empty()
+        && !r_trimmed.eq_ignore_ascii_case("public")
+        && r_trimmed != "*"
+        && !r_trimmed.eq_ignore_ascii_case("anyone")
+        && !r_trimmed.eq_ignore_ascii_case("allow_all")
+        && !r_trimmed.eq_ignore_ascii_case("admin")
+        && !r_trimmed.eq_ignore_ascii_case("locked")
+        && !r_trimmed.eq_ignore_ascii_case("authenticated")
+        && !r_trimmed.eq_ignore_ascii_case("auth");
 
-    check_function_permission(&cfg.rule, claims.as_ref(), &rule_ctx)?;
+    if needs_rule_ctx {
+        let mut rule_ctx = q_obj.clone();
+        if let Value::Object(ref map) = body_val {
+            for (k, v) in map {
+                rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        check_function_permission(&cfg.rule, claims.as_ref(), &rule_ctx)?;
+    } else {
+        check_function_permission(&cfg.rule, claims.as_ref(), &Map::new())?;
+    }
 
     let fn_auth = claims.map(|c| FunctionAuth {
         id: c.sub.clone(),
@@ -365,13 +379,13 @@ pub async fn invoke_function(
 
     let fn_req = FunctionRequest {
         method: method_str,
-        path: format!("/api/fn/{}", path.trim_start_matches('/')),
+        path: format!("/api/fn/{}", clean_name),
         query: q_obj,
         headers: h_obj,
         body: body_val,
     };
 
-    let res = execute_function(&state.db, &state.functions_dir, &path, fn_req, fn_auth)
+    let res = execute_function_cached(&state.db, &clean_name, &file_path, cached, fn_req, fn_auth)
         .await
         .map_err(|e| {
             (

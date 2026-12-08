@@ -521,8 +521,8 @@ AUTO_LOAD_RELATIONS=false
 #   e.g. http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173
 # ============================================================================
 JWT_SECRET={jwt_secret}
-CORS_ALLOWED_ORIGINS=*
-# CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://localhost:9000,http://127.0.0.1:9000,http://localhost:4200,http://127.0.0.1:4200,http://localhost:4321,http://127.0.0.1:4321
+# CORS_ALLOWED_ORIGINS=*
 SECURITY_HEADERS=true
 RATE_LIMIT_PER_MINUTE=0
 
