@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use boa_engine::{js_string, Context, JsNativeError, JsObject, JsValue, NativeFunction, Source};
+use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Exception, Function, Runtime};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
@@ -1044,16 +1044,23 @@ fn preprocess_js_module(code: &str) -> String {
     out
 }
 
-fn js_err(msg: impl Into<String>) -> boa_engine::JsError {
-    JsNativeError::error().with_message(msg.into()).into()
+fn throw_js<'js>(ctx: &Ctx<'js>, msg: impl AsRef<str>) -> rquickjs::Error {
+    Exception::throw_message(ctx, msg.as_ref())
 }
 
-fn arg_str(args: &[JsValue], idx: usize, ctx: &mut Context) -> boa_engine::JsResult<String> {
-    match args.get(idx) {
-        Some(v) if !v.is_undefined() && !v.is_null() => {
-            Ok(v.to_string(ctx)?.to_std_string_escaped())
+fn format_caught(err: CaughtError<'_>) -> anyhow::Error {
+    match err {
+        CaughtError::Exception(exc) => {
+            let msg = exc.message().unwrap_or_else(|| "JS Exception".to_string());
+            if let Some(stack) = exc.stack() {
+                if !stack.is_empty() {
+                    return anyhow!("{} ({})", msg, stack.trim());
+                }
+            }
+            anyhow!("{}", msg)
         }
-        _ => Ok(String::new()),
+        CaughtError::Value(val) => anyhow!("JS thrown value: {:?}", val),
+        CaughtError::Error(e) => anyhow!("JS error: {}", e),
     }
 }
 
@@ -1072,6 +1079,7 @@ struct WorkerJob {
     mtime_nanos: u128,
     size_bytes: u64,
     preprocessed_code: String,
+    timeout_ms: u64,
     pool: DbPool,
     handle: Handle,
     req: FunctionRequest,
@@ -1167,807 +1175,719 @@ fn resolve_collection_sync(
     handle: &Handle,
     pool: &DbPool,
     name: &str,
-) -> std::result::Result<Collection, boa_engine::JsError> {
+) -> std::result::Result<Collection, String> {
     handle
         .block_on(get_collection_by_name_or_id(pool, name))
-        .map_err(|e| js_err(format!("Failed to load collection '{}': {}", name, e)))?
-        .ok_or_else(|| js_err(format!("Collection '{}' not found.", name)))
+        .map_err(|e| format!("Failed to load collection '{}': {}", name, e))?
+        .ok_or_else(|| format!("Collection '{}' not found.", name))
 }
 
-fn create_worker_context(state_cell: Rc<RefCell<Option<InvocationState>>>) -> Result<(Context, JsObject)> {
-    let mut context = Context::default();
-    context.runtime_limits_mut().set_loop_iteration_limit(200_000);
-    context.runtime_limits_mut().set_recursion_limit(128);
+fn init_worker_context(
+    state_cell: Rc<RefCell<Option<InvocationState>>>,
+) -> Result<(Runtime, Context, Arc<AtomicU64>)> {
+    let rt = Runtime::new().map_err(|e| anyhow!("Failed to create QuickJS runtime: {}", e))?;
+    rt.set_memory_limit(64 * 1024 * 1024);
+    rt.set_max_stack_size(2 * 1024 * 1024);
 
-    // __padi_db_query(sql, paramsJson)
+    let deadline_ms = Arc::new(AtomicU64::new(u64::MAX));
     {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_db_query"),
-                2,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let sql = arg_str(args, 0, ctx)?;
-                        let params_str = arg_str(args, 1, ctx)?;
-                        let params_val: Value = if params_str.is_empty() {
-                            Value::Array(vec![])
-                        } else {
-                            serde_json::from_str(&params_str)
-                                .map_err(|e| js_err(format!("Invalid SQL params JSON: {}", e)))?
-                        };
-                        let vals = json_params_to_vals(params_val);
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let rows = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    tx.fetch_all(p, &sql, &vals).await
-                                } else {
-                                    p.fetch_all(&sql, &vals).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("DB query error: {}", e)))?;
-
-                        let json_str = serde_json::to_string(&rows)
-                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_db_query: {}", e))?;
+        let dl = deadline_ms.clone();
+        rt.set_interrupt_handler(Some(Box::new(move || now_ms() > dl.load(Ordering::Relaxed))));
     }
 
-    // __padi_db_query_one(sql, paramsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_db_query_one"),
-                2,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let sql = arg_str(args, 0, ctx)?;
-                        let params_str = arg_str(args, 1, ctx)?;
-                        let params_val: Value = if params_str.is_empty() {
-                            Value::Array(vec![])
+    let context =
+        Context::full(&rt).map_err(|e| anyhow!("Failed to create QuickJS context: {}", e))?;
+
+    context.with(|ctx| -> Result<()> {
+        let globals = ctx.globals();
+
+        // __padi_db_query(sql, paramsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, sql: String, params_str: String| -> rquickjs::Result<String> {
+                let params_val: Value = if params_str.is_empty() {
+                    Value::Array(vec![])
+                } else {
+                    serde_json::from_str(&params_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid SQL params JSON: {}", e)))?
+                };
+                let vals = json_params_to_vals(params_val);
+
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let rows = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            tx.fetch_all(p, &sql, &vals).await
                         } else {
-                            serde_json::from_str(&params_str)
-                                .map_err(|e| js_err(format!("Invalid SQL params JSON: {}", e)))?
-                        };
-                        let vals = json_params_to_vals(params_val);
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let row = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    tx.fetch_optional(p, &sql, &vals).await
-                                } else {
-                                    p.fetch_optional(&sql, &vals).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("DB queryOne error: {}", e)))?;
-
-                        let json_str = serde_json::to_string(&row)
-                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_db_query_one: {}", e))?;
-    }
-
-    // __padi_db_execute(sql, paramsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_db_execute"),
-                2,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let sql = arg_str(args, 0, ctx)?;
-                        let params_str = arg_str(args, 1, ctx)?;
-                        let params_val: Value = if params_str.is_empty() {
-                            Value::Array(vec![])
-                        } else {
-                            serde_json::from_str(&params_str)
-                                .map_err(|e| js_err(format!("Invalid SQL params JSON: {}", e)))?
-                        };
-                        let vals = json_params_to_vals(params_val);
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let (affected, last_id) = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    tx.execute(p, &sql, &vals).await
-                                } else {
-                                    p.execute(&sql, &vals).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("DB execute error: {}", e)))?;
-
-                        let res_json = json!({
-                            "rowsAffected": affected,
-                            "lastInsertId": last_id,
-                        })
-                        .to_string();
-                        Ok(JsValue::from(js_string!(res_json)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_db_execute: {}", e))?;
-    }
-
-    // __padi_db_tx_begin()
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_db_tx_begin"),
-                0,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, _args, _ctx| {
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        if inv.tx.is_some() {
-                            return Err(js_err("Nested transactions are not supported."));
+                            p.fetch_all(&sql, &vals).await
                         }
-                        let tx = inv
-                            .handle
-                            .block_on(inv.pool.begin())
-                            .map_err(|e| js_err(format!("Failed to begin transaction: {}", e)))?;
-                        inv.tx = Some(tx);
-                        Ok(JsValue::undefined())
                     })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_db_tx_begin: {}", e))?;
-    }
+                    .map_err(|e| throw_js(&ctx, format!("DB query error: {}", e)))?;
 
-    // __padi_db_tx_commit()
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_db_tx_commit"),
-                0,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, _args, _ctx| {
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let tx = inv
-                            .tx
-                            .take()
-                            .ok_or_else(|| js_err("No active transaction to commit."))?;
-                        inv.handle
-                            .block_on(tx.commit())
-                            .map_err(|e| js_err(format!("Transaction commit failed: {}", e)))?;
-                        Ok(JsValue::undefined())
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_db_tx_commit: {}", e))?;
-    }
+                serde_json::to_string(&rows)
+                    .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_query: {}", e))?;
+            globals
+                .set("__padi_db_query", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_query: {}", e))?;
+        }
 
-    // __padi_db_tx_rollback()
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_db_tx_rollback"),
-                0,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, _args, _ctx| {
-                        let mut borrow = st.borrow_mut();
-                        if let Some(inv) = borrow.as_mut() {
-                            if let Some(tx) = inv.tx.take() {
-                                let _ = inv.handle.block_on(tx.rollback());
-                            }
-                        }
-                        Ok(JsValue::undefined())
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_db_tx_rollback: {}", e))?;
-    }
+        // __padi_db_query_one(sql, paramsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, sql: String, params_str: String| -> rquickjs::Result<String> {
+                let params_val: Value = if params_str.is_empty() {
+                    Value::Array(vec![])
+                } else {
+                    serde_json::from_str(&params_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid SQL params JSON: {}", e)))?
+                };
+                let vals = json_params_to_vals(params_val);
 
-    // __padi_ar_list(collection, optsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_ar_list"),
-                2,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let col_name = arg_str(args, 0, ctx)?;
-                        let opts_str = arg_str(args, 1, ctx)?;
-                        let opts_val: Value = if opts_str.is_empty() {
-                            json!({})
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let row = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            tx.fetch_optional(p, &sql, &vals).await
                         } else {
-                            serde_json::from_str(&opts_str)
-                                .map_err(|e| js_err(format!("Invalid list options JSON: {}", e)))?
-                        };
-                        let opts = opts_val.as_object().cloned().unwrap_or_default();
+                            p.fetch_optional(&sql, &vals).await
+                        }
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("DB queryOne error: {}", e)))?;
 
-                        let page = opts.get("page").and_then(|v| v.as_i64()).unwrap_or(1);
-                        let per_page = opts
-                            .get("perPage")
-                            .or_else(|| opts.get("per_page"))
-                            .or_else(|| opts.get("limit"))
-                            .and_then(|v| v.as_i64())
-                            .unwrap_or(30);
-                        let sort = opts
-                            .get("sort")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty());
-                        let filter = opts
-                            .get("filter")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty());
-                        let skip_total = opts
-                            .get("skipTotal")
-                            .or_else(|| opts.get("skip_total"))
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false);
-                        let expand_vec = parse_expand_list(&opts);
+                serde_json::to_string(&row)
+                    .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_query_one: {}", e))?;
+            globals
+                .set("__padi_db_query_one", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_query_one: {}", e))?;
+        }
 
-                        let borrow = st.borrow();
-                        let inv = borrow
-                            .as_ref()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)?;
-                        let with_vec = resolve_resource_relations(
-                            col.effective_resource_relations(Some("list")),
-                            expand_vec,
+        // __padi_db_execute(sql, paramsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, sql: String, params_str: String| -> rquickjs::Result<String> {
+                let params_val: Value = if params_str.is_empty() {
+                    Value::Array(vec![])
+                } else {
+                    serde_json::from_str(&params_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid SQL params JSON: {}", e)))?
+                };
+                let vals = json_params_to_vals(params_val);
+
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let (affected, last_id) = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            tx.execute(p, &sql, &vals).await
+                        } else {
+                            p.execute(&sql, &vals).await
+                        }
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("DB execute error: {}", e)))?;
+
+                Ok(json!({
+                    "rowsAffected": affected,
+                    "lastInsertId": last_id,
+                })
+                .to_string())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_execute: {}", e))?;
+            globals
+                .set("__padi_db_execute", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_execute: {}", e))?;
+        }
+
+        // __padi_db_tx_begin()
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> rquickjs::Result<()> {
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                if inv.tx.is_some() {
+                    return Err(throw_js(&ctx, "Nested transactions are not supported."));
+                }
+                let tx = inv
+                    .handle
+                    .block_on(inv.pool.begin())
+                    .map_err(|e| throw_js(&ctx, format!("Failed to begin transaction: {}", e)))?;
+                inv.tx = Some(tx);
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_tx_begin: {}", e))?;
+            globals
+                .set("__padi_db_tx_begin", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_tx_begin: {}", e))?;
+        }
+
+        // __padi_db_tx_commit()
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> rquickjs::Result<()> {
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let tx = inv
+                    .tx
+                    .take()
+                    .ok_or_else(|| throw_js(&ctx, "No active transaction to commit."))?;
+                inv.handle
+                    .block_on(tx.commit())
+                    .map_err(|e| throw_js(&ctx, format!("Transaction commit failed: {}", e)))?;
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_tx_commit: {}", e))?;
+            globals
+                .set("__padi_db_tx_commit", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_tx_commit: {}", e))?;
+        }
+
+        // __padi_db_tx_rollback()
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move || -> rquickjs::Result<()> {
+                let mut borrow = st.borrow_mut();
+                if let Some(inv) = borrow.as_mut() {
+                    if let Some(tx) = inv.tx.take() {
+                        let _ = inv.handle.block_on(tx.rollback());
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_tx_rollback: {}", e))?;
+            globals
+                .set("__padi_db_tx_rollback", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_tx_rollback: {}", e))?;
+        }
+
+        // __padi_ar_list(collection, optsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, opts_str: String| -> rquickjs::Result<String> {
+                let opts_val: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid list options JSON: {}", e)))?
+                };
+                let opts = opts_val.as_object().cloned().unwrap_or_default();
+
+                let page = opts.get("page").and_then(|v| v.as_i64()).unwrap_or(1);
+                let per_page = opts
+                    .get("perPage")
+                    .or_else(|| opts.get("per_page"))
+                    .or_else(|| opts.get("limit"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(30);
+                let sort = opts
+                    .get("sort")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty());
+                let filter = opts
+                    .get("filter")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty());
+                let skip_total = opts
+                    .get("skipTotal")
+                    .or_else(|| opts.get("skip_total"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let expand_vec = parse_expand_list(&opts);
+
+                let borrow = st.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)
+                    .map_err(|m| throw_js(&ctx, m))?;
+                let with_vec = resolve_resource_relations(
+                    col.effective_resource_relations(Some("list")),
+                    expand_vec,
+                );
+                let with_refs: Option<Vec<&str>> = with_vec
+                    .as_ref()
+                    .map(|v| v.iter().map(|s| s.as_str()).collect());
+                let mut paginated = inv
+                    .handle
+                    .block_on(list_records_with_options(
+                        &inv.pool,
+                        &col,
+                        page,
+                        per_page,
+                        sort,
+                        filter,
+                        with_refs.as_deref(),
+                        None,
+                        skip_total,
+                    ))
+                    .map_err(|e| throw_js(&ctx, format!("Active Record list error: {}", e)))?;
+
+                if !is_raw_mode(&opts) {
+                    let client_fields = parse_fields_list(&opts);
+                    let fields_vec = resolve_resource_fields(
+                        col.effective_resource_fields(Some("list")),
+                        client_fields.as_deref(),
+                    );
+                    if let Some(ref fv) = fields_vec {
+                        let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                        for rec in &mut paginated.items {
+                            project_record_fields(rec, Some(&f_refs));
+                        }
+                    }
+                }
+
+                serde_json::to_string(&paginated)
+                    .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_ar_list: {}", e))?;
+            globals
+                .set("__padi_ar_list", f)
+                .map_err(|e| anyhow!("Failed to register __padi_ar_list: {}", e))?;
+        }
+
+        // __padi_ar_get_one(collection, id, optsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, id: String, opts_str: String| -> rquickjs::Result<String> {
+                let opts_val: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid getOne options JSON: {}", e)))?
+                };
+                let opts = opts_val.as_object().cloned().unwrap_or_default();
+                let expand_vec = parse_expand_list(&opts);
+
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let col = resolve_collection_sync(h, p, &col_name).map_err(|m| throw_js(&ctx, m))?;
+                let with_vec = resolve_resource_relations(
+                    col.effective_resource_relations(Some("view")),
+                    expand_vec,
+                );
+                let with_refs: Option<Vec<&str>> = with_vec
+                    .as_ref()
+                    .map(|v| v.iter().map(|s| s.as_str()).collect());
+                let mut rec_opt = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            get_record_tx(tx, p, &col, &id).await
+                        } else {
+                            get_record_with(p, &col, &id, with_refs.as_deref()).await
+                        }
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("Active Record getOne error: {}", e)))?;
+
+                if !is_raw_mode(&opts) {
+                    if let Some(ref mut rec) = rec_opt {
+                        let client_fields = parse_fields_list(&opts);
+                        let fields_vec = resolve_resource_fields(
+                            col.effective_resource_fields(Some("view")),
+                            client_fields.as_deref(),
                         );
-                        let with_refs: Option<Vec<&str>> = with_vec
-                            .as_ref()
-                            .map(|v| v.iter().map(|s| s.as_str()).collect());
-                        let mut paginated = inv
-                            .handle
-                            .block_on(list_records_with_options(
-                                &inv.pool,
-                                &col,
-                                page,
-                                per_page,
-                                sort,
-                                filter,
-                                with_refs.as_deref(),
-                                None,
-                                skip_total,
-                            ))
-                            .map_err(|e| js_err(format!("Active Record list error: {}", e)))?;
+                        if let Some(ref fv) = fields_vec {
+                            let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                            project_record_fields(rec, Some(&f_refs));
+                        }
+                    }
+                }
 
-                        if !is_raw_mode(&opts) {
-                            let client_fields = parse_fields_list(&opts);
-                            let fields_vec = resolve_resource_fields(
-                                col.effective_resource_fields(Some("list")),
-                                client_fields.as_deref(),
-                            );
-                            if let Some(ref fv) = fields_vec {
-                                let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
-                                for rec in &mut paginated.items {
-                                    project_record_fields(rec, Some(&f_refs));
+                serde_json::to_string(&rec_opt)
+                    .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_ar_get_one: {}", e))?;
+            globals
+                .set("__padi_ar_get_one", f)
+                .map_err(|e| anyhow!("Failed to register __padi_ar_get_one: {}", e))?;
+        }
+
+        // __padi_ar_create(collection, dataJson, optsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, data_str: String, opts_str: String| -> rquickjs::Result<String> {
+                let opts_val: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid create options JSON: {}", e)))?
+                };
+                let opts = opts_val.as_object().cloned().unwrap_or_default();
+                let data_val: Value = if data_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&data_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid create payload JSON: {}", e)))?
+                };
+                let payload = data_val
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| throw_js(&ctx, "Active Record create() expects a JSON object payload"))?;
+
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let col = resolve_collection_sync(h, p, &col_name).map_err(|m| throw_js(&ctx, m))?;
+                let mut created = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            create_record_tx(tx, p, &col, payload).await
+                        } else {
+                            create_record(p, &col, payload).await
+                        }
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("Active Record create error: {}", e)))?;
+
+                if !is_raw_mode(&opts) {
+                    let client_fields = parse_fields_list(&opts);
+                    let fields_vec = resolve_resource_fields(
+                        col.effective_resource_fields(Some("view")),
+                        client_fields.as_deref(),
+                    );
+                    if let Some(ref fv) = fields_vec {
+                        let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                        project_record_fields(&mut created, Some(&f_refs));
+                    }
+                }
+
+                serde_json::to_string(&created)
+                    .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_ar_create: {}", e))?;
+            globals
+                .set("__padi_ar_create", f)
+                .map_err(|e| anyhow!("Failed to register __padi_ar_create: {}", e))?;
+        }
+
+        // __padi_ar_update(collection, id, dataJson, optsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, id: String, data_str: String, opts_str: String| -> rquickjs::Result<String> {
+                let opts_val: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid update options JSON: {}", e)))?
+                };
+                let opts = opts_val.as_object().cloned().unwrap_or_default();
+                let data_val: Value = if data_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&data_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid update payload JSON: {}", e)))?
+                };
+                let payload = data_val
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| throw_js(&ctx, "Active Record update() expects a JSON object payload"))?;
+
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let col = resolve_collection_sync(h, p, &col_name).map_err(|m| throw_js(&ctx, m))?;
+                let mut updated = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            update_record_tx(tx, p, &col, &id, payload).await
+                        } else {
+                            update_record(p, &col, &id, payload).await
+                        }
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("Active Record update error: {}", e)))?;
+
+                if !is_raw_mode(&opts) {
+                    let client_fields = parse_fields_list(&opts);
+                    let fields_vec = resolve_resource_fields(
+                        col.effective_resource_fields(Some("view")),
+                        client_fields.as_deref(),
+                    );
+                    if let Some(ref fv) = fields_vec {
+                        let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
+                        project_record_fields(&mut updated, Some(&f_refs));
+                    }
+                }
+
+                serde_json::to_string(&updated)
+                    .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_ar_update: {}", e))?;
+            globals
+                .set("__padi_ar_update", f)
+                .map_err(|e| anyhow!("Failed to register __padi_ar_update: {}", e))?;
+        }
+
+        // __padi_ar_delete(collection, id)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, id: String| -> rquickjs::Result<String> {
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+                let col = resolve_collection_sync(h, p, &col_name).map_err(|m| throw_js(&ctx, m))?;
+                let deleted = h
+                    .block_on(async {
+                        if let Some(ref mut tx) = inv.tx {
+                            delete_record_tx(tx, p, &col, &id).await
+                        } else {
+                            delete_record(p, &col, &id).await
+                        }
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("Active Record delete error: {}", e)))?;
+
+                Ok(json!({ "deleted": deleted, "id": id }).to_string())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_ar_delete: {}", e))?;
+            globals
+                .set("__padi_ar_delete", f)
+                .map_err(|e| anyhow!("Failed to register __padi_ar_delete: {}", e))?;
+        }
+
+        // __padi_ar_count(collection, filterStr)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, filter_str: String| -> rquickjs::Result<String> {
+                let filter_opt = {
+                    let t = filter_str.trim();
+                    if t.is_empty() { None } else { Some(t) }
+                };
+
+                let borrow = st.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)
+                    .map_err(|m| throw_js(&ctx, m))?;
+                let total = inv
+                    .handle
+                    .block_on(count_records(&inv.pool, &col, filter_opt))
+                    .map_err(|e| throw_js(&ctx, format!("Active Record count error: {}", e)))?;
+
+                Ok(total.to_string())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_ar_count: {}", e))?;
+            globals
+                .set("__padi_ar_count", f)
+                .map_err(|e| anyhow!("Failed to register __padi_ar_count: {}", e))?;
+        }
+
+        // __padi_http(method, url, optsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, method_str: String, raw_url: String, opts_str: String| -> rquickjs::Result<String> {
+                let method_upper = method_str.to_uppercase();
+                let opts: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str).unwrap_or_else(|_| json!({}))
+                };
+
+                let final_url = if raw_url.starts_with('/') {
+                    let host = Env::get_or("APP_HOST", "127.0.0.1");
+                    let port = Env::get_or("APP_PORT", "8085");
+                    format!("http://{}:{}{}", host, port, raw_url)
+                } else {
+                    raw_url
+                };
+
+                let method = match method_upper.as_str() {
+                    "POST" => reqwest::Method::POST,
+                    "PUT" => reqwest::Method::PUT,
+                    "PATCH" => reqwest::Method::PATCH,
+                    "DELETE" => reqwest::Method::DELETE,
+                    "HEAD" => reqwest::Method::HEAD,
+                    _ => reqwest::Method::GET,
+                };
+
+                let borrow = st.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+
+                let resp_val = inv
+                    .handle
+                    .block_on(async {
+                        let mut rb = FUNCTION_HTTP_CLIENT
+                            .request(method, &final_url)
+                            .header("User-Agent", "PadiBase-Functions/1.0");
+
+                        let mut has_ct = false;
+                        if let Some(hdrs) = opts.get("headers").and_then(|v| v.as_object()) {
+                            for (k, v) in hdrs {
+                                if k.eq_ignore_ascii_case("content-type") {
+                                    has_ct = true;
+                                }
+                                if let Some(vs) = v.as_str() {
+                                    rb = rb.header(k, vs);
                                 }
                             }
                         }
 
-                        let json_str = serde_json::to_string(&paginated)
-                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_ar_list: {}", e))?;
-    }
-
-    // __padi_ar_get_one(collection, id, optsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_ar_get_one"),
-                3,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let col_name = arg_str(args, 0, ctx)?;
-                        let id = arg_str(args, 1, ctx)?;
-                        let opts_str = arg_str(args, 2, ctx)?;
-                        let opts_val: Value = if opts_str.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(&opts_str)
-                                .map_err(|e| js_err(format!("Invalid getOne options JSON: {}", e)))?
-                        };
-                        let opts = opts_val.as_object().cloned().unwrap_or_default();
-                        let expand_vec = parse_expand_list(&opts);
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let col = resolve_collection_sync(h, p, &col_name)?;
-                        let with_vec = resolve_resource_relations(
-                            col.effective_resource_relations(Some("view")),
-                            expand_vec,
-                        );
-                        let with_refs: Option<Vec<&str>> = with_vec
-                            .as_ref()
-                            .map(|v| v.iter().map(|s| s.as_str()).collect());
-                        let mut rec_opt = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    get_record_tx(tx, p, &col, &id).await
+                        if let Some(body) = opts.get("body") {
+                            if !body.is_null() {
+                                if let Some(s) = body.as_str() {
+                                    rb = rb.body(s.to_string());
                                 } else {
-                                    get_record_with(p, &col, &id, with_refs.as_deref()).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("Active Record getOne error: {}", e)))?;
-
-                        if !is_raw_mode(&opts) {
-                            if let Some(ref mut rec) = rec_opt {
-                                let client_fields = parse_fields_list(&opts);
-                                let fields_vec = resolve_resource_fields(
-                                    col.effective_resource_fields(Some("view")),
-                                    client_fields.as_deref(),
-                                );
-                                if let Some(ref fv) = fields_vec {
-                                    let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
-                                    project_record_fields(rec, Some(&f_refs));
-                                }
-                            }
-                        }
-
-                        let json_str = serde_json::to_string(&rec_opt)
-                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_ar_get_one: {}", e))?;
-    }
-
-    // __padi_ar_create(collection, dataJson, optsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_ar_create"),
-                3,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let col_name = arg_str(args, 0, ctx)?;
-                        let data_str = arg_str(args, 1, ctx)?;
-                        let opts_str = arg_str(args, 2, ctx)?;
-                        let opts_val: Value = if opts_str.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(&opts_str)
-                                .map_err(|e| js_err(format!("Invalid create options JSON: {}", e)))?
-                        };
-                        let opts = opts_val.as_object().cloned().unwrap_or_default();
-                        let data_val: Value = if data_str.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(&data_str)
-                                .map_err(|e| js_err(format!("Invalid create payload JSON: {}", e)))?
-                        };
-                        let payload = data_val
-                            .as_object()
-                            .cloned()
-                            .ok_or_else(|| js_err("Active Record create() expects a JSON object payload"))?;
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let col = resolve_collection_sync(h, p, &col_name)?;
-                        let mut created = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    create_record_tx(tx, p, &col, payload).await
-                                } else {
-                                    create_record(p, &col, payload).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("Active Record create error: {}", e)))?;
-
-                        if !is_raw_mode(&opts) {
-                            let client_fields = parse_fields_list(&opts);
-                            let fields_vec = resolve_resource_fields(
-                                col.effective_resource_fields(Some("view")),
-                                client_fields.as_deref(),
-                            );
-                            if let Some(ref fv) = fields_vec {
-                                let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
-                                project_record_fields(&mut created, Some(&f_refs));
-                            }
-                        }
-
-                        let json_str = serde_json::to_string(&created)
-                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_ar_create: {}", e))?;
-    }
-
-    // __padi_ar_update(collection, id, dataJson, optsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_ar_update"),
-                4,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let col_name = arg_str(args, 0, ctx)?;
-                        let id = arg_str(args, 1, ctx)?;
-                        let data_str = arg_str(args, 2, ctx)?;
-                        let opts_str = arg_str(args, 3, ctx)?;
-                        let opts_val: Value = if opts_str.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(&opts_str)
-                                .map_err(|e| js_err(format!("Invalid update options JSON: {}", e)))?
-                        };
-                        let opts = opts_val.as_object().cloned().unwrap_or_default();
-                        let data_val: Value = if data_str.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(&data_str)
-                                .map_err(|e| js_err(format!("Invalid update payload JSON: {}", e)))?
-                        };
-                        let payload = data_val
-                            .as_object()
-                            .cloned()
-                            .ok_or_else(|| js_err("Active Record update() expects a JSON object payload"))?;
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let col = resolve_collection_sync(h, p, &col_name)?;
-                        let mut updated = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    update_record_tx(tx, p, &col, &id, payload).await
-                                } else {
-                                    update_record(p, &col, &id, payload).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("Active Record update error: {}", e)))?;
-
-                        if !is_raw_mode(&opts) {
-                            let client_fields = parse_fields_list(&opts);
-                            let fields_vec = resolve_resource_fields(
-                                col.effective_resource_fields(Some("view")),
-                                client_fields.as_deref(),
-                            );
-                            if let Some(ref fv) = fields_vec {
-                                let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
-                                project_record_fields(&mut updated, Some(&f_refs));
-                            }
-                        }
-
-                        let json_str = serde_json::to_string(&updated)
-                            .map_err(|e| js_err(format!("Serialization error: {}", e)))?;
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_ar_update: {}", e))?;
-    }
-
-    // __padi_ar_delete(collection, id)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_ar_delete"),
-                2,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let col_name = arg_str(args, 0, ctx)?;
-                        let id = arg_str(args, 1, ctx)?;
-
-                        let mut borrow = st.borrow_mut();
-                        let inv = borrow
-                            .as_mut()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let p = &inv.pool;
-                        let h = &inv.handle;
-                        let col = resolve_collection_sync(h, p, &col_name)?;
-                        let deleted = h
-                            .block_on(async {
-                                if let Some(ref mut tx) = inv.tx {
-                                    delete_record_tx(tx, p, &col, &id).await
-                                } else {
-                                    delete_record(p, &col, &id).await
-                                }
-                            })
-                            .map_err(|e| js_err(format!("Active Record delete error: {}", e)))?;
-
-                        let json_str = json!({ "deleted": deleted, "id": id }).to_string();
-                        Ok(JsValue::from(js_string!(json_str)))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_ar_delete: {}", e))?;
-    }
-
-    // __padi_ar_count(collection, filterStr)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_ar_count"),
-                2,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let col_name = arg_str(args, 0, ctx)?;
-                        let filter_str = arg_str(args, 1, ctx)?;
-                        let filter_opt = {
-                            let t = filter_str.trim();
-                            if t.is_empty() { None } else { Some(t) }
-                        };
-
-                        let borrow = st.borrow();
-                        let inv = borrow
-                            .as_ref()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-                        let col = resolve_collection_sync(&inv.handle, &inv.pool, &col_name)?;
-                        let total = inv
-                            .handle
-                            .block_on(count_records(&inv.pool, &col, filter_opt))
-                            .map_err(|e| js_err(format!("Active Record count error: {}", e)))?;
-
-                        Ok(JsValue::from(js_string!(total.to_string())))
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_ar_count: {}", e))?;
-    }
-
-    // __padi_http(method, url, optsJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_http"),
-                3,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let method_str = arg_str(args, 0, ctx)?.to_uppercase();
-                        let raw_url = arg_str(args, 1, ctx)?;
-                        let opts_str = arg_str(args, 2, ctx)?;
-                        let opts: Value = if opts_str.is_empty() {
-                            json!({})
-                        } else {
-                            serde_json::from_str(&opts_str).unwrap_or_else(|_| json!({}))
-                        };
-
-                        let final_url = if raw_url.starts_with('/') {
-                            let host = Env::get_or("APP_HOST", "127.0.0.1");
-                            let port = Env::get_or("APP_PORT", "8085");
-                            format!("http://{}:{}{}", host, port, raw_url)
-                        } else {
-                            raw_url
-                        };
-
-                        let method = match method_str.as_str() {
-                            "POST" => reqwest::Method::POST,
-                            "PUT" => reqwest::Method::PUT,
-                            "PATCH" => reqwest::Method::PATCH,
-                            "DELETE" => reqwest::Method::DELETE,
-                            "HEAD" => reqwest::Method::HEAD,
-                            _ => reqwest::Method::GET,
-                        };
-
-                        let borrow = st.borrow();
-                        let inv = borrow
-                            .as_ref()
-                            .ok_or_else(|| js_err("Missing invocation state"))?;
-
-                        let resp_val = inv
-                            .handle
-                            .block_on(async {
-                                let mut rb = FUNCTION_HTTP_CLIENT
-                                    .request(method, &final_url)
-                                    .header("User-Agent", "PadiBase-Functions/1.0");
-
-                                let mut has_ct = false;
-                                if let Some(hdrs) = opts.get("headers").and_then(|v| v.as_object()) {
-                                    for (k, v) in hdrs {
-                                        if k.eq_ignore_ascii_case("content-type") {
-                                            has_ct = true;
-                                        }
-                                        if let Some(vs) = v.as_str() {
-                                            rb = rb.header(k, vs);
-                                        }
+                                    if !has_ct {
+                                        rb = rb.header("Content-Type", "application/json");
                                     }
+                                    rb = rb.body(body.to_string());
                                 }
+                            }
+                        }
 
-                                if let Some(body) = opts.get("body") {
-                                    if !body.is_null() {
-                                        if let Some(s) = body.as_str() {
-                                            rb = rb.body(s.to_string());
-                                        } else {
-                                            if !has_ct {
-                                                rb = rb.header("Content-Type", "application/json");
-                                            }
-                                            rb = rb.body(body.to_string());
-                                        }
-                                    }
-                                }
+                        let resp = rb.send().await?;
+                        let status = resp.status().as_u16();
+                        let ok = resp.status().is_success();
+                        let mut resp_headers = Map::new();
+                        for (k, v) in resp.headers() {
+                            if let Ok(s) = v.to_str() {
+                                resp_headers.insert(k.as_str().to_string(), Value::String(s.to_string()));
+                            }
+                        }
+                        let text = resp.text().await.unwrap_or_default();
+                        let parsed_body = serde_json::from_str::<Value>(&text)
+                            .unwrap_or_else(|_| Value::String(text.clone()));
 
-                                let resp = rb.send().await?;
-                                let status = resp.status().as_u16();
-                                let ok = resp.status().is_success();
-                                let mut resp_headers = Map::new();
-                                for (k, v) in resp.headers() {
-                                    if let Ok(s) = v.to_str() {
-                                        resp_headers
-                                            .insert(k.as_str().to_string(), Value::String(s.to_string()));
-                                    }
-                                }
-                                let text = resp.text().await.unwrap_or_default();
-                                let parsed_body = serde_json::from_str::<Value>(&text)
-                                    .unwrap_or_else(|_| Value::String(text.clone()));
-
-                                Ok::<Value, anyhow::Error>(json!({
-                                    "status": status,
-                                    "ok": ok,
-                                    "headers": resp_headers,
-                                    "body": parsed_body,
-                                    "text": text,
-                                }))
-                            })
-                            .map_err(|e| js_err(format!("HTTP request failed: {}", e)))?;
-
-                        Ok(JsValue::from(js_string!(resp_val.to_string())))
+                        Ok::<Value, anyhow::Error>(json!({
+                            "status": status,
+                            "ok": ok,
+                            "headers": resp_headers,
+                            "body": parsed_body,
+                            "text": text,
+                        }))
                     })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_http: {}", e))?;
-    }
+                    .map_err(|e| throw_js(&ctx, format!("HTTP request failed: {}", e)))?;
 
-    // __padi_hmac_sha256(secret, data)
-    context
-        .register_global_builtin_callable(
-            js_string!("__padi_hmac_sha256"),
-            2,
-            NativeFunction::from_copy_closure(|_this, args, ctx| {
-                let secret = arg_str(args, 0, ctx)?;
-                let data = arg_str(args, 1, ctx)?;
+                Ok(resp_val.to_string())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_http: {}", e))?;
+            globals
+                .set("__padi_http", f)
+                .map_err(|e| anyhow!("Failed to register __padi_http: {}", e))?;
+        }
+
+        // __padi_hmac_sha256(secret, data)
+        {
+            let f = Function::new(ctx.clone(), |ctx: Ctx<'_>, secret: String, data: String| -> rquickjs::Result<String> {
                 let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
-                    .map_err(|e| js_err(format!("HMAC init error: {}", e)))?;
+                    .map_err(|e| throw_js(&ctx, format!("HMAC init error: {}", e)))?;
                 mac.update(data.as_bytes());
                 let digest = mac.finalize().into_bytes();
-                Ok(JsValue::from(js_string!(hex::encode(digest))))
-            }),
-        )
-        .map_err(|e| anyhow!("Failed to register __padi_hmac_sha256: {}", e))?;
+                Ok(hex::encode(digest))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_hmac_sha256: {}", e))?;
+            globals
+                .set("__padi_hmac_sha256", f)
+                .map_err(|e| anyhow!("Failed to register __padi_hmac_sha256: {}", e))?;
+        }
 
-    // __padi_sha256(data)
-    context
-        .register_global_builtin_callable(
-            js_string!("__padi_sha256"),
-            1,
-            NativeFunction::from_copy_closure(|_this, args, ctx| {
-                let data = arg_str(args, 0, ctx)?;
+        // __padi_sha256(data)
+        {
+            let f = Function::new(ctx.clone(), |data: String| -> rquickjs::Result<String> {
                 let mut hasher = Sha256::new();
                 hasher.update(data.as_bytes());
-                Ok(JsValue::from(js_string!(hex::encode(hasher.finalize()))))
-            }),
-        )
-        .map_err(|e| anyhow!("Failed to register __padi_sha256: {}", e))?;
+                Ok(hex::encode(hasher.finalize()))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_sha256: {}", e))?;
+            globals
+                .set("__padi_sha256", f)
+                .map_err(|e| anyhow!("Failed to register __padi_sha256: {}", e))?;
+        }
 
-    // __padi_uuid()
-    context
-        .register_global_builtin_callable(
-            js_string!("__padi_uuid"),
-            0,
-            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-                Ok(JsValue::from(js_string!(Uuid::new_v4().to_string())))
-            }),
-        )
-        .map_err(|e| anyhow!("Failed to register __padi_uuid: {}", e))?;
+        // __padi_uuid()
+        {
+            let f = Function::new(ctx.clone(), || -> rquickjs::Result<String> {
+                Ok(Uuid::new_v4().to_string())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_uuid: {}", e))?;
+            globals
+                .set("__padi_uuid", f)
+                .map_err(|e| anyhow!("Failed to register __padi_uuid: {}", e))?;
+        }
 
-    // __padi_env(key, fallback)
-    context
-        .register_global_builtin_callable(
-            js_string!("__padi_env"),
-            2,
-            NativeFunction::from_copy_closure(|_this, args, ctx| {
-                let key = arg_str(args, 0, ctx)?;
-                let fallback = arg_str(args, 1, ctx)?;
-                let val = Env::get(&key).unwrap_or(fallback);
-                Ok(JsValue::from(js_string!(val)))
-            }),
-        )
-        .map_err(|e| anyhow!("Failed to register __padi_env: {}", e))?;
+        // __padi_env(key, fallback)
+        {
+            let f = Function::new(ctx.clone(), |key: String, fallback: String| -> rquickjs::Result<String> {
+                Ok(Env::get(&key).unwrap_or(fallback))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_env: {}", e))?;
+            globals
+                .set("__padi_env", f)
+                .map_err(|e| anyhow!("Failed to register __padi_env: {}", e))?;
+        }
 
-    // __padi_set_response(status, headersJson, bodyJson)
-    {
-        let st = state_cell.clone();
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_set_response"),
-                3,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let status_str = arg_str(args, 0, ctx)?;
-                        let status = status_str.trim().parse::<u16>().unwrap_or(200);
-                        let headers_json = arg_str(args, 1, ctx)?;
-                        let body_json = arg_str(args, 2, ctx)?;
-                        if let Some(inv) = st.borrow_mut().as_mut() {
-                            inv.resp_status = status;
-                            inv.resp_headers_json = headers_json;
-                            inv.resp_body_json = if body_json.is_empty() {
-                                "null".to_string()
-                            } else {
-                                body_json
-                            };
-                        }
-                        Ok(JsValue::undefined())
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_set_response: {}", e))?;
-    }
+        // __padi_set_response(status, headersJson, bodyJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |status: i32, headers_json: String, body_json: String| -> rquickjs::Result<()> {
+                let status_u16 = u16::try_from(status).unwrap_or(200);
+                if let Some(inv) = st.borrow_mut().as_mut() {
+                    inv.resp_status = status_u16;
+                    inv.resp_headers_json = headers_json;
+                    inv.resp_body_json = if body_json.is_empty() {
+                        "null".to_string()
+                    } else {
+                        body_json
+                    };
+                }
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_set_response: {}", e))?;
+            globals
+                .set("__padi_set_response", f)
+                .map_err(|e| anyhow!("Failed to register __padi_set_response: {}", e))?;
+        }
 
-    // __padi_log(msg)
-    {
-        let st = state_cell;
-        context
-            .register_global_builtin_callable(
-                js_string!("__padi_log"),
-                1,
-                unsafe {
-                    NativeFunction::from_closure(move |_this, args, ctx| {
-                        let msg = arg_str(args, 0, ctx)?;
-                        if let Some(inv) = st.borrow_mut().as_mut() {
-                            inv.logs.push(msg);
-                        }
-                        Ok(JsValue::undefined())
-                    })
-                },
-            )
-            .map_err(|e| anyhow!("Failed to register __padi_log: {}", e))?;
-    }
+        // __padi_log(msg)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |msg: String| -> rquickjs::Result<()> {
+                if let Some(inv) = st.borrow_mut().as_mut() {
+                    inv.logs.push(msg);
+                }
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_log: {}", e))?;
+            globals
+                .set("__padi_log", f)
+                .map_err(|e| anyhow!("Failed to register __padi_log: {}", e))?;
+        }
 
-    let bootstrap = r#"
+        let bootstrap = r#"
 globalThis.__padi_handlers = Object.create(null);
 
 globalThis.__padi_make_collection = function(name, baseOpts) {
@@ -2146,26 +2066,19 @@ globalThis.__padi_invoke = function(cacheKey, reqJson, authJson) {
 };
 "#;
 
-    context
-        .eval(Source::from_bytes(bootstrap.as_bytes()))
-        .map_err(|e| anyhow!("Failed to initialize JS worker bootstrap: {}", e))?;
+        ctx.eval::<(), _>(bootstrap)
+            .catch(&ctx)
+            .map_err(format_caught)?;
+        Ok(())
+    })?;
 
-    let invoke_val = context
-        .global_object()
-        .get(js_string!("__padi_invoke"), &mut context)
-        .map_err(|e| anyhow!("Missing __padi_invoke: {}", e))?;
-    let invoke_fn = invoke_val
-        .as_object()
-        .cloned()
-        .ok_or_else(|| anyhow!("__padi_invoke is not an object"))?;
-
-    Ok((context, invoke_fn))
+    Ok((rt, context, deadline_ms))
 }
 
 fn run_js_worker_loop(rx: std::sync::mpsc::Receiver<WorkerJob>) {
     let state_cell: Rc<RefCell<Option<InvocationState>>> = Rc::new(RefCell::new(None));
-    let (mut context, invoke_fn) = match create_worker_context(state_cell.clone()) {
-        Ok(pair) => pair,
+    let (_rt, context, deadline_ms) = match init_worker_context(state_cell.clone()) {
+        Ok(triple) => triple,
         Err(e) => {
             tracing::error!("JS worker initialization failed: {}", e);
             return;
@@ -2174,14 +2087,23 @@ fn run_js_worker_loop(rx: std::sync::mpsc::Receiver<WorkerJob>) {
     let mut compiled_versions: HashMap<String, (u128, u64)> = HashMap::new();
 
     while let Ok(job) = rx.recv() {
-
         let start = Instant::now();
         let version = (job.mtime_nanos, job.size_bytes);
-        let mut compile_err: Option<anyhow::Error> = None;
+        let timeout_ms = job.timeout_ms.clamp(100, 60_000);
 
-        if compiled_versions.get(&job.cache_key) != Some(&version) {
-            let key_json = serde_json::to_string(&job.cache_key).unwrap_or_else(|_| "\"\"".to_string());
-            let compile_script = format!(
+        let cache_key = job.cache_key;
+        let preprocessed_code = job.preprocessed_code;
+        let req = job.req;
+        let auth = job.auth;
+        let pool = job.pool;
+        let handle = job.handle;
+        let reply = job.reply;
+
+        let needs_compile = compiled_versions.get(&cache_key) != Some(&version);
+        let compile_script = if needs_compile {
+            let key_json =
+                serde_json::to_string(&cache_key).unwrap_or_else(|_| "\"\"".to_string());
+            Some(format!(
                 r#"
 globalThis.__padi_handlers[{key_json}] = (() => {{
 {user_code}
@@ -2195,29 +2117,20 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
 }})();
 "#,
                 key_json = key_json,
-                user_code = job.preprocessed_code
-            );
+                user_code = preprocessed_code
+            ))
+        } else {
+            None
+        };
 
-            if let Err(e) = context.eval(Source::from_bytes(compile_script.as_bytes())) {
-                compile_err = Some(anyhow!("JS compile error: {}", e));
-            } else {
-                compiled_versions.insert(job.cache_key.clone(), version);
-            }
-        }
-
-        if let Some(err) = compile_err {
-            let _ = job.reply.send(Err(err));
-            continue;
-        }
-
-        let req_json = match serde_json::to_string(&job.req) {
+        let req_json = match serde_json::to_string(&req) {
             Ok(s) => s,
             Err(e) => {
-                let _ = job.reply.send(Err(anyhow!("Request serialization error: {}", e)));
+                let _ = reply.send(Err(anyhow!("Request serialization error: {}", e)));
                 continue;
             }
         };
-        let auth_json = match job.auth {
+        let auth_json = match auth {
             None => "null".to_string(),
             Some(a) => match serde_json::to_string(&json!({
                 "id": a.id,
@@ -2227,16 +2140,16 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             })) {
                 Ok(s) => s,
                 Err(e) => {
-                    let _ = job.reply.send(Err(anyhow!("Auth serialization error: {}", e)));
+                    let _ = reply.send(Err(anyhow!("Auth serialization error: {}", e)));
                     continue;
                 }
             },
         };
 
-        let handle_for_cleanup = job.handle.clone();
+        let handle_for_cleanup = handle.clone();
         *state_cell.borrow_mut() = Some(InvocationState {
-            pool: job.pool,
-            handle: job.handle,
+            pool,
+            handle,
             tx: None,
             logs: Vec::new(),
             resp_status: 200,
@@ -2244,15 +2157,28 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             resp_body_json: "null".to_string(),
         });
 
-        let call_res = invoke_fn.call(
-            &JsValue::undefined(),
-            &[
-                JsValue::from(js_string!(job.cache_key)),
-                JsValue::from(js_string!(req_json)),
-                JsValue::from(js_string!(auth_json)),
-            ],
-            &mut context,
-        );
+        deadline_ms.store(now_ms().saturating_add(timeout_ms), Ordering::Relaxed);
+        let exec_res: Result<()> = context.with(|ctx| {
+            if let Some(ref script) = compile_script {
+                ctx.eval::<(), _>(script.as_str())
+                    .catch(&ctx)
+                    .map_err(|e| anyhow!("JS compile error: {}", format_caught(e)))?;
+            }
+            let invoke_fn: Function = ctx
+                .globals()
+                .get("__padi_invoke")
+                .map_err(|e| anyhow!("Missing __padi_invoke: {}", e))?;
+            invoke_fn
+                .call::<_, ()>((cache_key.as_str(), req_json.as_str(), auth_json.as_str()))
+                .catch(&ctx)
+                .map_err(|e| anyhow!("JS execution error: {}", format_caught(e)))?;
+            Ok(())
+        });
+        deadline_ms.store(u64::MAX, Ordering::Relaxed);
+
+        if compile_script.is_some() && exec_res.is_ok() {
+            compiled_versions.insert(cache_key, version);
+        }
 
         let inv_after = state_cell.borrow_mut().take();
         let (logs, resp_status, resp_headers_json, resp_body_json) = if let Some(mut inv) = inv_after {
@@ -2264,9 +2190,9 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             (Vec::new(), 200, String::new(), "null".to_string())
         };
 
-        let final_res = match call_res {
-            Err(e) => Err(anyhow!("JS execution error: {}", e)),
-            Ok(_) => {
+        let final_res = match exec_res {
+            Err(e) => Err(e),
+            Ok(()) => {
                 let headers: HashMap<String, String> = if resp_headers_json.is_empty() {
                     HashMap::new()
                 } else {
@@ -2282,7 +2208,7 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             }
         };
 
-        let _ = job.reply.send(final_res);
+        let _ = reply.send(final_res);
     }
 }
 
@@ -2302,6 +2228,7 @@ pub async fn execute_function_cached_raw(
         mtime_nanos: cached.mtime_nanos,
         size_bytes: cached.size_bytes,
         preprocessed_code: cached.preprocessed_code.clone(),
+        timeout_ms,
         pool: pool.clone(),
         handle: Handle::current(),
         req,
