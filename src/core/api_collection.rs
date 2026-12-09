@@ -2,7 +2,8 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
-use super::schema::{Collection, CollectionType, CustomEndpoint, FieldType, SchemaField};
+use super::functions::FunctionMeta;
+use super::schema::{Collection, CollectionType, FieldType, SchemaField};
 
 /// Convert string into PascalCase / TitleCase
 pub fn pascal_case(s: &str) -> String {
@@ -1154,29 +1155,32 @@ fn build_system_and_admin_folders(cols: &[Collection]) -> Vec<FolderSpec> {
     ]
 }
 
-fn build_custom_endpoints_folder(custom_endpoints: &[CustomEndpoint]) -> FolderSpec {
+fn build_js_functions_folder(functions: &[FunctionMeta]) -> FolderSpec {
     let mut endpoints = Vec::new();
-    let mut has_transfer = false;
 
-    for (idx, ep) in custom_endpoints.iter().enumerate() {
-        let resolved = resolve_custom_endpoint_path(&ep.path);
-        if resolved.to_lowercase().ends_with("/transfer") {
-            has_transfer = true;
-        }
-        let (path_param_names, sql_params) = extract_custom_endpoint_params(&resolved, &ep.sql);
+    for (idx, fn_meta) in functions.iter().enumerate() {
+        let raw_path = fn_meta
+            .route
+            .as_deref()
+            .filter(|r| !r.trim().is_empty())
+            .unwrap_or(&fn_meta.endpoint);
+        let resolved = if raw_path.starts_with('/') {
+            raw_path.to_string()
+        } else {
+            format!("/{}", raw_path)
+        };
         let path_template = normalize_path_template(&resolved);
 
-        let mut method = ep.method.trim().to_uppercase();
-        if method.is_empty() || method == "ANY" || method == "*" {
-            let trimmed_sql = ep.sql.trim().to_uppercase();
-            if trimmed_sql.starts_with("INSERT")
-                || trimmed_sql.starts_with("UPDATE")
-                || trimmed_sql.starts_with("DELETE")
-                || trimmed_sql.starts_with("REPLACE")
-            {
-                method = "POST".to_string();
-            } else {
-                method = "GET".to_string();
+        let mut path_param_names = Vec::new();
+        for seg in resolved.trim_matches('/').split('/') {
+            let p_opt = seg
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .or_else(|| seg.strip_prefix(':'));
+            if let Some(p) = p_opt {
+                if !p.is_empty() && !path_param_names.contains(&p.to_string()) {
+                    path_param_names.push(p.to_string());
+                }
             }
         }
 
@@ -1192,30 +1196,20 @@ fn build_custom_endpoints_folder(custom_endpoints: &[CustomEndpoint]) -> FolderS
             })
             .collect();
 
-        let mut query = Vec::new();
+        let method = fn_meta
+            .methods
+            .first()
+            .map(|m| m.trim().to_uppercase())
+            .filter(|m| !m.is_empty() && m != "ANY" && m != "*")
+            .unwrap_or_else(|| "POST".to_string());
+
         let body = if matches!(method.as_str(), "GET" | "DELETE" | "HEAD") {
-            for p in &sql_params {
-                let sample = match sample_value_for_param_name(p) {
-                    Value::String(s) => s,
-                    other => other.to_string(),
-                };
-                query.push(QueryParamSpec {
-                    key: p.clone(),
-                    value: sample,
-                    disabled: false,
-                    description: format!("SQL parameter :{}", p),
-                });
-            }
             BodySpec::None
         } else {
-            let mut body_map = Map::new();
-            for p in &sql_params {
-                body_map.insert(p.clone(), sample_value_for_param_name(p));
-            }
-            BodySpec::Json(Value::Object(body_map))
+            BodySpec::Json(json!({}))
         };
 
-        let auth_rule = ep.auth_rule.trim();
+        let auth_rule = fn_meta.rule.trim();
         let is_public = auth_rule.is_empty()
             || auth_rule.eq_ignore_ascii_case("public")
             || auth_rule == "*"
@@ -1223,42 +1217,26 @@ fn build_custom_endpoints_folder(custom_endpoints: &[CustomEndpoint]) -> FolderS
             || auth_rule.eq_ignore_ascii_case("allow_all");
 
         let mut desc_parts = Vec::new();
-        if !ep.description.trim().is_empty() {
-            desc_parts.push(ep.description.trim().to_string());
+        if !fn_meta.description.trim().is_empty() {
+            desc_parts.push(fn_meta.description.trim().to_string());
+        }
+        desc_parts.push(format!("File: padi_functions/{}", fn_meta.path));
+        if fn_meta.route.is_some() {
+            desc_parts.push(format!("Fallback: {}", fn_meta.endpoint));
         }
         desc_parts.push(format!(
-            "Access Rule: {}",
+            "Methods: {} | Access Rule: {}",
+            fn_meta.methods.join(", "),
             if auth_rule.is_empty() { "public" } else { auth_rule }
         ));
-        if !ep.sql.trim().is_empty() {
-            let compact: String = ep
-                .sql
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(180)
-                .collect();
-            desc_parts.push(format!("SQL: {}", compact));
-        }
-
-        let ep_id = if ep.id.is_empty() {
-            format!("custom_ep_{}", idx)
-        } else {
-            ep.id.clone()
-        };
 
         endpoints.push(EndpointSpec {
-            id: ep_id,
-            name: if ep.name.trim().is_empty() {
-                resolved.clone()
-            } else {
-                ep.name.clone()
-            },
+            id: format!("js_fn_{}", idx),
+            name: format!("{}.js", fn_meta.name),
             method,
             path_template,
             path_params,
-            query,
+            query: vec![],
             headers: vec![],
             body,
             auth_required: !is_public,
@@ -1267,33 +1245,11 @@ fn build_custom_endpoints_folder(custom_endpoints: &[CustomEndpoint]) -> FolderS
         });
     }
 
-    if !has_transfer {
-        endpoints.push(EndpointSpec {
-            id: "custom_builtin_transfer".to_string(),
-            name: "Custom Atomic Transfer (Built-in)".to_string(),
-            method: "POST".to_string(),
-            path_template: "/api/custom/transfer".to_string(),
-            path_params: vec![],
-            query: vec![],
-            headers: vec![],
-            body: BodySpec::Json(json!({
-                "collection": "wallets",
-                "from_id": "record_1",
-                "to_id": "record_2",
-                "field": "balance",
-                "amount": 50
-            })),
-            auth_required: true,
-            description: "Built-in custom transactional endpoint that atomically transfers balance/stock between two records.".to_string(),
-            test_script: None,
-        });
-    }
-
     FolderSpec {
         id: "folder_custom_apis".to_string(),
-        name: "✨ Custom API Endpoints".to_string(),
-        tag: "Custom APIs".to_string(),
-        description: "Dynamic SQL-powered custom REST endpoints configured in PadiBase Studio.".to_string(),
+        name: "⚡ JS Functions & Route Overrides".to_string(),
+        tag: "JS Functions".to_string(),
+        description: "Hot-reloaded server-side JS Functions in padi_functions/*.js and custom route overrides.".to_string(),
         endpoints,
     }
 }
@@ -1369,18 +1325,18 @@ fn build_storage_folder() -> FolderSpec {
     }
 }
 
-fn build_ops_folder(custom_endpoints: &[CustomEndpoint]) -> FolderSpec {
-    let sample_ep_id = custom_endpoints
+fn build_ops_folder(functions: &[FunctionMeta]) -> FolderSpec {
+    let sample_fn_name = functions
         .first()
-        .map(|e| e.id.as_str())
+        .map(|f| f.name.as_str())
         .filter(|s| !s.is_empty())
-        .unwrap_or("ENDPOINT_ID");
+        .unwrap_or("hello");
 
     FolderSpec {
         id: "folder_ops_sql_backups".to_string(),
-        name: "🔄 Database Transactions, Custom SQL & Backups".to_string(),
+        name: "🔄 Transactions, JS Functions & Backups".to_string(),
         tag: "Transactions & Backups".to_string(),
-        description: "Atomic multi-operation transactions, raw SQL execution, custom endpoint management, and backups.".to_string(),
+        description: "Atomic multi-operation transactions, raw SQL execution, JS function management, and backups.".to_string(),
         endpoints: vec![
             EndpointSpec {
                 id: "ops_tx".to_string(),
@@ -1418,50 +1374,45 @@ fn build_ops_folder(custom_endpoints: &[CustomEndpoint]) -> FolderSpec {
                 test_script: None,
             },
             EndpointSpec {
-                id: "ops_ep_list".to_string(),
-                name: "List Custom API Endpoints (Admin)".to_string(),
+                id: "ops_fn_list".to_string(),
+                name: "List JS Functions (Admin)".to_string(),
                 method: "GET".to_string(),
-                path_template: "/api/endpoints".to_string(),
+                path_template: "/api/functions".to_string(),
                 path_params: vec![],
                 query: vec![],
                 headers: vec![],
                 body: BodySpec::None,
                 auth_required: true,
-                description: "List all saved Custom SQL API definitions.".to_string(),
+                description: "List all JS functions in padi_functions/.".to_string(),
                 test_script: None,
             },
             EndpointSpec {
-                id: "ops_ep_create".to_string(),
-                name: "Save Custom API Endpoint (Admin)".to_string(),
+                id: "ops_fn_create".to_string(),
+                name: "Create or Save JS Function (Admin)".to_string(),
                 method: "POST".to_string(),
-                path_template: "/api/endpoints".to_string(),
+                path_template: "/api/functions".to_string(),
                 path_params: vec![],
                 query: vec![],
                 headers: vec![],
                 body: BodySpec::Json(json!({
-                    "name": "Custom Summary",
-                    "method": "GET",
-                    "path": "api/custom/summary",
-                    "sql": "SELECT COUNT(*) AS total FROM users",
-                    "authRule": "public",
-                    "description": "Sample custom SQL endpoint",
-                    "transaction": false
+                    "name": "summary",
+                    "code": "export const config = { methods: [\"GET\"], rule: \"public\" };\nexport default function handler(req, ctx) {\n  return ctx.db.queryOne(\"SELECT COUNT(*) AS total FROM users\");\n}\n"
                 })),
                 auth_required: true,
-                description: "Create or update a Custom SQL API definition.".to_string(),
+                description: "Create or update a server-side JS Function file.".to_string(),
                 test_script: None,
             },
             EndpointSpec {
-                id: "ops_ep_delete".to_string(),
-                name: "Delete Custom API Endpoint (Admin)".to_string(),
+                id: "ops_fn_delete".to_string(),
+                name: "Delete JS Function (Admin)".to_string(),
                 method: "DELETE".to_string(),
-                path_template: format!("/api/endpoints/{}", sample_ep_id),
+                path_template: format!("/api/functions/{}", sample_fn_name),
                 path_params: vec![],
                 query: vec![],
                 headers: vec![],
                 body: BodySpec::None,
                 auth_required: true,
-                description: "Delete a saved Custom SQL API definition by ID.".to_string(),
+                description: "Delete a JS Function file by name.".to_string(),
                 test_script: None,
             },
             EndpointSpec {
@@ -1496,7 +1447,7 @@ fn build_ops_folder(custom_endpoints: &[CustomEndpoint]) -> FolderSpec {
 
 fn build_all_canonical_spec(
     cols: &[Collection],
-    custom_endpoints: &[CustomEndpoint],
+    functions: &[FunctionMeta],
     base_url: &str,
 ) -> CanonicalSpec {
     let mut vars: BTreeMap<String, String> = BTreeMap::new();
@@ -1514,7 +1465,7 @@ fn build_all_canonical_spec(
     }
 
     let mut folders = build_system_and_admin_folders(cols);
-    let custom_folder = build_custom_endpoints_folder(custom_endpoints);
+    let custom_folder = build_js_functions_folder(functions);
     for ep in &custom_folder.endpoints {
         for pp in &ep.path_params {
             vars.entry(pp.name.clone())
@@ -1523,7 +1474,7 @@ fn build_all_canonical_spec(
     }
     folders.push(custom_folder);
     folders.push(build_storage_folder());
-    folders.push(build_ops_folder(custom_endpoints));
+    folders.push(build_ops_folder(functions));
 
     for col in cols {
         folders.push(FolderSpec {
@@ -2044,13 +1995,13 @@ pub fn build_single_collection_json(col: &Collection, base_url: &str) -> Value {
     canonical_to_postman(&spec)
 }
 
-/// Build complete Postman Collection v2.1.0 for all collections, custom endpoints, storage, and core system endpoints
+/// Build complete Postman Collection v2.1.0 for all collections, JS functions, storage, and core system endpoints
 pub fn build_all_collections_with_custom_json(
     cols: &[Collection],
-    custom_endpoints: &[CustomEndpoint],
+    functions: &[FunctionMeta],
     base_url: &str,
 ) -> Value {
-    let spec = build_all_canonical_spec(cols, custom_endpoints, base_url);
+    let spec = build_all_canonical_spec(cols, functions, base_url);
     canonical_to_postman(&spec)
 }
 
@@ -2059,13 +2010,13 @@ pub fn build_all_collections_json(cols: &[Collection], base_url: &str) -> Value 
     build_all_collections_with_custom_json(cols, &[], base_url)
 }
 
-/// Build Insomnia Export v4 JSON for all collections, custom endpoints, storage, and system endpoints
+/// Build Insomnia Export v4 JSON for all collections, JS functions, storage, and system endpoints
 pub fn build_insomnia_v4_json(
     cols: &[Collection],
-    custom_endpoints: &[CustomEndpoint],
+    functions: &[FunctionMeta],
     base_url: &str,
 ) -> Value {
-    let spec = build_all_canonical_spec(cols, custom_endpoints, base_url);
+    let spec = build_all_canonical_spec(cols, functions, base_url);
     canonical_to_insomnia(&spec)
 }
 
@@ -2075,13 +2026,13 @@ pub fn build_single_insomnia_v4_json(col: &Collection, base_url: &str) -> Value 
     canonical_to_insomnia(&spec)
 }
 
-/// Build OpenAPI 3.0.3 JSON for all collections, custom endpoints, storage, and system endpoints
+/// Build OpenAPI 3.0.3 JSON for all collections, JS functions, storage, and system endpoints
 pub fn build_openapi_v3_json(
     cols: &[Collection],
-    custom_endpoints: &[CustomEndpoint],
+    functions: &[FunctionMeta],
     base_url: &str,
 ) -> Value {
-    let spec = build_all_canonical_spec(cols, custom_endpoints, base_url);
+    let spec = build_all_canonical_spec(cols, functions, base_url);
     canonical_to_openapi(&spec)
 }
 

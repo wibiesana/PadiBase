@@ -425,8 +425,7 @@ pub async fn padi_response_middleware(
     } else {
         None
     };
-    let override_match = super::db::match_override_endpoint(
-        &state.db,
+    let override_match = super::functions::match_override_function(
         req.method().as_str(),
         req.uri().path(),
     );
@@ -440,10 +439,11 @@ pub async fn padi_response_middleware(
 
     let db_driver = state.db.driver_name();
     let exec_req = async move {
-        if let Some((ep, path_params)) = override_match {
-            crate::api::custom::run_override_endpoint_request(
+        if let Some((fn_name, file_path, path_params)) = override_match {
+            crate::api::functions::run_override_function_request(
                 state,
-                ep,
+                fn_name,
+                file_path,
                 path_params,
                 req,
             )

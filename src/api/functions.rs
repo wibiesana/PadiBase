@@ -13,11 +13,42 @@ use crate::core::auth::{
     authenticate_headers, check_session, evaluate_rule_expression, require_admin, Claims,
 };
 use crate::core::functions::{
-    delete_function as delete_fn_file, execute_function, execute_function_cached_raw,
-    get_cached_function, list_functions as list_fn_files, read_function_source,
-    rename_function as rename_fn_file, save_function_source, sync_ai_context, FunctionAuth,
-    FunctionRequest,
+    delete_function as delete_fn_file, execute_function_cached_raw_with_realtime,
+    execute_function_with_realtime, get_cached_function, list_functions as list_fn_files,
+    read_function_source, rename_function as rename_fn_file, save_function_source, sync_ai_context,
+    FunctionAuth, FunctionRequest,
 };
+
+fn url_form_decode_component(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (
+                    (bytes[i + 1] as char).to_digit(16),
+                    (bytes[i + 2] as char).to_digit(16),
+                ) {
+                    out.push(((hi << 4) | lo) as u8);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 
 fn check_function_permission(
     rule: &str,
@@ -300,11 +331,17 @@ pub async fn test_function(
         .and_then(|v| v.as_object())
         .cloned()
         .unwrap_or_default();
+    let params_map = payload
+        .get("params")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
     let body = payload.get("body").cloned().unwrap_or(Value::Null);
 
     let req = FunctionRequest {
         method,
         path: format!("/api/fn/{}", name.trim_start_matches('/')),
+        params: params_map,
         query,
         headers: req_headers,
         body,
@@ -316,8 +353,26 @@ pub async fn test_function(
         is_admin: admin.is_admin(),
     });
 
-    match execute_function(&state.db, &state.functions_dir, &name, req, auth).await {
-        Ok(res) => Ok(Json(json!(res))),
+    match execute_function_with_realtime(
+        &state.db,
+        Some(state.realtime.clone()),
+        &state.functions_dir,
+        &name,
+        req,
+        auth,
+    )
+    .await
+    {
+        Ok(mut res) => {
+            res.body = crate::core::response::format_padi_json(
+                res.status,
+                res.body,
+                state.db.driver_name(),
+                res.duration_ms as f64,
+                &[],
+            );
+            Ok(Json(json!(res)))
+        }
         Err(e) => Err((
             StatusCode::BAD_REQUEST,
             Json(json!({
@@ -412,13 +467,22 @@ pub async fn invoke_function(
     let fn_req = FunctionRequest {
         method: method_str,
         path: format!("/api/fn/{}", clean_name),
+        params: Map::new(),
         query: q_obj,
         headers: h_obj,
         body: body_val,
     };
 
-    let res = execute_function_cached_raw(&state.db, &clean_name, &file_path, cached, fn_req, fn_auth)
-        .await
+    let res = execute_function_cached_raw_with_realtime(
+        &state.db,
+        Some(state.realtime.clone()),
+        &clean_name,
+        &file_path,
+        cached,
+        fn_req,
+        fn_auth,
+    )
+    .await
         .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -443,4 +507,175 @@ pub async fn invoke_function(
     Ok(builder
         .body(Body::from(res.body_json))
         .unwrap_or_else(|_| Response::new(Body::empty())))
+}
+
+/// Executes a matched JS Function Route Override (`config.route`) directly from `padi_response_middleware`.
+pub async fn run_override_function_request(
+    state: AppState,
+    fn_name: String,
+    file_path: std::path::PathBuf,
+    path_params: HashMap<String, String>,
+    req: axum::extract::Request,
+) -> Response {
+    let (parts, body) = req.into_parts();
+    let method_str = parts.method.as_str().to_uppercase();
+    let req_path = parts.uri.path().to_string();
+
+    let raw_bytes = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": format!("Failed to read request body: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+
+    let cached = match get_cached_function(&state.functions_dir, &fn_name) {
+        Ok((_, _, c)) => c,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "code": 404, "message": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let cfg = &cached.config;
+    if !cfg.methods.iter().any(|m| m == "*" || m == "ANY" || m == &method_str) {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            Json(json!({
+                "code": 405,
+                "message": format!("Method {} is not allowed for '{}'.", method_str, req_path)
+            })),
+        )
+            .into_response();
+    }
+
+    let claims = match authenticate_headers(&parts.headers) {
+        Ok(c) => c,
+        Err(err) => return err.into_response(),
+    };
+    if claims.is_some() {
+        if let Err(err) = check_session(&state, &parts.headers).await {
+            return err.into_response();
+        }
+    }
+
+    let mut q_obj = Map::new();
+    if let Some(q_str) = parts.uri.query() {
+        for pair in q_str.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = pair.split_once('=') {
+                q_obj.insert(
+                    url_form_decode_component(k),
+                    Value::String(url_form_decode_component(v)),
+                );
+            } else {
+                q_obj.insert(url_form_decode_component(pair), Value::String(String::new()));
+            }
+        }
+    }
+
+    let mut h_obj = Map::new();
+    for (k, v) in &parts.headers {
+        if let Ok(s) = v.to_str() {
+            h_obj.insert(k.as_str().to_lowercase(), Value::String(s.to_string()));
+        }
+    }
+
+    let mut p_obj = Map::new();
+    for (k, v) in path_params {
+        p_obj.insert(k, Value::String(v));
+    }
+
+    let body_val = if raw_bytes.is_empty() {
+        Value::Null
+    } else if let Ok(v) = serde_json::from_slice::<Value>(&raw_bytes) {
+        v
+    } else {
+        Value::String(String::from_utf8_lossy(&raw_bytes).into_owned())
+    };
+
+    let r_trimmed = cfg.rule.trim();
+    let needs_rule_ctx = !r_trimmed.is_empty()
+        && !r_trimmed.eq_ignore_ascii_case("public")
+        && r_trimmed != "*"
+        && !r_trimmed.eq_ignore_ascii_case("anyone")
+        && !r_trimmed.eq_ignore_ascii_case("allow_all")
+        && !r_trimmed.eq_ignore_ascii_case("admin")
+        && !r_trimmed.eq_ignore_ascii_case("locked");
+
+    if needs_rule_ctx {
+        let mut rule_ctx = p_obj.clone();
+        for (k, v) in &q_obj {
+            rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        if let Value::Object(ref map) = body_val {
+            for (k, v) in map {
+                rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        if let Err(err) = check_function_permission(&cfg.rule, claims.as_ref(), &rule_ctx) {
+            return err.into_response();
+        }
+    } else if let Err(err) = check_function_permission(&cfg.rule, claims.as_ref(), &Map::new()) {
+        return err.into_response();
+    }
+
+    let fn_auth = claims.map(|c| FunctionAuth {
+        id: c.sub.clone(),
+        email: c.email.clone(),
+        role: c.role.clone(),
+        is_admin: c.is_admin(),
+    });
+
+    let fn_req = FunctionRequest {
+        method: method_str,
+        path: req_path,
+        params: p_obj,
+        query: q_obj,
+        headers: h_obj,
+        body: body_val,
+    };
+
+    match execute_function_cached_raw_with_realtime(
+        &state.db,
+        Some(state.realtime.clone()),
+        &fn_name,
+        &file_path,
+        cached,
+        fn_req,
+        fn_auth,
+    )
+    .await
+    {
+        Ok(res) => {
+            let status = StatusCode::from_u16(res.status).unwrap_or(StatusCode::OK);
+            let mut builder = Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            for (k, v) in res.headers {
+                if let (Ok(hn), Ok(hv)) = (
+                    HeaderName::from_bytes(k.as_bytes()),
+                    HeaderValue::from_str(&v),
+                ) {
+                    builder = builder.header(hn, hv);
+                }
+            }
+            builder
+                .body(Body::from(res.body_json))
+                .unwrap_or_else(|_| Response::new(Body::empty()))
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+            .into_response(),
+    }
 }

@@ -41,6 +41,7 @@ impl AppState {
 
         let db = init_db_with_url(&data_dir, db_url).await?;
         let realtime = RealtimeHub::new();
+        super::functions::refresh_override_routes(&functions_dir);
 
         Ok(Self {
             db,

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::runtime::Handle;
@@ -23,7 +23,9 @@ use crate::core::record::{
     get_record_with, list_records_with_options, project_record_fields, update_record,
     update_record_tx,
 };
+use crate::core::realtime::{RealtimeHub, RealtimeMessage};
 use crate::core::schema::{Collection, FieldType};
+use crate::core::sql_helpers::{is_select_statement, strip_trailing_limit_offset};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -32,6 +34,10 @@ pub struct FunctionConfig {
     pub methods: Vec<String>,
     pub rule: String,
     pub timeout_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    #[serde(default)]
+    pub description: String,
 }
 
 impl Default for FunctionConfig {
@@ -40,6 +46,8 @@ impl Default for FunctionConfig {
             methods: vec!["GET".to_string(), "POST".to_string()],
             rule: "public".to_string(),
             timeout_ms: 10_000,
+            route: None,
+            description: String::new(),
         }
     }
 }
@@ -52,6 +60,10 @@ pub struct FunctionMeta {
     pub methods: Vec<String>,
     pub rule: String,
     pub timeout_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    #[serde(default)]
+    pub description: String,
     pub size_bytes: u64,
     pub updated_at: String,
 }
@@ -60,6 +72,8 @@ pub struct FunctionMeta {
 pub struct FunctionRequest {
     pub method: String,
     pub path: String,
+    #[serde(default)]
+    pub params: Map<String, Value>,
     pub query: Map<String, Value>,
     pub headers: Map<String, Value>,
     pub body: Value,
@@ -152,11 +166,69 @@ pub fn resolve_function_file(functions_dir: &Path, name: &str) -> Result<(String
     Ok((clean, path))
 }
 
-/// Extract `methods`, `rule`, and `timeoutMs` from comment directives or `export const config = { ... }`.
+fn split_top_level_config_entries(block: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut bracket_depth: i32 = 0;
+    let mut chars = block.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '\\' && (in_single || in_double) {
+            cur.push(c);
+            if let Some(next_c) = chars.next() {
+                cur.push(next_c);
+            }
+            continue;
+        }
+        if c == '\'' && !in_double {
+            in_single = !in_single;
+            cur.push(c);
+            continue;
+        }
+        if c == '"' && !in_single {
+            in_double = !in_double;
+            cur.push(c);
+            continue;
+        }
+        if !in_single && !in_double {
+            if c == '/' && chars.peek() == Some(&'/') {
+                while let Some(&nc) = chars.peek() {
+                    chars.next();
+                    if nc == '\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if c == '[' {
+                bracket_depth += 1;
+            } else if c == ']' && bracket_depth > 0 {
+                bracket_depth -= 1;
+            } else if (c == ',' || c == '\n') && bracket_depth == 0 {
+                let t = cur.trim();
+                if !t.is_empty() {
+                    entries.push(t.to_string());
+                }
+                cur.clear();
+                continue;
+            }
+        }
+        cur.push(c);
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        entries.push(t.to_string());
+    }
+    entries
+}
+
+/// Extract `methods`, `rule`, `timeoutMs`, `route`, and `description` from comment directives or `export const config = { ... }`.
 pub fn parse_function_config(code: &str) -> FunctionConfig {
     let mut cfg = FunctionConfig::default();
 
-    // 1. Comment directives: // @methods POST,GET  // @rule @request.auth.id != ""  // @timeout 10000
+    // 1. Comment directives: // @methods POST,GET  // @rule ...  // @timeout 10000  // @route ... // @description ...
     for line in code.lines().take(60) {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("//") {
@@ -179,11 +251,21 @@ pub fn parse_function_config(code: &str) -> FunctionConfig {
                 if let Ok(ms) = val.trim().parse::<u64>() {
                     cfg.timeout_ms = ms.clamp(100, 60_000);
                 }
+            } else if let Some(val) = directive.strip_prefix("@route") {
+                let r = val.trim().trim_matches('/').to_string();
+                if !r.is_empty() {
+                    cfg.route = Some(format!("/{}", r));
+                }
+            } else if let Some(val) = directive.strip_prefix("@description") {
+                let d = val.trim();
+                if !d.is_empty() {
+                    cfg.description = d.to_string();
+                }
             }
         }
     }
 
-    // 2. Simple `export const config = { ... }` / `const config = { ... }` extraction
+    // 2. `export const config = { ... }` / `const config = { ... }` extraction (supports both single-line and multi-line)
     if let Some(cfg_idx) = code
         .find("export const config")
         .or_else(|| code.find("const config"))
@@ -192,9 +274,8 @@ pub fn parse_function_config(code: &str) -> FunctionConfig {
         if let (Some(open), Some(close)) = (slice.find('{'), slice.find('}')) {
             if close > open {
                 let block = &slice[open + 1..close];
-                for raw_line in block.lines() {
-                    let line = raw_line.trim().trim_end_matches(',');
-                    if let Some((k, v)) = line.split_once(':') {
+                for entry in split_top_level_config_entries(block) {
+                    if let Some((k, v)) = entry.split_once(':') {
                         let key = k.trim().trim_matches('"').trim_matches('\'');
                         let val = v.trim();
                         match key {
@@ -208,6 +289,23 @@ pub fn parse_function_config(code: &str) -> FunctionConfig {
                                 if let Ok(ms) = val.parse::<u64>() {
                                     cfg.timeout_ms = ms.clamp(100, 60_000);
                                 }
+                            }
+                            "route" => {
+                                let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+                                if unquoted.is_empty() || unquoted == "null" || unquoted == "undefined" {
+                                    cfg.route = None;
+                                } else {
+                                    let norm = unquoted.trim_matches('/');
+                                    cfg.route = if norm.is_empty() {
+                                        None
+                                    } else {
+                                        Some(format!("/{}", norm))
+                                    };
+                                }
+                            }
+                            "description" => {
+                                let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+                                cfg.description = unquoted.to_string();
                             }
                             "methods" => {
                                 let inner = val.trim_start_matches('[').trim_end_matches(']');
@@ -280,6 +378,8 @@ fn collect_js_files_recursive(
                 methods: cfg.methods,
                 rule: cfg.rule,
                 timeout_ms: cfg.timeout_ms,
+                route: cfg.route,
+                description: cfg.description,
                 size_bytes: meta.len(),
                 updated_at,
             });
@@ -288,13 +388,302 @@ fn collect_js_files_recursive(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+struct OverrideFunctionEntry {
+    name: String,
+    file_path: PathBuf,
+    route: String,
+    methods: Vec<String>,
+}
+
+static OVERRIDE_ROUTES: LazyLock<RwLock<Vec<OverrideFunctionEntry>>> =
+    LazyLock::new(|| RwLock::new(Vec::new()));
+static HAS_OVERRIDE_FUNCTIONS: AtomicBool = AtomicBool::new(false);
+
+/// Computes all equivalent route path aliases for route overrides.
+pub fn collection_route_aliases(path: &str) -> Vec<String> {
+    let clean = path.trim().trim_matches('/').to_lowercase();
+    let mut aliases = Vec::with_capacity(8);
+
+    let mut add = |s: String| {
+        if !aliases.contains(&s) {
+            aliases.push(s);
+        }
+    };
+
+    add(clean.clone());
+    if let Some(without_api) = clean.strip_prefix("api/") {
+        add(without_api.to_string());
+    } else {
+        add(format!("api/{}", clean));
+    }
+
+    let is_system = clean.starts_with("api/admins")
+        || clean.starts_with("admins")
+        || clean.starts_with("api/settings")
+        || clean.starts_with("settings")
+        || clean.starts_with("api/backups")
+        || clean.starts_with("backups")
+        || clean.starts_with("api/functions")
+        || clean.starts_with("functions")
+        || clean.starts_with("api/cron")
+        || clean.starts_with("cron")
+        || clean.starts_with("api/health")
+        || clean.starts_with("health")
+        || clean.starts_with("api/storage")
+        || clean.starts_with("storage")
+        || clean.starts_with("api/export")
+        || clean.starts_with("api/auth")
+        || clean.starts_with("auth")
+        || clean.starts_with("_padibase")
+        || clean.starts_with("dashboard");
+
+    if !is_system {
+        let col_opt = if let Some(rest) = clean
+            .strip_prefix("api/collections/")
+            .or_else(|| clean.strip_prefix("collections/"))
+        {
+            if let Some(col) = rest.strip_suffix("/records") {
+                if !col.contains('/') { Some(col.to_string()) } else { None }
+            } else if !rest.contains('/') {
+                Some(rest.to_string())
+            } else {
+                None
+            }
+        } else if let Some(rest) = clean
+            .strip_prefix("api/tables/")
+            .or_else(|| clean.strip_prefix("tables/"))
+        {
+            if let Some(col) = rest.strip_suffix("/records") {
+                if !col.contains('/') { Some(col.to_string()) } else { None }
+            } else if !rest.contains('/') {
+                Some(rest.to_string())
+            } else {
+                None
+            }
+        } else if let Some(rest) = clean.strip_prefix("api/") {
+            if let Some(col) = rest.strip_suffix("/records") {
+                if !col.contains('/') { Some(col.to_string()) } else { None }
+            } else if !rest.contains('/') {
+                Some(rest.to_string())
+            } else {
+                None
+            }
+        } else if let Some(col) = clean.strip_suffix("/records") {
+            if !col.contains('/') { Some(col.to_string()) } else { None }
+        } else if !clean.contains('/') {
+            Some(clean.clone())
+        } else {
+            None
+        };
+
+        if let Some(col) = col_opt {
+            if !col.is_empty() {
+                add(format!("api/{}", col));
+                add(col.clone());
+                add(format!("api/{}/records", col));
+                add(format!("{}/records", col));
+                add(format!("api/collections/{}/records", col));
+                add(format!("collections/{}/records", col));
+                add(format!("api/tables/{}/records", col));
+                add(format!("tables/{}/records", col));
+            }
+        }
+    }
+
+    aliases
+}
+
+/// Scans `functions_dir` and updates the in-memory route override table.
+pub fn refresh_override_routes(functions_dir: &Path) {
+    let mut entries = Vec::new();
+    if functions_dir.exists() {
+        let mut metas = Vec::new();
+        if collect_js_files_recursive(functions_dir, functions_dir, &mut metas).is_ok() {
+            for m in metas {
+                if let Some(ref r) = m.route {
+                    let clean_route = r.trim().trim_matches('/').to_string();
+                    if !clean_route.is_empty() {
+                        if let Ok((_, file_path)) = resolve_function_file(functions_dir, &m.name) {
+                            entries.push(OverrideFunctionEntry {
+                                name: m.name,
+                                file_path,
+                                route: clean_route,
+                                methods: m.methods,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let has_any = !entries.is_empty();
+    if let Ok(mut guard) = OVERRIDE_ROUTES.write() {
+        *guard = entries;
+    }
+    HAS_OVERRIDE_FUNCTIONS.store(has_any, Ordering::Release);
+}
+
+fn method_matches(methods: &[String], method_upper: &str) -> bool {
+    methods
+        .iter()
+        .any(|m| m == "*" || m == "ANY" || m.eq_ignore_ascii_case(method_upper))
+}
+
+/// Matches an incoming HTTP request against any JS function with `config.route`.
+pub fn match_override_function(
+    http_method: &str,
+    request_path: &str,
+) -> Option<(String, PathBuf, HashMap<String, String>)> {
+    if !HAS_OVERRIDE_FUNCTIONS.load(Ordering::Relaxed) {
+        return None;
+    }
+
+    let norm = request_path.trim().trim_matches('/');
+    let lower = norm.to_lowercase();
+
+    // Never override core admin/function management routes so the Dashboard cannot be locked out
+    if lower.is_empty()
+        || lower.starts_with("_padibase")
+        || lower.starts_with("dashboard")
+        || lower.starts_with("api/functions")
+        || lower.starts_with("api/admins")
+        || lower.starts_with("api/settings")
+        || lower.starts_with("api/backups")
+    {
+        return None;
+    }
+
+    let guard = OVERRIDE_ROUTES.read().ok()?;
+    if guard.is_empty() {
+        return None;
+    }
+
+    let method_upper = http_method.trim().to_uppercase();
+    let req_aliases = collection_route_aliases(&lower);
+
+    // 1. Exact path & collection alias lookup
+    for entry in guard.iter() {
+        if entry.route.contains('{') || entry.route.contains(':') {
+            continue;
+        }
+        if !method_matches(&entry.methods, &method_upper) {
+            continue;
+        }
+        let route_lower = entry.route.to_lowercase();
+        if req_aliases.contains(&route_lower) {
+            return Some((entry.name.clone(), entry.file_path.clone(), HashMap::new()));
+        }
+    }
+
+    // 2. Pattern matching for routes with `{param}` or `:param`
+    let mut candidate_target_segs: Vec<Vec<&str>> = Vec::new();
+    candidate_target_segs.push(norm.split('/').collect());
+    if let Some(without_api) = norm.strip_prefix("api/") {
+        candidate_target_segs.push(without_api.split('/').collect());
+    }
+
+    let req_segs = norm.split('/').collect::<Vec<_>>();
+    let col_record_id: Option<(&str, &str)> = if req_segs.len() == 3 && req_segs[0].eq_ignore_ascii_case("api") {
+        Some((req_segs[1], req_segs[2]))
+    } else if req_segs.len() == 2 {
+        Some((req_segs[0], req_segs[1]))
+    } else if req_segs.len() == 5
+        && req_segs[0].eq_ignore_ascii_case("api")
+        && req_segs[1].eq_ignore_ascii_case("collections")
+        && req_segs[3].eq_ignore_ascii_case("records")
+    {
+        Some((req_segs[2], req_segs[4]))
+    } else if req_segs.len() == 4
+        && req_segs[0].eq_ignore_ascii_case("collections")
+        && req_segs[2].eq_ignore_ascii_case("records")
+    {
+        Some((req_segs[1], req_segs[3]))
+    } else {
+        None
+    };
+
+    let synth_api_col_records;
+    let synth_col_records;
+    let synth_api_col;
+    let synth_col;
+    if let Some((col, id)) = col_record_id {
+        synth_api_col_records = vec!["api", "collections", col, "records", id];
+        synth_col_records = vec!["collections", col, "records", id];
+        synth_api_col = vec!["api", col, id];
+        synth_col = vec![col, id];
+        candidate_target_segs.push(synth_api_col_records);
+        candidate_target_segs.push(synth_col_records);
+        candidate_target_segs.push(synth_api_col);
+        candidate_target_segs.push(synth_col);
+    }
+
+    for entry in guard.iter() {
+        if !entry.route.contains('{') && !entry.route.contains(':') {
+            continue;
+        }
+        if !method_matches(&entry.methods, &method_upper) {
+            continue;
+        }
+
+        let pat_segments: Vec<&str> = entry.route.trim_matches('/').split('/').collect();
+        for target_segs in &candidate_target_segs {
+            if pat_segments.len() != target_segs.len() {
+                continue;
+            }
+            let mut matched = true;
+            let mut extracted = HashMap::new();
+            for (p_seg, r_seg) in pat_segments.iter().zip(target_segs.iter()) {
+                if let Some(name) = p_seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                    extracted.insert(name.to_string(), (*r_seg).to_string());
+                } else if let Some(name) = p_seg.strip_prefix(':') {
+                    extracted.insert(name.to_string(), (*r_seg).to_string());
+                } else if !p_seg.eq_ignore_ascii_case(r_seg) {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return Some((entry.name.clone(), entry.file_path.clone(), extracted));
+            }
+        }
+    }
+
+    None
+}
+
 pub fn list_functions(functions_dir: &Path) -> Result<Vec<FunctionMeta>> {
     if !functions_dir.exists() {
         std::fs::create_dir_all(functions_dir)?;
     }
     let mut out = Vec::new();
     collect_js_files_recursive(functions_dir, functions_dir, &mut out)?;
+    refresh_override_routes_from_metas(functions_dir, &out);
     Ok(out)
+}
+
+fn refresh_override_routes_from_metas(functions_dir: &Path, metas: &[FunctionMeta]) {
+    let mut entries = Vec::new();
+    for m in metas {
+        if let Some(ref r) = m.route {
+            let clean_route = r.trim().trim_matches('/').to_string();
+            if !clean_route.is_empty() {
+                if let Ok((_, file_path)) = resolve_function_file(functions_dir, &m.name) {
+                    entries.push(OverrideFunctionEntry {
+                        name: m.name.clone(),
+                        file_path,
+                        route: clean_route,
+                        methods: m.methods.clone(),
+                    });
+                }
+            }
+        }
+    }
+    let has_any = !entries.is_empty();
+    if let Ok(mut guard) = OVERRIDE_ROUTES.write() {
+        *guard = entries;
+    }
+    HAS_OVERRIDE_FUNCTIONS.store(has_any, Ordering::Release);
 }
 
 pub fn read_function_source(functions_dir: &Path, name: &str) -> Result<(FunctionMeta, String)> {
@@ -319,6 +708,8 @@ pub fn read_function_source(functions_dir: &Path, name: &str) -> Result<(Functio
             methods: cfg.methods,
             rule: cfg.rule,
             timeout_ms: cfg.timeout_ms,
+            route: cfg.route,
+            description: cfg.description,
             size_bytes: meta.len(),
             updated_at,
         },
@@ -418,6 +809,7 @@ pub fn save_function_source(functions_dir: &Path, name: &str, code: &str) -> Res
         guard.remove(&file_path);
     }
     let (meta, _) = read_function_source(functions_dir, &clean)?;
+    refresh_override_routes(functions_dir);
     Ok(meta)
 }
 
@@ -428,6 +820,7 @@ pub fn delete_function(functions_dir: &Path, name: &str) -> Result<bool> {
     }
     if file_path.exists() {
         std::fs::remove_file(&file_path)?;
+        refresh_override_routes(functions_dir);
         Ok(true)
     } else {
         Ok(false)
@@ -489,6 +882,7 @@ pub fn rename_function(
     }
 
     let (meta, _) = read_function_source(functions_dir, &new_clean)?;
+    refresh_override_routes(functions_dir);
     Ok(meta)
 }
 
@@ -526,6 +920,8 @@ fn generate_dts(collections: &[Collection]) -> String {
 export interface PadiRequest {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | string;
   path: string;
+  /** Path parameters extracted from `config.route` (e.g. `/api/orders/:id` -> `req.params.id`). */
+  params: Record<string, string>;
   query: Record<string, string>;
   headers: Record<string, string>;
   body: any;
@@ -543,10 +939,18 @@ export interface PadiExecuteResult {
   lastInsertId: number | null;
 }
 
+export interface PadiPaginateOptions {
+  page?: number;
+  perPage?: number;
+}
+
 export interface PadiDbReader {
   query<T = Record<string, any>>(sql: string, params?: any[]): T[];
   queryOne<T = Record<string, any>>(sql: string, params?: any[]): T | null;
+  /** Runs a SELECT query with automatic total count & LIMIT/OFFSET pagination (`{ page, perPage, totalItems, totalPages, items }`). */
+  paginate<T = Record<string, any>>(sql: string, params?: any[], opts?: PadiPaginateOptions): PadiPaginatedRecords<T>;
   execute(sql: string, params?: any[]): PadiExecuteResult;
+  /** Active Record handle for a collection. Mutations auto-broadcast realtime SSE events when collection realtime is enabled (or after `db.transaction` commits). */
   collection<T = Record<string, any>>(name: string): PadiCollection<T>;
 }
 
@@ -683,6 +1087,10 @@ export interface PadiFunctionConfig {
   methods?: string[];
   rule?: "public" | '@request.auth.id != ""' | "admin" | string;
   timeoutMs?: number;
+  /** Optional custom route or built-in route override (e.g. `"/api/orders/:id"` or `"/api/collections/orders/records"`). */
+  route?: string;
+  /** Short description shown in Dashboard & OpenAPI/Postman exports. */
+  description?: string;
 }
 
 // ================= AUTO-GENERATED TABLE INTERFACES =================
@@ -786,6 +1194,8 @@ export const config = {{
   methods: ["POST"],       // Allowed HTTP methods (default: ["GET", "POST"])
   rule: '@request.auth.id != ""',   // See Auth Rules table above
   timeoutMs: 10000,        // Max execution time in ms (100 - 60000)
+  // route: "/api/custom-path/:id", // Optional: expose at a custom route or override a built-in route
+  // description: "Short summary",  // Optional: shown in Dashboard & API exports
 }};
 
 /**
@@ -798,10 +1208,12 @@ export default function handler(req, ctx) {{
 ```
 
 ### Runtime Notes
-- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations) and returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`).
+- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations), returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`), and **automatically broadcasts Realtime SSE events** when `realtime` is enabled on the collection (mutations inside `ctx.db.transaction(...)` broadcast only after commit).
+- **Route Overrides (`config.route`)**: set `route: "/api/collections/orders/records"` or `route: "/api/orders/:id"` to handle custom URLs or override built-in REST routes; matched path segments are available in `req.params`.
+- **Paginated SQL (`ctx.db.paginate(sql, params, {{ page, perPage }})`)**: automatically strips any trailing `LIMIT`/`OFFSET`, counts `totalItems`/`totalPages`, and returns `{{ page, perPage, totalItems, totalPages, items }}`.
 - `ctx.db.*`, `ctx.collection(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
 - Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
-- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction (both raw SQL and `tx.collection(...)`).
+- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction (both raw SQL and `tx.collection(...)`) and discards queued realtime events.
 
 ---
 
@@ -1124,11 +1536,27 @@ fn format_caught(err: CaughtError<'_>) -> anyhow::Error {
 struct InvocationState {
     pool: DbPool,
     handle: Handle,
+    realtime: Option<RealtimeHub>,
+    pending_realtime_events: Vec<RealtimeMessage>,
     tx: Option<DbTx<'static>>,
     logs: Vec<String>,
     resp_status: u16,
     resp_headers_json: String,
     resp_body_json: String,
+}
+
+impl InvocationState {
+    fn emit_realtime_event(&mut self, col: &Collection, action: &str, record: Value) {
+        if !col.realtime || self.realtime.is_none() {
+            return;
+        }
+        let msg = RealtimeMessage::new(action, &col.name, record);
+        if self.tx.is_some() {
+            self.pending_realtime_events.push(msg);
+        } else if let Some(ref hub) = self.realtime {
+            hub.broadcast(msg);
+        }
+    }
 }
 
 struct WorkerJob {
@@ -1139,6 +1567,7 @@ struct WorkerJob {
     timeout_ms: u64,
     pool: DbPool,
     handle: Handle,
+    realtime: Option<RealtimeHub>,
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
     reply: tokio::sync::oneshot::Sender<Result<FunctionRawResult>>,
@@ -1332,6 +1761,97 @@ fn init_worker_context(
                 .map_err(|e| anyhow!("Failed to register __padi_db_query_one: {}", e))?;
         }
 
+        // __padi_db_paginate(sql, paramsJson, optsJson)
+        {
+            let st = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, sql: String, params_str: String, opts_str: String| -> rquickjs::Result<String> {
+                let trimmed = sql.trim().trim_end_matches(';').trim();
+                if !is_select_statement(trimmed) {
+                    return Err(throw_js(&ctx, "db.paginate() only supports SELECT / WITH queries"));
+                }
+                let params_val: Value = if params_str.is_empty() {
+                    Value::Array(vec![])
+                } else {
+                    serde_json::from_str(&params_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid SQL params JSON: {}", e)))?
+                };
+                let vals = json_params_to_vals(params_val);
+
+                let opts_val: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid paginate options JSON: {}", e)))?
+                };
+                let page = opts_val
+                    .get("page")
+                    .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+                    .unwrap_or(1)
+                    .max(1);
+                let per_page = opts_val
+                    .get("perPage")
+                    .or_else(|| opts_val.get("per_page"))
+                    .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+                    .unwrap_or(30)
+                    .clamp(1, 500);
+                let offset = (page - 1) * per_page;
+
+                let base_sql = strip_trailing_limit_offset(trimmed);
+                let count_sql = format!("SELECT COUNT(*) AS _padi_cnt FROM ({}) AS _padi_sub", base_sql);
+                let data_sql = format!("{} LIMIT {} OFFSET {}", base_sql, per_page, offset);
+
+                let mut borrow = st.borrow_mut();
+                let inv = borrow
+                    .as_mut()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let p = &inv.pool;
+                let h = &inv.handle;
+
+                let (total_items, rows) = h
+                    .block_on(async {
+                        let cnt_row = if let Some(ref mut tx) = inv.tx {
+                            tx.fetch_optional(p, &count_sql, &vals).await?
+                        } else {
+                            p.fetch_optional(&count_sql, &vals).await?
+                        };
+                        let total = cnt_row
+                            .and_then(|r| r.get("_padi_cnt").cloned())
+                            .and_then(|v| match v {
+                                Value::Number(n) => n.as_i64(),
+                                Value::String(s) => s.trim().parse::<i64>().ok(),
+                                _ => None,
+                            })
+                            .unwrap_or(0);
+                        let items = if let Some(ref mut tx) = inv.tx {
+                            tx.fetch_all(p, &data_sql, &vals).await?
+                        } else {
+                            p.fetch_all(&data_sql, &vals).await?
+                        };
+                        Ok::<(i64, Vec<Value>), anyhow::Error>((total, items))
+                    })
+                    .map_err(|e| throw_js(&ctx, format!("DB paginate error: {}", e)))?;
+
+                let total_pages = if total_items <= 0 {
+                    0
+                } else {
+                    (total_items + per_page - 1) / per_page
+                };
+
+                serde_json::to_string(&json!({
+                    "page": page,
+                    "perPage": per_page,
+                    "totalItems": total_items,
+                    "totalPages": total_pages,
+                    "items": rows
+                }))
+                .map_err(|e| throw_js(&ctx, format!("Serialization error: {}", e)))
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_db_paginate: {}", e))?;
+            globals
+                .set("__padi_db_paginate", f)
+                .map_err(|e| anyhow!("Failed to register __padi_db_paginate: {}", e))?;
+        }
+
         // __padi_db_execute(sql, paramsJson)
         {
             let st = state_cell.clone();
@@ -1388,6 +1908,7 @@ fn init_worker_context(
                     .block_on(inv.pool.begin())
                     .map_err(|e| throw_js(&ctx, format!("Failed to begin transaction: {}", e)))?;
                 inv.tx = Some(tx);
+                inv.pending_realtime_events.clear();
                 Ok(())
             })
             .map_err(|e| anyhow!("Failed to create __padi_db_tx_begin: {}", e))?;
@@ -1408,9 +1929,16 @@ fn init_worker_context(
                     .tx
                     .take()
                     .ok_or_else(|| throw_js(&ctx, "No active transaction to commit."))?;
-                inv.handle
-                    .block_on(tx.commit())
-                    .map_err(|e| throw_js(&ctx, format!("Transaction commit failed: {}", e)))?;
+                if let Err(e) = inv.handle.block_on(tx.commit()) {
+                    inv.pending_realtime_events.clear();
+                    return Err(throw_js(&ctx, format!("Transaction commit failed: {}", e)));
+                }
+                let events = std::mem::take(&mut inv.pending_realtime_events);
+                if let Some(ref hub) = inv.realtime {
+                    for ev in events {
+                        hub.broadcast(ev);
+                    }
+                }
                 Ok(())
             })
             .map_err(|e| anyhow!("Failed to create __padi_db_tx_commit: {}", e))?;
@@ -1428,6 +1956,7 @@ fn init_worker_context(
                     if let Some(tx) = inv.tx.take() {
                         let _ = inv.handle.block_on(tx.rollback());
                     }
+                    inv.pending_realtime_events.clear();
                 }
                 Ok(())
             })
@@ -1623,6 +2152,12 @@ fn init_worker_context(
                     })
                     .map_err(|e| throw_js(&ctx, format!("Active Record create error: {}", e)))?;
 
+                inv.emit_realtime_event(
+                    &col,
+                    "create",
+                    serde_json::to_value(&created).unwrap_or_default(),
+                );
+
                 if !is_raw_mode(&opts) {
                     let client_fields = parse_fields_list(&opts);
                     let fields_vec = resolve_resource_fields(
@@ -1683,6 +2218,12 @@ fn init_worker_context(
                     })
                     .map_err(|e| throw_js(&ctx, format!("Active Record update error: {}", e)))?;
 
+                inv.emit_realtime_event(
+                    &col,
+                    "update",
+                    serde_json::to_value(&updated).unwrap_or_default(),
+                );
+
                 if !is_raw_mode(&opts) {
                     let client_fields = parse_fields_list(&opts);
                     let fields_vec = resolve_resource_fields(
@@ -1724,6 +2265,10 @@ fn init_worker_context(
                         }
                     })
                     .map_err(|e| throw_js(&ctx, format!("Active Record delete error: {}", e)))?;
+
+                if deleted {
+                    inv.emit_realtime_event(&col, "delete", json!({ "id": id }));
+                }
 
                 Ok(json!({ "deleted": deleted, "id": id }).to_string())
             })
@@ -2030,6 +2575,9 @@ globalThis.__padi_db_reader = {
   queryOne(sql, params) {
     return JSON.parse(__padi_db_query_one(String(sql), JSON.stringify(params || [])));
   },
+  paginate(sql, params, opts) {
+    return JSON.parse(__padi_db_paginate(String(sql), JSON.stringify(params || []), JSON.stringify(opts || {})));
+  },
   execute(sql, params) {
     return JSON.parse(__padi_db_execute(String(sql), JSON.stringify(params || [])));
   },
@@ -2039,6 +2587,7 @@ globalThis.__padi_db_reader = {
 globalThis.__padi_db = {
   query: globalThis.__padi_db_reader.query,
   queryOne: globalThis.__padi_db_reader.queryOne,
+  paginate: globalThis.__padi_db_reader.paginate,
   execute: globalThis.__padi_db_reader.execute,
   collection: globalThis.__padi_make_collection,
   transaction(fn) {
@@ -2154,6 +2703,7 @@ fn run_js_worker_loop(rx: std::sync::mpsc::Receiver<WorkerJob>) {
         let auth = job.auth;
         let pool = job.pool;
         let handle = job.handle;
+        let realtime = job.realtime;
         let reply = job.reply;
 
         let needs_compile = compiled_versions.get(&cache_key) != Some(&version);
@@ -2207,6 +2757,8 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
         *state_cell.borrow_mut() = Some(InvocationState {
             pool,
             handle,
+            realtime,
+            pending_realtime_events: Vec::new(),
             tx: None,
             logs: Vec::new(),
             resp_status: 200,
@@ -2242,6 +2794,7 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             if let Some(tx) = inv.tx.take() {
                 let _ = handle_for_cleanup.block_on(tx.rollback());
             }
+            inv.pending_realtime_events.clear();
             (inv.logs, inv.resp_status, inv.resp_headers_json, inv.resp_body_json)
         } else {
             (Vec::new(), 200, String::new(), "null".to_string())
@@ -2277,6 +2830,18 @@ pub async fn execute_function_cached_raw(
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
 ) -> Result<FunctionRawResult> {
+    execute_function_cached_raw_with_realtime(pool, None, clean, file_path, cached, req, auth).await
+}
+
+pub async fn execute_function_cached_raw_with_realtime(
+    pool: &DbPool,
+    realtime: Option<RealtimeHub>,
+    clean: &str,
+    file_path: &Path,
+    cached: Arc<CachedSource>,
+    req: FunctionRequest,
+    auth: Option<FunctionAuth>,
+) -> Result<FunctionRawResult> {
     let timeout_ms = cached.config.timeout_ms.clamp(100, 60_000);
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
 
@@ -2288,6 +2853,7 @@ pub async fn execute_function_cached_raw(
         timeout_ms,
         pool: pool.clone(),
         handle: Handle::current(),
+        realtime,
         req,
         auth,
         reply: reply_tx,
@@ -2310,7 +2876,22 @@ pub async fn execute_function_cached(
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
 ) -> Result<FunctionExecResult> {
-    let raw = execute_function_cached_raw(pool, clean, file_path, cached, req, auth).await?;
+    execute_function_cached_with_realtime(pool, None, clean, file_path, cached, req, auth).await
+}
+
+pub async fn execute_function_cached_with_realtime(
+    pool: &DbPool,
+    realtime: Option<RealtimeHub>,
+    clean: &str,
+    file_path: &Path,
+    cached: Arc<CachedSource>,
+    req: FunctionRequest,
+    auth: Option<FunctionAuth>,
+) -> Result<FunctionExecResult> {
+    let raw = execute_function_cached_raw_with_realtime(
+        pool, realtime, clean, file_path, cached, req, auth,
+    )
+    .await?;
     let body: Value = serde_json::from_str(&raw.body_json)
         .map_err(|e| anyhow!("Invalid JSON returned by function: {}", e))?;
     Ok(FunctionExecResult {
@@ -2329,8 +2910,20 @@ pub async fn execute_function(
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
 ) -> Result<FunctionExecResult> {
+    execute_function_with_realtime(pool, None, functions_dir, name, req, auth).await
+}
+
+pub async fn execute_function_with_realtime(
+    pool: &DbPool,
+    realtime: Option<RealtimeHub>,
+    functions_dir: &Path,
+    name: &str,
+    req: FunctionRequest,
+    auth: Option<FunctionAuth>,
+) -> Result<FunctionExecResult> {
     let (clean, file_path, cached) = get_cached_function(functions_dir, name)?;
-    execute_function_cached(pool, &clean, &file_path, cached, req, auth).await
+    execute_function_cached_with_realtime(pool, realtime, &clean, &file_path, cached, req, auth)
+        .await
 }
 
 #[cfg(test)]
@@ -2383,6 +2976,7 @@ export default function handler(req, ctx) {
             FunctionRequest {
                 method: "POST".to_string(),
                 path: "/api/fn/checkout".to_string(),
+                params: Map::new(),
                 query: Map::new(),
                 headers: Map::new(),
                 body: json!({ "qty": 3 }),
@@ -2421,6 +3015,7 @@ export default function handler(req, ctx) {
             FunctionRequest {
                 method: "GET".to_string(),
                 path: "/api/fn/fail_tx".to_string(),
+                params: Map::new(),
                 query: Map::new(),
                 headers: Map::new(),
                 body: Value::Null,
@@ -2455,6 +3050,7 @@ export default function handler(req, ctx) {
         let make_req = || FunctionRequest {
             method: "GET".to_string(),
             path: "/api/fn/ver".to_string(),
+            params: Map::new(),
             query: Map::new(),
             headers: Map::new(),
             body: Value::Null,
@@ -2548,6 +3144,7 @@ export default function handler(req, ctx) {
             FunctionRequest {
                 method: "POST".to_string(),
                 path: "/api/fn/ar_crud".to_string(),
+                params: Map::new(),
                 query: Map::new(),
                 headers: Map::new(),
                 body: Value::Null,
@@ -2588,6 +3185,7 @@ export default function handler(req, ctx) {
             FunctionRequest {
                 method: "GET".to_string(),
                 path: "/api/fn/ar_tx_fail".to_string(),
+                params: Map::new(),
                 query: Map::new(),
                 headers: Map::new(),
                 body: Value::Null,
@@ -2642,6 +3240,7 @@ export default function handler(req, ctx) {
             FunctionRequest {
                 method: "GET".to_string(),
                 path: "/api/fn/ar_proj".to_string(),
+                params: Map::new(),
                 query: Map::new(),
                 headers: Map::new(),
                 body: Value::Null,
@@ -2699,5 +3298,323 @@ export default function handler(req, ctx) {
         assert!(missing.is_err());
 
         let _ = std::fs::remove_dir_all(&fn_dir);
+    }
+
+    #[tokio::test]
+    async fn test_js_function_active_record_realtime_and_tx() {
+        use crate::core::db::{create_or_update_collection_table, save_collection_metadata};
+        use crate::core::schema::{CollectionType, SchemaField};
+
+        let base_dir = std::env::temp_dir().join(format!("padi_fn_rt_{}", Uuid::new_v4()));
+        let data_dir = base_dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let fn_dir = base_dir.join("padi_functions");
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        let pool = init_db_with_url(&data_dir, None).await.unwrap();
+        let hub = RealtimeHub::new();
+        let mut rx = hub.subscribe();
+
+        let mut col_rt = Collection::new("orders".to_string(), CollectionType::Base);
+        col_rt.blameable = false;
+        col_rt.realtime = true;
+        col_rt.schema = vec![SchemaField {
+            name: "title".to_string(),
+            field_type: FieldType::Text,
+            required: true,
+            unique: false,
+            options: Value::Null,
+        }];
+        create_or_update_collection_table(&pool, &col_rt).await.unwrap();
+        save_collection_metadata(&pool, &col_rt).await.unwrap();
+
+        let mut col_off = Collection::new("audit_logs".to_string(), CollectionType::Base);
+        col_off.blameable = false;
+        col_off.realtime = false;
+        col_off.schema = vec![SchemaField {
+            name: "msg".to_string(),
+            field_type: FieldType::Text,
+            required: true,
+            unique: false,
+            options: Value::Null,
+        }];
+        create_or_update_collection_table(&pool, &col_off).await.unwrap();
+        save_collection_metadata(&pool, &col_off).await.unwrap();
+
+        let crud_code = r#"
+export const config = { methods: ["POST"], rule: "public" };
+export default function handler(req, ctx) {
+  const orders = ctx.collection("orders");
+  const audit = ctx.collection("audit_logs");
+  audit.create({ msg: "silent" });
+  const c = orders.create({ title: "Order 1" });
+  const u = orders.update(c.id, { title: "Order 1 Updated" });
+  const d = orders.delete(c.id);
+  return { c, u, d };
+}
+"#;
+        save_function_source(&fn_dir, "rt_crud", crud_code).unwrap();
+
+        let res = execute_function_with_realtime(
+            &pool,
+            Some(hub.clone()),
+            &fn_dir,
+            "rt_crud",
+            FunctionRequest {
+                method: "POST".to_string(),
+                path: "/api/fn/rt_crud".to_string(),
+                params: Map::new(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status, 200);
+
+        let ev1 = rx.try_recv().unwrap();
+        assert_eq!(ev1.action, "create");
+        assert_eq!(ev1.table, "orders");
+        assert_eq!(ev1.record["title"], "Order 1");
+
+        let ev2 = rx.try_recv().unwrap();
+        assert_eq!(ev2.action, "update");
+        assert_eq!(ev2.table, "orders");
+        assert_eq!(ev2.record["title"], "Order 1 Updated");
+
+        let ev3 = rx.try_recv().unwrap();
+        assert_eq!(ev3.action, "delete");
+        assert_eq!(ev3.table, "orders");
+        assert_eq!(ev3.record["id"], res.body["c"]["id"]);
+
+        assert!(rx.try_recv().is_err(), "audit_logs (realtime=false) should not broadcast");
+
+        let tx_fail_code = r#"
+export const config = { methods: ["POST"], rule: "public" };
+export default function handler(req, ctx) {
+  ctx.db.transaction(() => {
+    ctx.collection("orders").create({ title: "Rolled Back" });
+    throw new Error("abort tx");
+  });
+}
+"#;
+        save_function_source(&fn_dir, "rt_tx_fail", tx_fail_code).unwrap();
+        let err = execute_function_with_realtime(
+            &pool,
+            Some(hub.clone()),
+            &fn_dir,
+            "rt_tx_fail",
+            FunctionRequest {
+                method: "POST".to_string(),
+                path: "/api/fn/rt_tx_fail".to_string(),
+                params: Map::new(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await;
+        assert!(err.is_err());
+        assert!(rx.try_recv().is_err(), "rolled-back tx must not broadcast");
+
+        let tx_ok_code = r#"
+export const config = { methods: ["POST"], rule: "public" };
+export default function handler(req, ctx) {
+  return ctx.db.transaction(() => {
+    const o = ctx.collection("orders").create({ title: "Committed" });
+    return o;
+  });
+}
+"#;
+        save_function_source(&fn_dir, "rt_tx_ok", tx_ok_code).unwrap();
+        let ok = execute_function_with_realtime(
+            &pool,
+            Some(hub.clone()),
+            &fn_dir,
+            "rt_tx_ok",
+            FunctionRequest {
+                method: "POST".to_string(),
+                path: "/api/fn/rt_tx_ok".to_string(),
+                params: Map::new(),
+                query: Map::new(),
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok.body["title"], "Committed");
+
+        let ev_tx = rx.try_recv().unwrap();
+        assert_eq!(ev_tx.action, "create");
+        assert_eq!(ev_tx.table, "orders");
+        assert_eq!(ev_tx.record["title"], "Committed");
+        assert!(rx.try_recv().is_err());
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn test_parse_function_config_single_line_and_route() {
+        let single_line = r#"export const config = { methods: ["GET", "POST"], rule: '@request.auth.id != ""', route: "/api/orders/:id", description: "Get or update order" };
+export default function handler(req, ctx) { return ctx.json({ ok: true }); }"#;
+        let cfg = parse_function_config(single_line);
+        assert_eq!(cfg.methods, vec!["GET".to_string(), "POST".to_string()]);
+        assert_eq!(cfg.rule, "@request.auth.id != \"\"");
+        assert_eq!(cfg.route.as_deref(), Some("/api/orders/:id"));
+        assert_eq!(cfg.description, "Get or update order");
+
+        let directive_code = r#"// @methods PATCH
+// @route /api/collections/orders/records
+// @description Override orders list
+export default function handler(req, ctx) { return {}; }"#;
+        let cfg2 = parse_function_config(directive_code);
+        assert_eq!(cfg2.methods, vec!["PATCH".to_string()]);
+        assert_eq!(cfg2.route.as_deref(), Some("/api/collections/orders/records"));
+        assert_eq!(cfg2.description, "Override orders list");
+    }
+
+    #[test]
+    fn test_collection_route_aliases() {
+        let aliases = collection_route_aliases("api/bank");
+        assert!(aliases.contains(&"api/bank".to_string()));
+        assert!(aliases.contains(&"bank".to_string()));
+        assert!(aliases.contains(&"api/collections/bank/records".to_string()));
+        assert!(aliases.contains(&"collections/bank/records".to_string()));
+        assert!(aliases.contains(&"api/bank/records".to_string()));
+    }
+
+    #[test]
+    fn test_match_override_function() {
+        let fn_dir = std::env::temp_dir().join(format!("padi_fn_override_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        save_function_source(
+            &fn_dir,
+            "orders_list",
+            r#"export const config = { methods: ["GET"], rule: "public", route: "/api/collections/orders/records" };
+export default function handler(req, ctx) { return []; }"#,
+        )
+        .unwrap();
+
+        save_function_source(
+            &fn_dir,
+            "order_detail",
+            r#"export const config = { methods: ["GET", "PATCH"], rule: "public", route: "/api/orders/:id" };
+export default function handler(req, ctx) { return { id: req.params.id }; }"#,
+        )
+        .unwrap();
+
+        refresh_override_routes(&fn_dir);
+
+        // Exact & alias match
+        let m1 = match_override_function("GET", "/api/collections/orders/records");
+        assert!(m1.is_some());
+        assert_eq!(m1.unwrap().0, "orders_list");
+
+        let m1_alias = match_override_function("GET", "/api/orders");
+        assert!(m1_alias.is_some());
+        assert_eq!(m1_alias.unwrap().0, "orders_list");
+
+        // Wrong HTTP method
+        assert!(match_override_function("DELETE", "/api/orders/123").is_none());
+
+        // Path parameter extraction
+        let m2 = match_override_function("PATCH", "/api/orders/42").unwrap();
+        assert_eq!(m2.0, "order_detail");
+        assert_eq!(m2.2.get("id").map(String::as_str), Some("42"));
+
+        // Core admin routes cannot be overridden
+        assert!(match_override_function("GET", "/api/functions").is_none());
+        assert!(match_override_function("GET", "/api/admins").is_none());
+
+        let _ = std::fs::remove_dir_all(&fn_dir);
+    }
+
+    #[tokio::test]
+    async fn test_js_function_db_paginate() {
+        use crate::core::db::{create_or_update_collection_table, save_collection_metadata};
+        use crate::core::schema::{CollectionType, SchemaField};
+
+        let base_dir = std::env::temp_dir().join(format!("padi_fn_pag_{}", Uuid::new_v4()));
+        let data_dir = base_dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let fn_dir = base_dir.join("padi_functions");
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        let pool = init_db_with_url(&data_dir, None).await.unwrap();
+
+        let mut col = Collection::new("items".to_string(), CollectionType::Base);
+        col.blameable = false;
+        col.schema = vec![SchemaField {
+            name: "title".to_string(),
+            field_type: FieldType::Text,
+            required: true,
+            unique: false,
+            options: Value::Null,
+        }];
+        create_or_update_collection_table(&pool, &col).await.unwrap();
+        save_collection_metadata(&pool, &col).await.unwrap();
+
+        for idx in 1..=5 {
+            pool.execute(
+                "INSERT INTO items (id, title) VALUES (?, ?)",
+                &[Val::from(format!("id_{}", idx)), Val::from(format!("Item {}", idx))],
+            )
+            .await
+            .unwrap();
+        }
+
+        save_function_source(
+            &fn_dir,
+            "paginated_items",
+            r#"
+export const config = { methods: ["GET"], rule: "public" };
+export default function handler(req, ctx) {
+  return ctx.db.paginate(
+    "SELECT id, title FROM items ORDER BY id ASC LIMIT 999",
+    [],
+    { page: Number(req.query.page || 2), perPage: Number(req.query.perPage || 2) }
+  );
+}
+"#,
+        )
+        .unwrap();
+
+        let mut q = Map::new();
+        q.insert("page".to_string(), json!("2"));
+        q.insert("perPage".to_string(), json!("2"));
+
+        let res = execute_function(
+            &pool,
+            &fn_dir,
+            "paginated_items",
+            FunctionRequest {
+                method: "GET".to_string(),
+                path: "/api/fn/paginated_items".to_string(),
+                params: Map::new(),
+                query: q,
+                headers: Map::new(),
+                body: Value::Null,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["page"], 2);
+        assert_eq!(res.body["perPage"], 2);
+        assert_eq!(res.body["totalItems"], 5);
+        assert_eq!(res.body["totalPages"], 3);
+        assert_eq!(res.body["items"].as_array().map(|a| a.len()), Some(2));
+        assert_eq!(res.body["items"][0]["id"], "id_3");
+        assert_eq!(res.body["items"][1]["id"], "id_4");
+
+        let _ = std::fs::remove_dir_all(&base_dir);
     }
 }

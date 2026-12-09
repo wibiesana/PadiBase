@@ -545,6 +545,7 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
                 let req = crate::core::functions::FunctionRequest {
                     method: "POST".to_string(),
                     path: format!("/api/fn/{}", fn_name.trim_start_matches('/')),
+                    params: serde_json::Map::new(),
                     query: serde_json::Map::new(),
                     headers: serde_json::Map::new(),
                     body: payload_val,

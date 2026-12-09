@@ -200,37 +200,6 @@ pub struct Admin {
     pub updated: String,
 }
 
-fn default_http_method() -> String {
-    "GET".to_string()
-}
-
-fn default_endpoint_auth_rule() -> String {
-    "public".to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CustomEndpoint {
-    #[serde(default)]
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    #[serde(default = "default_http_method")]
-    pub method: String,
-    pub sql: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(rename = "authRule", alias = "auth_rule", default = "default_endpoint_auth_rule")]
-    pub auth_rule: String,
-    #[serde(default)]
-    pub transaction: bool,
-    #[serde(rename = "singleRow", alias = "single_row", default)]
-    pub single_row: bool,
-    #[serde(default)]
-    pub created: String,
-    #[serde(default)]
-    pub updated: String,
-}
-
 pub fn generate_id() -> String {
     let raw = Uuid::new_v4().simple().to_string();
     raw[..15].to_string()

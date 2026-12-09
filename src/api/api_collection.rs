@@ -14,7 +14,8 @@ use crate::core::api_collection::{
 };
 use crate::core::app::AppState;
 use crate::core::auth::authenticate_with_query_token;
-use crate::core::db::{get_all_custom_endpoints, get_collection_by_name_or_id, list_collections};
+use crate::core::db::{get_collection_by_name_or_id, list_collections};
+use crate::core::functions::list_functions;
 use crate::core::env::Env;
 
 #[derive(Debug, Deserialize, Default)]
@@ -77,7 +78,7 @@ pub async fn export_all(
         )
     })?;
 
-    let custom_eps = get_all_custom_endpoints(&state.db).await.unwrap_or_default();
+    let js_functions = list_functions(&state.functions_dir).unwrap_or_default();
     let base_url = resolve_base_url(&headers, query.base_url.as_deref());
     let fmt = query
         .format
@@ -87,15 +88,15 @@ pub async fn export_all(
 
     let (collection_json, filename) = match fmt.as_str() {
         "insomnia" => (
-            build_insomnia_v4_json(&cols, &custom_eps, &base_url),
+            build_insomnia_v4_json(&cols, &js_functions, &base_url),
             "padi_base_api_insomnia.json",
         ),
         "openapi" | "swagger" => (
-            build_openapi_v3_json(&cols, &custom_eps, &base_url),
+            build_openapi_v3_json(&cols, &js_functions, &base_url),
             "padi_base_api_openapi.json",
         ),
         _ => (
-            build_all_collections_with_custom_json(&cols, &custom_eps, &base_url),
+            build_all_collections_with_custom_json(&cols, &js_functions, &base_url),
             "padi_base_api_collection.json",
         ),
     };

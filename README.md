@@ -176,7 +176,7 @@ File yang dihasilkan di folder `./api_collection/`:
 ### 🔄 Atomic Database Transactions, Batch & Custom SQL
 - `POST /api/transactions` (atau `POST /api/batch`) : Jalankan banyak operasi (`create`, `update`, `delete`, atau `sql`) dalam **satu transaksi database atomik (`BEGIN` ... `COMMIT` / `ROLLBACK`)**. Jika ada satu langkah gagal, seluruh operasi sebelumnya otomatis di-*rollback*.
 - `POST /api/sql` (atau `POST /api/sql/query`) : Eksekusi query SQL kustom berparameter (`SELECT ... JOIN ... GROUP BY`, dll.) khusus untuk Superadmin/Admin.
-- `POST /api/custom/transfer` : Contoh endpoint bisnis kustom (`src/api/custom.rs`) menggunakan `state.db.begin()` (`DbTx`) untuk transfer nilai/stok/saldo antar record secara atomik.
+- `ANY /api/fn/*` (serta `config.route` override) : Eksekusi **Server-Side JS Functions** dari `./padi_functions/*.js` dengan dukungan Active Record (`ctx.collection()`), auto-realtime SSE, `ctx.db.paginate()`, dan transaksi atomik `ctx.db.transaction()`.
 
 ---
 
@@ -548,34 +548,15 @@ http://127.0.0.1:8085/api/files/{collection}/{record_id}/{filename}
 
 ---
 
-## ⚡ Custom API: SQL Endpoint vs JS Function
+## ⚡ Server-Side JS Functions & Route Overrides (`/api/fn/*`)
 
-PadiBase provides two ways to build custom endpoints in **Custom API (`SQL & JS`)** without recompiling the Rust binary.
+PadiBase menggunakan **Server-Side JS Functions** (`./padi_functions/*.js`) sebagai satu-satunya mesin custom API yang **hot-reload**, **AI-friendly**, dan mendekati kecepatan native Rust tanpa perlu kompilasi ulang binary.
 
-### Similarities
-- **Unified Management**: Both are managed side-by-side in **Custom API** with the Live Test Runner, Visual Rule Builder, and Example API Address + Params.
-- **Same RBAC & Security**: Both support `public`, `authenticated` / `@request.auth.id != ""`, `admin`, `Owner`, and custom role expressions (`@request.auth.role = '...'`).
-- **Database & Transactions**: Both connect directly to the PadiBase DB pool (`SQLite` / `MySQL` / `PostgreSQL`) with atomic transactions (auto-rollback on error).
-- **Zero Recompile**: Changes take effect immediately at runtime.
-
-### Key Differences
-
-| Aspect | SQL Endpoint (`/api/custom/*` & Override) | JS Function (`/api/fn/*`) |
-|---|---|---|
-| **Storage** | Stored in `_custom_endpoints` system table | Local files `./padi_functions/*.js` (hot-reload + Git-friendly) |
-| **Override Built-in Routes** | **Can** override built-in `/api/{table}` routes | Scoped to `/api/fn/*` |
-| **Multi-Step Logic** | Limited to static SQL statements | Full JS control flow (`if/else`, `for` loops, validation, JSON transforms) |
-| **Active Record & Resource** | Raw SQL | Supports **Active Record (`ctx.collection`)** with automatic **Resource Field Projection** & relations (plus `.raw()`), alongside Raw SQL (`ctx.db`) |
-| **External Integrations** | Not supported | Supported (`ctx.http`, `ctx.crypto.hmacSha256`, `ctx.env`, webhooks) |
-| **AI & IDE Workflow** | Edited via Studio UI | Edited via Studio UI or IDE/AI with `padibase.d.ts` & `AGENTS.md` autocomplete |
-| **Cron Jobs** | Via HTTP/SQL | Directly runnable as a **Cron Job (`Job Type: JS Function`)** |
-
-### Pros, Cons & Execution Speed
-- **SQL Endpoint** *(Fastest)*:
-  - **Pros**: Native Rust execution (`Axum` → `SQLx` → JSON) with zero JS runtime overhead (< ~0.2–0.5 ms extra in release builds), and can override `/api/{table}` routes.
-  - **Cons**: Cannot loop dynamically over JSON array payloads or make outbound HTTP requests.
-- **JS Function** *(Near-Native Speed & Flexible)*:
-  - **Pros**: Ideal for complex business logic, multi-table loops in a single transaction, custom validation, external APIs/webhooks, and **Active Record (`ctx.collection`)** CRUD returning native PadiBase REST responses. Powered by **`rquickjs` (QuickJS-NG)** with pre-compiled worker pool, 500ms stat cache, and zero-double-parse raw JSON streaming (e.g. **~7,039 req/s**, **6 ms p50 latency** at 100 concurrent connections in release builds; *results may vary depending on hardware, OS, database engine, and workload*).
-  - **Cons**: Requires a C compiler when compiling from source (pre-installed on GitHub Actions / Linux / macOS / MSVC) and cannot directly override `/api/{table}`.
-
-> **Practical Recommendation**: Use **SQL Endpoints** for read-heavy reports/aggregations or overriding `/api/{table}`. Use **JS Functions** for multi-step business logic, external integrations, or **Active Record (`ctx.collection`)** CRUD.
+### Fitur Utama JS Functions
+- **File-Based & Hot-Reload**: Setiap file `.js` di `./padi_functions/` otomatis diekspos di `/api/fn/<nama>` dengan `mtime` cache & pre-compiled worker pool (`rquickjs` / QuickJS-NG).
+- **Route Overrides (`config.route` & `req.params`)**: Tetapkan `route: "/api/orders/:id"` atau `route: "/api/collections/orders/records"` untuk menangani path kustom atau meng-override route bawaan; parameter path otomatis tersedia di `req.params`.
+- **Active Record + Auto-Realtime SSE (`ctx.collection`)**: Mendukung `.list()`, `.getOne()`, `.first()`, `.create()`, `.update()`, `.save()`, `.delete()`, serta **otomatis memancarkan event Realtime SSE** saat `realtime` aktif di collection (atau setelah `ctx.db.transaction` commit).
+- **Paginated SQL (`ctx.db.paginate`)**: Menjalankan query `SELECT`/`WITH` dengan hitung otomatis `totalItems` & `totalPages` (`{ page, perPage, totalItems, totalPages, items }`).
+- **Transaksi Atomik (`ctx.db.transaction`)**: `BEGIN ... COMMIT` sinkron untuk `tx.collection()`, `tx.query()`, `tx.paginate()`, dan `tx.execute()` dengan auto-rollback jika terjadi `throw`.
+- **Integrasi Eksternal & Cron**: Tersedia `ctx.http`, `ctx.crypto` (`hmacSha256`, `sha256`, `uuid`), `ctx.env`, serta dapat dijadwalkan langsung sebagai **Cron Job (`Job Type: JS Function`)**.
+- **AI-Ready (`padibase.d.ts` & `AGENTS.md`)**: Auto-generate tipe TypeScript tabel aktif + tombol **Copy AI Prompt** dan konversi 1-klik **Create JS Function** dari Visual SQL Query Builder.

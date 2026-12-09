@@ -2409,17 +2409,13 @@ async fn test_api_collection_export_with_custom_endpoints_and_formats() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/endpoints")
+                .uri("/api/functions")
                 .header("Authorization", format!("Bearer {}", admin_token))
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
-                        "name": "Sales Report",
-                        "method": "GET",
-                        "path": "api/custom/sales-report",
-                        "sql": "SELECT * FROM orders WHERE status = :status LIMIT :limit",
-                        "authRule": "public",
-                        "description": "Filtered sales report"
+                        "name": "sales_report",
+                        "code": "export const config = { methods: [\"GET\"], rule: \"public\", route: \"/api/custom/sales-report\", description: \"Filtered sales report\" };\nexport default function handler(req, ctx) { return ctx.db.query(\"SELECT * FROM orders\"); }\n"
                     })
                     .to_string(),
                 ))
@@ -2427,9 +2423,9 @@ async fn test_api_collection_export_with_custom_endpoints_and_formats() {
         )
         .await
         .unwrap();
-    assert_eq!(res_ep.status(), StatusCode::CREATED);
+    assert_eq!(res_ep.status(), StatusCode::OK);
 
-    // 3. Export Postman v2.1 (default) and verify both tables and custom endpoints are present
+    // 3. Export Postman v2.1 (default) and verify both tables and JS functions are present
     let res_pm = app
         .clone()
         .oneshot(
@@ -2453,23 +2449,16 @@ async fn test_api_collection_export_with_custom_endpoints_and_formats() {
         .find(|f| {
             f["name"]
                 .as_str()
-                .map(|s| s.contains("Custom API"))
+                .map(|s| s.contains("JS Functions"))
                 .unwrap_or(false)
         })
-        .expect("Custom API Endpoints folder must be included");
-    let sales_req = custom_folder["item"]
+        .expect("JS Functions folder must be included");
+    let _sales_req = custom_folder["item"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["name"] == "Sales Report")
-        .expect("Sales Report custom endpoint must be exported");
-    let query_keys: Vec<&str> = sales_req["request"]["url"]["query"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|q| q["key"].as_str())
-        .collect();
-    assert_eq!(query_keys, vec!["status", "limit"]);
+        .find(|r| r["name"] == "sales_report.js")
+        .expect("sales_report.js function must be exported");
     assert!(
         items.iter().any(|f| f["name"] == "📂 Orders"),
         "Orders table folder must be exported"
@@ -2505,7 +2494,7 @@ async fn test_api_collection_export_with_custom_endpoints_and_formats() {
     assert!(resources.iter().any(|r| r["_type"] == "workspace"));
     assert!(resources
         .iter()
-        .any(|r| r["_type"] == "request" && r["name"] == "Sales Report"));
+        .any(|r| r["_type"] == "request" && r["name"] == "sales_report.js"));
 
     // 5. Export OpenAPI 3.0.3
     let res_oas = app

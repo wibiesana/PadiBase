@@ -14,13 +14,13 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Instant;
 use tracing::info;
 
 use super::env::Env;
-use super::schema::{generate_id, Collection, CollectionType, CustomEndpoint, FieldType, SchemaField};
+use super::schema::{generate_id, Collection, CollectionType, FieldType, SchemaField};
 
 static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -36,8 +36,6 @@ pub struct SchemaCache {
     pub relations: RwLock<HashMap<String, Vec<DetectedRelation>>>,
     pub collections: RwLock<HashMap<String, Collection>>,
     pub collections_list: RwLock<Option<Vec<Collection>>>,
-    pub endpoints: RwLock<HashMap<String, CustomEndpoint>>,
-    pub has_endpoints: AtomicBool,
     pub last_health_ok_ms: AtomicU64,
     pub settings: RwLock<Option<serde_json::Value>>,
 }
@@ -205,7 +203,7 @@ fn redact_binding(v: Value) -> Value {
                 Value::String("[redacted]".to_string())
             } else if s.chars().count() > MAX_PROFILED_BINDING_CHARS {
                 let cut: String = s.chars().take(MAX_PROFILED_BINDING_CHARS).collect();
-                Value::String(format!("{}… (truncated)", cut))
+                Value::String(format!("{}â€¦ (truncated)", cut))
             } else {
                 Value::String(s)
             }
@@ -389,10 +387,6 @@ impl DbPool {
         if let Ok(mut list_cache) = self.cache.collections_list.write() {
             *list_cache = None;
         }
-        if let Ok(mut cache) = self.cache.endpoints.write() {
-            cache.clear();
-        }
-        self.cache.has_endpoints.store(false, Ordering::Release);
         self.cache.last_health_ok_ms.store(0, Ordering::Release);
         if let Ok(mut cache) = self.cache.settings.write() {
             *cache = None;
@@ -1196,30 +1190,8 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
     )
     .await?;
 
-    // 3b. _endpoints table (Dynamic Custom SQL Endpoints)
-    pool.execute(
-        r#"
-        CREATE TABLE IF NOT EXISTS `_endpoints` (
-            `id` VARCHAR(255) PRIMARY KEY,
-            `name` VARCHAR(255) NOT NULL,
-            `path` VARCHAR(255) UNIQUE NOT NULL,
-            `method` VARCHAR(32) NOT NULL,
-            `sql` TEXT NOT NULL,
-            `description` TEXT,
-            `authRule` TEXT,
-            `transaction` INTEGER DEFAULT 0,
-            `singleRow` INTEGER DEFAULT 0,
-            `created` VARCHAR(64) NOT NULL,
-            `updated` VARCHAR(64) NOT NULL
-        );
-        "#,
-        &[],
-    )
-    .await?;
-
-    // Preload system settings and custom endpoints into RAM cache once at startup
+    // Preload system settings into RAM cache once at startup
     let _ = get_system_settings(pool).await;
-    let _ = get_all_custom_endpoints(pool).await;
 
     // 4. Default 'users' collection if not exists
     let existing_users = pool
@@ -3013,481 +2985,6 @@ pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) 
     Ok(())
 }
 
-// ============================================================================
-// DYNAMIC CUSTOM SQL ENDPOINTS (`_endpoints`)
-// ============================================================================
-
-fn row_to_custom_endpoint(row: &Value) -> CustomEndpoint {
-    CustomEndpoint {
-        id: json_get_str(row, "id"),
-        name: json_get_str(row, "name"),
-        path: json_get_str(row, "path")
-            .trim_matches('/')
-            .to_string(),
-        method: {
-            let m = json_get_str(row, "method").to_uppercase();
-            if m.is_empty() {
-                "GET".to_string()
-            } else {
-                m
-            }
-        },
-        sql: match json_get(row, "sql") {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ (Value::Object(_) | Value::Array(_))) => {
-                serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
-            }
-            _ => json_get_str(row, "sql"),
-        },
-        description: json_get_str(row, "description"),
-        auth_rule: {
-            let r = json_get_str(row, "authRule");
-            if r.is_empty() {
-                "public".to_string()
-            } else {
-                r
-            }
-        },
-        transaction: json_get_i64(row, "transaction") != 0,
-        single_row: json_get_i64(row, "singleRow") != 0,
-        created: json_get_str(row, "created"),
-        updated: json_get_str(row, "updated"),
-    }
-}
-
-/// Computes all equivalent route path aliases for custom endpoints and table API overrides.
-/// For example, `api/bank`, `bank`, `api/collections/bank/records`, `collections/bank/records`,
-/// and `api/bank/records` will all resolve to the same underlying endpoint.
-pub fn collection_route_aliases(path: &str) -> Vec<String> {
-    let clean = path.trim().trim_matches('/').to_lowercase();
-    let mut aliases = Vec::with_capacity(8);
-
-    let mut add = |s: String| {
-        if !aliases.contains(&s) {
-            aliases.push(s);
-        }
-    };
-
-    add(clean.clone());
-    if let Some(without_api) = clean.strip_prefix("api/") {
-        add(without_api.to_string());
-    } else {
-        add(format!("api/{}", clean));
-    }
-
-    if let Some(without_custom) = clean.strip_prefix("api/custom/") {
-        add(without_custom.to_string());
-        add(format!("custom/{}", without_custom));
-    } else if let Some(without_custom) = clean.strip_prefix("custom/") {
-        add(without_custom.to_string());
-        add(format!("api/custom/{}", without_custom));
-    }
-
-    let is_system = clean.starts_with("api/admins")
-        || clean.starts_with("admins")
-        || clean.starts_with("api/settings")
-        || clean.starts_with("settings")
-        || clean.starts_with("api/backups")
-        || clean.starts_with("backups")
-        || clean.starts_with("api/endpoints")
-        || clean.starts_with("endpoints")
-        || clean.starts_with("api/cron")
-        || clean.starts_with("cron")
-        || clean.starts_with("api/health")
-        || clean.starts_with("health")
-        || clean.starts_with("api/custom")
-        || clean.starts_with("custom")
-        || clean.starts_with("api/storage")
-        || clean.starts_with("storage")
-        || clean.starts_with("api/export")
-        || clean.starts_with("api/auth")
-        || clean.starts_with("auth")
-        || clean.starts_with("_padibase")
-        || clean.starts_with("dashboard");
-
-    if !is_system {
-        let col_opt = if let Some(rest) = clean
-            .strip_prefix("api/collections/")
-            .or_else(|| clean.strip_prefix("collections/"))
-        {
-            if let Some(col) = rest.strip_suffix("/records") {
-                if !col.contains('/') {
-                    Some(col.to_string())
-                } else {
-                    None
-                }
-            } else if !rest.contains('/') {
-                Some(rest.to_string())
-            } else {
-                None
-            }
-        } else if let Some(rest) = clean
-            .strip_prefix("api/tables/")
-            .or_else(|| clean.strip_prefix("tables/"))
-        {
-            if let Some(col) = rest.strip_suffix("/records") {
-                if !col.contains('/') {
-                    Some(col.to_string())
-                } else {
-                    None
-                }
-            } else if !rest.contains('/') {
-                Some(rest.to_string())
-            } else {
-                None
-            }
-        } else if let Some(rest) = clean.strip_prefix("api/") {
-            if let Some(col) = rest.strip_suffix("/records") {
-                if !col.contains('/') {
-                    Some(col.to_string())
-                } else {
-                    None
-                }
-            } else if !rest.contains('/') {
-                Some(rest.to_string())
-            } else {
-                None
-            }
-        } else if let Some(col) = clean.strip_suffix("/records") {
-            if !col.contains('/') {
-                Some(col.to_string())
-            } else {
-                None
-            }
-        } else if !clean.contains('/') {
-            Some(clean.clone())
-        } else {
-            None
-        };
-
-        if let Some(col) = col_opt {
-            if !col.is_empty() {
-                add(format!("api/{}", col));
-                add(col.clone());
-                add(format!("api/{}/records", col));
-                add(format!("{}/records", col));
-                add(format!("api/collections/{}/records", col));
-                add(format!("collections/{}/records", col));
-                add(format!("api/tables/{}/records", col));
-                add(format!("tables/{}/records", col));
-            }
-        }
-    }
-
-    aliases
-}
-
-pub async fn get_all_custom_endpoints(pool: &DbPool) -> Result<Vec<CustomEndpoint>> {
-    let rows = pool
-        .fetch_all(
-            "SELECT * FROM `_endpoints` ORDER BY `created` ASC;",
-            &[],
-        )
-        .await?;
-
-    let mut list = Vec::with_capacity(rows.len());
-    if let Ok(mut cache) = pool.cache.endpoints.write() {
-        cache.clear();
-        for r in &rows {
-            let ep = row_to_custom_endpoint(r);
-            for alias in collection_route_aliases(&ep.path) {
-                cache.insert(alias, ep.clone());
-            }
-            cache.insert(ep.id.clone(), ep.clone());
-            list.push(ep);
-        }
-        pool.cache.has_endpoints.store(!cache.is_empty(), Ordering::Release);
-    } else {
-        for r in &rows {
-            list.push(row_to_custom_endpoint(r));
-        }
-        pool.cache.has_endpoints.store(!list.is_empty(), Ordering::Release);
-    }
-    Ok(list)
-}
-
-pub async fn get_custom_endpoint_by_path_or_id(
-    pool: &DbPool,
-    path_or_id: &str,
-) -> Result<Option<CustomEndpoint>> {
-    let clean = path_or_id.trim().trim_matches('/');
-    if clean.is_empty() {
-        return Ok(None);
-    }
-
-    let clean_lower = clean.to_lowercase();
-    let without_api = clean_lower.strip_prefix("api/").unwrap_or(&clean_lower).to_string();
-    let with_api = format!("api/{}", without_api);
-
-    if let Ok(cache) = pool.cache.endpoints.read() {
-        for candidate in [&clean_lower, &without_api, &with_api, &clean.to_string()] {
-            if let Some(ep) = cache.get(candidate) {
-                return Ok(Some(ep.clone()));
-            }
-        }
-    }
-
-    let row = pool
-        .fetch_optional(
-            "SELECT * FROM `_endpoints` WHERE LOWER(`path`) = LOWER(?) OR LOWER(`path`) = LOWER(?) OR `id` = ? LIMIT 1;",
-            &[Val::from(clean), Val::from(without_api.as_str()), Val::from(clean)],
-        )
-        .await?;
-
-    if let Some(r) = row {
-        let ep = row_to_custom_endpoint(&r);
-        if let Ok(mut cache) = pool.cache.endpoints.write() {
-            cache.insert(ep.path.to_lowercase(), ep.clone());
-            cache.insert(ep.id.clone(), ep.clone());
-        }
-        pool.cache.has_endpoints.store(true, Ordering::Release);
-        Ok(Some(ep))
-    } else {
-        Ok(None)
-    }
-}
-
-pub async fn save_custom_endpoint(
-    pool: &DbPool,
-    ep: &CustomEndpoint,
-) -> Result<CustomEndpoint> {
-    let clean_path = ep
-        .path
-        .trim()
-        .trim_matches('/')
-        .to_string();
-
-    if clean_path.is_empty() {
-        return Err(anyhow!("Endpoint path cannot be empty."));
-    }
-    if ep.sql.trim().is_empty() {
-        return Err(anyhow!("Endpoint SQL query cannot be empty."));
-    }
-
-    let now = chrono::Utc::now().to_rfc3339();
-    let method = ep.method.trim().to_uppercase();
-
-    // If `ep.id` is empty, check if an endpoint with the same `path` already exists so it overrides cleanly
-    let existing_by_path = if ep.id.trim().is_empty() {
-        get_custom_endpoint_by_path_or_id(pool, &clean_path).await.ok().flatten()
-    } else {
-        None
-    };
-
-    let id = if !ep.id.trim().is_empty() {
-        ep.id.trim().to_string()
-    } else if let Some(ref ex) = existing_by_path {
-        ex.id.clone()
-    } else {
-        generate_id()
-    };
-
-    let created = if !ep.created.trim().is_empty() {
-        ep.created.clone()
-    } else if let Some(ref ex) = existing_by_path {
-        ex.created.clone()
-    } else {
-        now.clone()
-    };
-    let tx_int = if ep.transaction { 1i64 } else { 0i64 };
-    let single_int = if ep.single_row { 1i64 } else { 0i64 };
-
-    let sql = if pool.is_mysql() {
-        r#"
-        INSERT INTO `_endpoints`
-            (`id`, `name`, `path`, `method`, `sql`, `description`, `authRule`, `transaction`, `singleRow`, `created`, `updated`)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE
-            `name` = VALUES(`name`),
-            `path` = VALUES(`path`),
-            `method` = VALUES(`method`),
-            `sql` = VALUES(`sql`),
-            `description` = VALUES(`description`),
-            `authRule` = VALUES(`authRule`),
-            `transaction` = VALUES(`transaction`),
-            `singleRow` = VALUES(`singleRow`),
-            `updated` = VALUES(`updated`);
-        "#
-    } else {
-        r#"
-        INSERT INTO `_endpoints`
-            (`id`, `name`, `path`, `method`, `sql`, `description`, `authRule`, `transaction`, `singleRow`, `created`, `updated`)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(`id`) DO UPDATE SET
-            `name` = excluded.`name`,
-            `path` = excluded.`path`,
-            `method` = excluded.`method`,
-            `sql` = excluded.`sql`,
-            `description` = excluded.`description`,
-            `authRule` = excluded.`authRule`,
-            `transaction` = excluded.`transaction`,
-            `singleRow` = excluded.`singleRow`,
-            `updated` = excluded.`updated`;
-        "#
-    };
-
-    pool.execute(
-        sql,
-        &[
-            Val::from(&id),
-            Val::from(&ep.name),
-            Val::from(&clean_path),
-            Val::from(&method),
-            Val::from(&ep.sql),
-            Val::from(&ep.description),
-            Val::from(&ep.auth_rule),
-            Val::from(tx_int),
-            Val::from(single_int),
-            Val::from(&created),
-            Val::from(&now),
-        ],
-    )
-    .await?;
-
-    let _ = get_all_custom_endpoints(pool).await;
-
-    get_custom_endpoint_by_path_or_id(pool, &id)
-        .await?
-        .ok_or_else(|| anyhow!("Failed to load saved custom endpoint"))
-}
-
-pub async fn delete_custom_endpoint(pool: &DbPool, id_or_path: &str) -> Result<bool> {
-    let clean = id_or_path.trim().trim_matches('/');
-    let (affected, _) = pool
-        .execute(
-            "DELETE FROM `_endpoints` WHERE `id` = ? OR LOWER(`path`) = LOWER(?);",
-            &[Val::from(clean), Val::from(clean)],
-        )
-        .await?;
-    let _ = get_all_custom_endpoints(pool).await;
-    Ok(affected > 0)
-}
-
-/// Match an incoming HTTP request against any user-defined Override Endpoint in RAM cache.
-/// Supports exact path matches (e.g. `api/collections/siswa/records` or `collections/siswa/records`)
-/// as well as path parameter templates (e.g. `api/collections/siswa/records/{id}` or `:id`).
-pub fn match_override_endpoint(
-    pool: &DbPool,
-    http_method: &str,
-    request_path: &str,
-) -> Option<(CustomEndpoint, HashMap<String, String>)> {
-    if !pool.cache.has_endpoints.load(Ordering::Relaxed) {
-        return None;
-    }
-
-    let norm = request_path.trim().trim_matches('/');
-    let lower = norm.to_lowercase();
-
-    // Never override core admin/endpoint management routes so the Dashboard cannot be locked out
-    if lower.is_empty()
-        || lower.starts_with("_padibase")
-        || lower.starts_with("dashboard")
-        || lower.starts_with("api/endpoints")
-        || lower.starts_with("api/admins")
-        || lower.starts_with("api/settings")
-        || lower.starts_with("api/backups")
-    {
-        return None;
-    }
-
-    let cache = pool.cache.endpoints.read().ok()?;
-    if cache.is_empty() {
-        return None;
-    }
-
-    let method_upper = http_method.trim().to_uppercase();
-
-    // 1. Fast O(1) exact path & collection alias lookup
-    for candidate in collection_route_aliases(&lower) {
-        if let Some(ep) = cache.get(&candidate) {
-            let ep_m = ep.method.trim().to_uppercase();
-            if ep_m == method_upper || ep_m == "ANY" || ep_m == "*" {
-                return Some((ep.clone(), HashMap::new()));
-            }
-        }
-    }
-
-    // 2. Pattern matching for routes with `{param}` or `:param` (e.g. `api/collections/siswa/records/{id}`)
-    let mut candidate_target_segs: Vec<Vec<&str>> = Vec::new();
-    candidate_target_segs.push(norm.split('/').collect());
-    if let Some(without_api) = norm.strip_prefix("api/") {
-        candidate_target_segs.push(without_api.split('/').collect());
-    }
-
-    let req_segs = norm.split('/').collect::<Vec<_>>();
-    let col_record_id: Option<(&str, &str)> = if req_segs.len() == 3 && req_segs[0].eq_ignore_ascii_case("api") {
-        Some((req_segs[1], req_segs[2]))
-    } else if req_segs.len() == 2 {
-        Some((req_segs[0], req_segs[1]))
-    } else if req_segs.len() == 5
-        && req_segs[0].eq_ignore_ascii_case("api")
-        && req_segs[1].eq_ignore_ascii_case("collections")
-        && req_segs[3].eq_ignore_ascii_case("records")
-    {
-        Some((req_segs[2], req_segs[4]))
-    } else if req_segs.len() == 4
-        && req_segs[0].eq_ignore_ascii_case("collections")
-        && req_segs[2].eq_ignore_ascii_case("records")
-    {
-        Some((req_segs[1], req_segs[3]))
-    } else {
-        None
-    };
-
-    let synth_api_col_records;
-    let synth_col_records;
-    let synth_api_col;
-    let synth_col;
-    if let Some((col, id)) = col_record_id {
-        synth_api_col_records = vec!["api", "collections", col, "records", id];
-        synth_col_records = vec!["collections", col, "records", id];
-        synth_api_col = vec!["api", col, id];
-        synth_col = vec![col, id];
-        candidate_target_segs.push(synth_api_col_records);
-        candidate_target_segs.push(synth_col_records);
-        candidate_target_segs.push(synth_api_col);
-        candidate_target_segs.push(synth_col);
-    }
-
-    for (k, ep) in cache.iter() {
-        // Skip duplicate ID keys in cache (only check path keys that match `ep.path.to_lowercase()`)
-        if k != &ep.path.to_lowercase() {
-            continue;
-        }
-        if !ep.path.contains('{') && !ep.path.contains(':') {
-            continue;
-        }
-        let ep_m = ep.method.trim().to_uppercase();
-        if ep_m != method_upper && ep_m != "ANY" && ep_m != "*" {
-            continue;
-        }
-
-        let pat_segments: Vec<&str> = ep.path.trim_matches('/').split('/').collect();
-        for target_segs in &candidate_target_segs {
-            if pat_segments.len() != target_segs.len() {
-                continue;
-            }
-            let mut matched = true;
-            let mut extracted = HashMap::new();
-            for (p_seg, r_seg) in pat_segments.iter().zip(target_segs.iter()) {
-                if let Some(name) = p_seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-                    extracted.insert(name.to_string(), (*r_seg).to_string());
-                } else if let Some(name) = p_seg.strip_prefix(':') {
-                    extracted.insert(name.to_string(), (*r_seg).to_string());
-                } else if !p_seg.eq_ignore_ascii_case(r_seg) {
-                    matched = false;
-                    break;
-                }
-            }
-            if matched {
-                return Some((ep.clone(), extracted));
-            }
-        }
-    }
-
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3515,24 +3012,6 @@ mod tests {
         let (url, drv) = resolve_db_config(tmp, Some("sqlite://./test.db"));
         assert_eq!(drv, DbDriver::Sqlite);
         assert_eq!(url, "sqlite://./test.db");
-    }
-
-    #[test]
-    fn test_collection_route_aliases() {
-        let aliases = collection_route_aliases("api/bank");
-        assert!(aliases.contains(&"api/bank".to_string()));
-        assert!(aliases.contains(&"bank".to_string()));
-        assert!(aliases.contains(&"api/collections/bank/records".to_string()));
-        assert!(aliases.contains(&"collections/bank/records".to_string()));
-        assert!(aliases.contains(&"api/bank/records".to_string()));
-
-        let col_aliases = collection_route_aliases("collections/bank/records");
-        assert!(col_aliases.contains(&"bank".to_string()));
-        assert!(col_aliases.contains(&"api/bank".to_string()));
-
-        let custom_aliases = collection_route_aliases("api/custom/my-report");
-        assert!(custom_aliases.contains(&"api/custom/my-report".to_string()));
-        assert!(custom_aliases.contains(&"my-report".to_string()));
     }
 
     #[test]

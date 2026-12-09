@@ -7,7 +7,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::api::custom::{compile_custom_sql, is_select_statement, split_sql_statements};
+use crate::core::sql_helpers::{compile_custom_sql, is_select_statement, split_sql_statements};
 use crate::core::app::AppState;
 use crate::core::auth::{
     authenticate_headers, check_permission, check_session, require_admin, Claims, RecordAction,
@@ -407,9 +407,9 @@ pub async fn execute_transaction(
                     .unwrap_or(false);
 
                 if is_select {
-                    let capped_sql = crate::api::custom::apply_unpaginated_row_cap(
+                    let capped_sql = crate::core::sql_helpers::apply_unpaginated_row_cap(
                         raw_sql,
-                        crate::api::custom::MAX_UNPAGINATED_CUSTOM_ROWS,
+                        crate::core::sql_helpers::MAX_UNPAGINATED_CUSTOM_ROWS,
                     );
                     match tx.fetch_all(&state.db, &capped_sql, &bind_vals).await {
                         Ok(rows) => {
@@ -614,9 +614,9 @@ pub async fn execute_custom_sql(
                 compile_custom_sql(stmt, &dynamic_params, &positional_params, auth.as_ref());
 
             if is_select_statement(&compiled_sql) {
-                let capped_sql = crate::api::custom::apply_unpaginated_row_cap(
+                let capped_sql = crate::core::sql_helpers::apply_unpaginated_row_cap(
                     &compiled_sql,
-                    crate::api::custom::MAX_UNPAGINATED_CUSTOM_ROWS,
+                    crate::core::sql_helpers::MAX_UNPAGINATED_CUSTOM_ROWS,
                 );
                 match tx.fetch_all(&state.db, &capped_sql, &bind_vals).await {
                     Ok(rows) => {
@@ -683,7 +683,7 @@ pub async fn execute_custom_sql(
     }
 
     let pagination_ctx = if !payload.single_row {
-        crate::api::custom::resolve_pagination_params(&statements[0], &mut named_params)
+        crate::core::sql_helpers::resolve_pagination_params(&statements[0], &mut named_params)
     } else {
         None
     };
@@ -707,9 +707,9 @@ pub async fn execute_custom_sql(
             return Ok(Json(first));
         }
         let effective_sql = if pagination_ctx.is_none() {
-            crate::api::custom::apply_unpaginated_row_cap(
+            crate::core::sql_helpers::apply_unpaginated_row_cap(
                 &compiled_sql,
-                crate::api::custom::MAX_UNPAGINATED_CUSTOM_ROWS,
+                crate::core::sql_helpers::MAX_UNPAGINATED_CUSTOM_ROWS,
             )
         } else {
             compiled_sql.clone()
@@ -727,7 +727,7 @@ pub async fn execute_custom_sql(
             })?;
 
         if let Some((page, per_page)) = pagination_ctx {
-            let total_items = crate::api::custom::count_paginated_select(
+            let total_items = crate::core::sql_helpers::count_paginated_select(
                 &state,
                 &statements[0],
                 &named_params,

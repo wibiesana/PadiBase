@@ -20,8 +20,8 @@ use crate::core::response::padi_response_middleware;
 use crate::ui::serve_admin_ui;
 
 use super::{
-    admins, api_collection, auth_records, backups, collections, cron, custom, files, functions,
-    health, realtime, records, transactions,
+    admins, api_collection, auth_records, backups, collections, cron, files, functions, health,
+    realtime, records, transactions,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -542,21 +542,6 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/sql", post(transactions::execute_custom_sql))
         .route("/api/sql/query", post(transactions::execute_custom_sql))
         .route("/api/sql/execute", post(transactions::execute_custom_sql))
-        // Dynamic Custom SQL Endpoints Management (Dashboard)
-        .route(
-            "/api/endpoints",
-            get(custom::list_endpoints).post(custom::create_endpoint),
-        )
-        .route(
-            "/api/endpoints/{id_or_path}",
-            get(custom::get_endpoint)
-                .patch(custom::update_endpoint)
-                .put(custom::update_endpoint)
-                .delete(custom::delete_endpoint),
-        )
-        // Dynamic Custom SQL Endpoints Execution & Built-in Custom Endpoints
-        .route("/api/custom/{*path}", any(custom::execute_dynamic_endpoint))
-        .route("/api/e/{*path}", any(custom::execute_dynamic_endpoint))
         // Realtime SSE
         .route("/api/realtime", get(realtime::realtime_sse))
         // File upload, download & storage explorer (Supabase style)
