@@ -574,8 +574,8 @@ PadiBase provides two ways to build custom endpoints in **Custom API (`SQL & JS`
 - **SQL Endpoint** *(Fastest)*:
   - **Pros**: Native Rust execution (`Axum` → `SQLx` → JSON) with zero JS runtime overhead (< ~0.2–0.5 ms extra in release builds), and can override `/api/{table}` routes.
   - **Cons**: Cannot loop dynamically over JSON array payloads or make outbound HTTP requests.
-- **JS Function** *(Very Fast & Flexible)*:
-  - **Pros**: Ideal for complex business logic, multi-table loops in a single transaction, custom validation, external APIs/webhooks, and **Active Record (`ctx.collection`)** CRUD returning native PadiBase REST responses.
-  - **Cons**: Small JS engine overhead (`boa_engine` pre-compiled worker pool + 500ms stat cache) and Rust ↔ JS JSON bridging (~0.5–2 ms in release builds), and cannot directly override `/api/{table}`.
+- **JS Function** *(Near-Native Speed & Flexible)*:
+  - **Pros**: Ideal for complex business logic, multi-table loops in a single transaction, custom validation, external APIs/webhooks, and **Active Record (`ctx.collection`)** CRUD returning native PadiBase REST responses. Powered by **`rquickjs` (QuickJS-NG)** with pre-compiled worker pool, 500ms stat cache, and zero-double-parse raw JSON streaming (e.g. **~7,039 req/s**, **6 ms p50 latency** at 100 concurrent connections in release builds; *results may vary depending on hardware, OS, database engine, and workload*).
+  - **Cons**: Requires a C compiler when compiling from source (pre-installed on GitHub Actions / Linux / macOS / MSVC) and cannot directly override `/api/{table}`.
 
 > **Practical Recommendation**: Use **SQL Endpoints** for read-heavy reports/aggregations or overriding `/api/{table}`. Use **JS Functions** for multi-step business logic, external integrations, or **Active Record (`ctx.collection`)** CRUD.
