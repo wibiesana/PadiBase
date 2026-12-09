@@ -4,6 +4,7 @@
 !.env.example
 /padi_data
 /padi_functions
+/api_collection
 *.db
 *.db-shm
 *.db-wal
