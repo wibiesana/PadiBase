@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 /padi_data
+/padi_functions
 *.db
 *.db-shm
 *.db-wal

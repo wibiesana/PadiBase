@@ -96,6 +96,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/functions/sync-types", post(functions::sync_types))
         .route("/api/functions/test/{*name}", post(functions::test_function))
         .route(
+            "/api/functions/rename/{*name}",
+            post(functions::rename_function).patch(functions::rename_function),
+        )
+        .route(
             "/api/functions/{*name}",
             get(functions::get_function)
                 .put(functions::save_function)

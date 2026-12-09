@@ -156,7 +156,7 @@ pub fn resolve_function_file(functions_dir: &Path, name: &str) -> Result<(String
 pub fn parse_function_config(code: &str) -> FunctionConfig {
     let mut cfg = FunctionConfig::default();
 
-    // 1. Comment directives: // @methods POST,GET  // @rule authenticated  // @timeout 10000
+    // 1. Comment directives: // @methods POST,GET  // @rule @request.auth.id != ""  // @timeout 10000
     for line in code.lines().take(60) {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("//") {
@@ -434,6 +434,64 @@ pub fn delete_function(functions_dir: &Path, name: &str) -> Result<bool> {
     }
 }
 
+/// Rename/move a server-side JS function file and return its updated metadata.
+pub fn rename_function(
+    functions_dir: &Path,
+    old_name: &str,
+    new_name: &str,
+) -> Result<FunctionMeta> {
+    let (old_clean, old_path) = resolve_function_file(functions_dir, old_name)?;
+    let (new_clean, new_path) = resolve_function_file(functions_dir, new_name)?;
+
+    if !old_path.exists() {
+        return Err(anyhow!("Function '{}' not found.", old_clean));
+    }
+
+    if old_clean == new_clean {
+        let (meta, _) = read_function_source(functions_dir, &old_clean)?;
+        return Ok(meta);
+    }
+
+    // Allow case-only renames on case-insensitive filesystems (e.g. Windows/macOS).
+    let is_case_only_rename = old_clean.eq_ignore_ascii_case(&new_clean);
+    if !is_case_only_rename && new_path.exists() {
+        return Err(anyhow!("Function '{}' already exists.", new_clean));
+    }
+
+    if let Some(parent) = new_path.parent() {
+        if !parent.exists() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    std::fs::rename(&old_path, &new_path)?;
+
+    // Clean up empty parent directories left behind under functions_dir.
+    let mut dir_cursor = old_path.parent().map(|p| p.to_path_buf());
+    while let Some(dir) = dir_cursor {
+        if dir == functions_dir {
+            break;
+        }
+        let is_empty = std::fs::read_dir(&dir)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        if is_empty {
+            let _ = std::fs::remove_dir(&dir);
+            dir_cursor = dir.parent().map(|p| p.to_path_buf());
+        } else {
+            break;
+        }
+    }
+
+    if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
+        guard.remove(&old_path);
+        guard.remove(&new_path);
+    }
+
+    let (meta, _) = read_function_source(functions_dir, &new_clean)?;
+    Ok(meta)
+}
+
 // ============================================================================
 // AI-READY CONTEXT GENERATOR (padibase.d.ts & AGENTS.md)
 // ============================================================================
@@ -623,7 +681,7 @@ export interface PadiContext {
 
 export interface PadiFunctionConfig {
   methods?: string[];
-  rule?: "public" | "authenticated" | "admin" | string;
+  rule?: "public" | '@request.auth.id != ""' | "admin" | string;
   timeoutMs?: number;
 }
 
@@ -708,11 +766,10 @@ See `padibase.d.ts` in this directory for exact API signatures and auto-generate
 | `config.rule` Value | Who Can Access |
 |---|---|
 | `"public"` or `"*"` | Anyone (no authentication required) |
-| `"authenticated"` | Any logged-in user or admin (valid JWT) |
 | `"admin"` | Superusers / admins only |
 | `@request.auth.role = "admin"` | Users with exact role `admin` |
 | `@request.auth.role = "admin" \|\| @request.auth.role = "manager"` | Multiple allowed roles |
-| `@request.auth.id != ""` | Authenticated user (expression form) |
+| `@request.auth.id != ""` | Any logged-in user or admin (valid JWT) |
 | `@request.auth.id = user_id` | Owner check against query/body field `user_id` |
 
 ---
@@ -727,7 +784,7 @@ See `padibase.d.ts` in this directory for exact API signatures and auto-generate
 ```js
 export const config = {{
   methods: ["POST"],       // Allowed HTTP methods (default: ["GET", "POST"])
-  rule: "authenticated",   // See Auth Rules table above
+  rule: '@request.auth.id != ""',   // See Auth Rules table above
   timeoutMs: 10000,        // Max execution time in ms (100 - 60000)
 }};
 
@@ -752,7 +809,7 @@ export default function handler(req, ctx) {{
 
 ### Pattern 0: Active Record CRUD with Native PadiBase Responses (`padi_functions/customer.js`)
 ```js
-export const config = {{ methods: ["GET", "POST", "PATCH", "DELETE"], rule: "authenticated", timeoutMs: 10000 }};
+export const config = {{ methods: ["GET", "POST", "PATCH", "DELETE"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
 
 /**
  * @param {{import('./padibase').PadiRequest}} req
@@ -791,7 +848,7 @@ export default function handler(req, ctx) {{
 
 ### Pattern 1: Atomic Multi-Table Transaction (`padi_functions/checkout.js`)
 ```js
-export const config = {{ methods: ["POST"], rule: "authenticated", timeoutMs: 10000 }};
+export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
 
 /**
  * @param {{import('./padibase').PadiRequest}} req
@@ -851,7 +908,7 @@ export default function handler(req, ctx) {{
 
 ### Pattern 3: Paginated Search & Filter (`padi_functions/search_orders.js`)
 ```js
-export const config = {{ methods: ["GET"], rule: "authenticated" }};
+export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""' }};
 
 /**
  * @param {{import('./padibase').PadiRequest}} req
@@ -873,7 +930,7 @@ export default function handler(req, ctx) {{
 
 ### Pattern 4: External HTTP Call / Payment Gateway (`padi_functions/create_payment.js`)
 ```js
-export const config = {{ methods: ["POST"], rule: "authenticated", timeoutMs: 15000 }};
+export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 15000 }};
 
 /**
  * @param {{import('./padibase').PadiRequest}} req
@@ -2603,5 +2660,44 @@ export default function handler(req, ctx) {
         assert_eq!(proj_res.body["rawOne"]["buy_price"], 7000);
 
         let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn test_rename_function() {
+        let fn_dir = std::env::temp_dir().join(format!("padibase_fn_rename_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&fn_dir).unwrap();
+
+        let code = "export default function handler(req, ctx) { return ctx.json({ ok: true }); }\n";
+        save_function_source(&fn_dir, "alpha", code).unwrap();
+        save_function_source(&fn_dir, "existing", code).unwrap();
+
+        // Simple rename
+        let meta = rename_function(&fn_dir, "alpha", "beta").unwrap();
+        assert_eq!(meta.name, "beta");
+        assert_eq!(meta.endpoint, "/api/fn/beta");
+        assert!(!fn_dir.join("alpha.js").exists());
+        assert!(fn_dir.join("beta.js").exists());
+
+        // Rename into nested folder
+        let meta_nested = rename_function(&fn_dir, "beta", "reports/daily").unwrap();
+        assert_eq!(meta_nested.name, "reports/daily");
+        assert!(!fn_dir.join("beta.js").exists());
+        assert!(fn_dir.join("reports").join("daily.js").exists());
+
+        // Rename out of nested folder and verify empty dir cleanup
+        let meta_flat = rename_function(&fn_dir, "reports/daily", "summary").unwrap();
+        assert_eq!(meta_flat.name, "summary");
+        assert!(fn_dir.join("summary.js").exists());
+        assert!(!fn_dir.join("reports").exists());
+
+        // Conflict with existing function
+        let conflict = rename_function(&fn_dir, "summary", "existing");
+        assert!(conflict.is_err());
+
+        // Missing source function
+        let missing = rename_function(&fn_dir, "does_not_exist", "other");
+        assert!(missing.is_err());
+
+        let _ = std::fs::remove_dir_all(&fn_dir);
     }
 }

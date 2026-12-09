@@ -15,7 +15,8 @@ use crate::core::auth::{
 use crate::core::functions::{
     delete_function as delete_fn_file, execute_function, execute_function_cached_raw,
     get_cached_function, list_functions as list_fn_files, read_function_source,
-    save_function_source, sync_ai_context, FunctionAuth, FunctionRequest,
+    rename_function as rename_fn_file, save_function_source, sync_ai_context, FunctionAuth,
+    FunctionRequest,
 };
 
 fn check_function_permission(
@@ -58,10 +59,6 @@ fn check_function_permission(
             })),
         )
     })?;
-
-    if r.eq_ignore_ascii_case("authenticated") || r.eq_ignore_ascii_case("auth") {
-        return Ok(());
-    }
 
     let existing_ctx = if params.is_empty() { None } else { Some(params) };
     if !evaluate_rule_expression(r, Some(claims), existing_ctx) {
@@ -220,6 +217,43 @@ pub async fn delete_function(
     }
 }
 
+/// POST|PATCH /api/functions/rename/{*name} - Rename/move a JS function file (Admin Only).
+pub async fn rename_function(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    require_admin(&state, &headers).await?;
+
+    let new_name = payload
+        .get("name")
+        .or_else(|| payload.get("new_name"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Field 'name' (new function name) is required." })),
+            )
+        })?;
+
+    let meta = rename_fn_file(&state.functions_dir, &name, new_name).map_err(|e| {
+        let msg = e.to_string();
+        let status = if msg.contains("not found") {
+            StatusCode::NOT_FOUND
+        } else if msg.contains("already exists") {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        (status, Json(json!({ "code": status.as_u16(), "message": msg })))
+    })?;
+
+    Ok(Json(json!(meta)))
+}
+
 /// POST /api/functions/sync-types - Regenerate `padibase.d.ts` and `AGENTS.md` (Admin Only).
 pub async fn sync_types(
     State(state): State<AppState>,
@@ -354,9 +388,7 @@ pub async fn invoke_function(
         && !r_trimmed.eq_ignore_ascii_case("anyone")
         && !r_trimmed.eq_ignore_ascii_case("allow_all")
         && !r_trimmed.eq_ignore_ascii_case("admin")
-        && !r_trimmed.eq_ignore_ascii_case("locked")
-        && !r_trimmed.eq_ignore_ascii_case("authenticated")
-        && !r_trimmed.eq_ignore_ascii_case("auth");
+        && !r_trimmed.eq_ignore_ascii_case("locked");
 
     if needs_rule_ctx {
         let mut rule_ctx = q_obj.clone();
