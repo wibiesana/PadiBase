@@ -950,8 +950,8 @@ export interface PadiDbReader {
   /** Runs a SELECT query with automatic total count & LIMIT/OFFSET pagination (`{ page, perPage, totalItems, totalPages, items }`). */
   paginate<T = Record<string, any>>(sql: string, params?: any[], opts?: PadiPaginateOptions): PadiPaginatedRecords<T>;
   execute(sql: string, params?: any[]): PadiExecuteResult;
-  /** Active Record handle for a collection. Mutations auto-broadcast realtime SSE events when collection realtime is enabled (or after `db.transaction` commits). */
-  collection<T = Record<string, any>>(name: string): PadiCollection<T>;
+  /** Active Record handle for a table. Mutations auto-broadcast realtime SSE events when table realtime is enabled (or after `db.transaction` commits). */
+  table<T = Record<string, any>>(name: string): PadiCollection<T>;
 }
 
 export interface PadiDb extends PadiDbReader {
@@ -1086,8 +1086,7 @@ export interface PadiContext {
   db: PadiDb;
   http: PadiHttp;
   crypto: PadiCrypto;
-  collection<T = Record<string, any>>(name: string): PadiCollection<T>;
-  model<T = Record<string, any>>(name: string): PadiCollection<T>;
+  table<T = Record<string, any>>(name: string): PadiCollection<T>;
   env(key: string, fallback?: string): string;
   log(...args: any[]): void;
   json(data: any, status?: number, headers?: Record<string, string>): PadiResponse;
@@ -1219,12 +1218,12 @@ export default function handler(req, ctx) {{
 ```
 
 ### Runtime Notes
-- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations), returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`), and **automatically broadcasts Realtime SSE events** when `realtime` is enabled on the collection (mutations inside `ctx.db.transaction(...)` broadcast only after commit). Pass `{{ realtime: true }}` or `{{ realtime: false }}` in `create`/`update`/`save`/`delete` options (or chain `.realtime(true/false)`) to override the collection setting per call.
+- **Active Record (`ctx.table(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations), returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`), and **automatically broadcasts Realtime SSE events** when `realtime` is enabled on the table (mutations inside `ctx.db.transaction(...)` broadcast only after commit). Pass `{{ realtime: true }}` or `{{ realtime: false }}` in `create`/`update`/`save`/`delete` options (or chain `.realtime(true/false)`) to override the table setting per call.
 - **Route Overrides (`config.route`)**: set `route: "/api/collections/sales/records"` or `route: "/api/sales/:id"` to handle custom URLs or override built-in REST routes; matched path segments are available in `req.params`.
 - **Paginated SQL (`ctx.db.paginate(sql, params, {{ page, perPage }})`)**: automatically strips any trailing `LIMIT`/`OFFSET`, counts `totalItems`/`totalPages`, and returns `{{ page, perPage, totalItems, totalPages, items }}`.
-- `ctx.db.*`, `ctx.collection(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
+- `ctx.db.*`, `ctx.table(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
 - Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM sales WHERE customer_id = ?", [req.query.customer_id])`).
-- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction (both raw SQL and `tx.collection(...)`) and discards queued realtime events.
+- Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction (both raw SQL and `tx.table(...)`) and discards queued realtime events.
 
 ---
 
@@ -1273,7 +1272,7 @@ export const config = {{ methods: ["GET", "POST", "PATCH", "DELETE"], rule: '@re
  * @param {{import('./padibase').PadiContext}} ctx
  */
 export default function handler(req, ctx) {{
-  const customers = ctx.collection("customer");
+  const customers = ctx.table("customer");
 
   if (req.method === "GET") {{
     if (req.query.id) {{
@@ -1388,7 +1387,7 @@ export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""', timeo
  * @param {{import('./padibase').PadiContext}} ctx
  */
 export default function handler(req, ctx) {{
-  const items = ctx.collection("items");
+  const items = ctx.table("items");
   if (req.query.id) {{
     const row = items.getOne(req.query.id);
     return row || ctx.error("Item not found", 404);
@@ -1442,7 +1441,7 @@ export default function handler(req, ctx) {{
   const {{ code, name, stock = 0, buy_price = 0, sell_price = 0 }} = req.body || {{}};
   if (!code || !name) return ctx.error("code and name are required", 400);
 
-  const created = ctx.collection("items").create({{
+  const created = ctx.table("items").create({{
     code,
     name,
     stock: Number(stock),
@@ -1488,7 +1487,7 @@ export default function handler(req, ctx) {{
   const id = req.params.id ?? req.body?.id ?? req.query.id;
   if (!id) return ctx.error("id is required", 400);
 
-  const updated = ctx.collection("items").update(id, req.body || {{}});
+  const updated = ctx.table("items").update(id, req.body || {{}});
   return ctx.json(updated);
 }}
 ```
@@ -1528,7 +1527,7 @@ export default function handler(req, ctx) {{
   const id = req.params.id ?? req.body?.id ?? req.query.id;
   if (!id) return ctx.error("id is required", 400);
 
-  const result = ctx.collection("items").delete(id);
+  const result = ctx.table("items").delete(id);
   return ctx.json(result);
 }}
 ```
@@ -1579,7 +1578,7 @@ export default function handler(req, ctx) {{
       lineItems.push({{ ...row, unit_price: item.sell_price, discount: Number(row.discount || 0), sub_total: lineSub }});
     }}
 
-    const primary = tx.collection("sales").create({{
+    const primary = tx.table("sales").create({{
       invoice_number: invoice_number || `INV-${{Date.now()}}`,
       sale_data: new Date().toISOString().slice(0, 10),
       sub_total: subTotal,
@@ -1592,7 +1591,7 @@ export default function handler(req, ctx) {{
     }});
 
     for (const line of lineItems) {{
-      tx.collection("sale_items").create({{
+      tx.table("sale_items").create({{
         sale_id: primary.id,
         item_id: line.item_id,
         quantity: line.quantity,
@@ -2968,7 +2967,7 @@ globalThis.__padi_db_reader = {
   execute(sql, params) {
     return JSON.parse(__padi_db_execute(String(sql), JSON.stringify(params || [])));
   },
-  collection: globalThis.__padi_make_collection,
+  table: globalThis.__padi_make_collection,
 };
 
 globalThis.__padi_db = {
@@ -2976,7 +2975,7 @@ globalThis.__padi_db = {
   queryOne: globalThis.__padi_db_reader.queryOne,
   paginate: globalThis.__padi_db_reader.paginate,
   execute: globalThis.__padi_db_reader.execute,
-  collection: globalThis.__padi_make_collection,
+  table: globalThis.__padi_make_collection,
   transaction(fn) {
     __padi_db_tx_begin();
     try {
@@ -3024,8 +3023,7 @@ globalThis.__padi_make_ctx = function(authObj) {
     db: globalThis.__padi_db,
     http: globalThis.__padi_http_api,
     crypto: globalThis.__padi_crypto_api,
-    collection: globalThis.__padi_make_collection,
-    model: globalThis.__padi_make_collection,
+    table: globalThis.__padi_make_collection,
     env(key, fallback) {
       return __padi_env(String(key), fallback === undefined ? "" : String(fallback));
     },
@@ -3509,7 +3507,7 @@ export default function handler(req, ctx) {
         let ar_code = r#"
 export const config = { methods: ["POST"], rule: "public" };
 export default function handler(req, ctx) {
-  const customers = ctx.collection("customers");
+  const customers = ctx.table("customers");
   const c1 = customers.create({ name: "Budi", phone: "08123" });
   const c2 = customers.save({ name: "Sari", phone: "08999", status: "vip" });
   const list = customers.where("status = 'vip'").sort("-id").page(1).perPage(10).list();
@@ -3555,11 +3553,11 @@ export default function handler(req, ctx) {
         assert_eq!(res.body["del"]["deleted"], true);
         assert_eq!(res.body["totalAfter"], 1);
 
-        // Rolled-back transaction with tx.collection(...)
+        // Rolled-back transaction with tx.table(...)
         let tx_fail_code = r#"
 export default function handler(req, ctx) {
   ctx.db.transaction((tx) => {
-    tx.collection("customers").create({ name: "RollbackMe" });
+    tx.table("customers").create({ name: "RollbackMe" });
     throw new Error("abort tx");
   });
 }
@@ -3610,7 +3608,7 @@ export default function handler(req, ctx) {
 
         let proj_code = r#"
 export default function handler(req, ctx) {
-  const items = ctx.collection("items_proj");
+  const items = ctx.table("items_proj");
   const created = items.create({ name: "Kopi", buy_price: 5000 });
   const listed = items.list();
   const one = items.getOne(created.id);
@@ -3731,8 +3729,8 @@ export default function handler(req, ctx) {
         let crud_code = r#"
 export const config = { methods: ["POST"], rule: "public" };
 export default function handler(req, ctx) {
-  const orders = ctx.collection("orders");
-  const audit = ctx.collection("audit_logs");
+  const orders = ctx.table("orders");
+  const audit = ctx.table("audit_logs");
   audit.create({ msg: "silent" });
   const c = orders.create({ title: "Order 1" });
   const u = orders.update(c.id, { title: "Order 1 Updated" });
@@ -3782,7 +3780,7 @@ export default function handler(req, ctx) {
 export const config = { methods: ["POST"], rule: "public" };
 export default function handler(req, ctx) {
   ctx.db.transaction(() => {
-    ctx.collection("orders").create({ title: "Rolled Back" });
+    ctx.table("orders").create({ title: "Rolled Back" });
     throw new Error("abort tx");
   });
 }
@@ -3811,7 +3809,7 @@ export default function handler(req, ctx) {
 export const config = { methods: ["POST"], rule: "public" };
 export default function handler(req, ctx) {
   return ctx.db.transaction(() => {
-    const o = ctx.collection("orders").create({ title: "Committed" });
+    const o = ctx.table("orders").create({ title: "Committed" });
     return o;
   });
 }
