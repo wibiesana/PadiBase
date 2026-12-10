@@ -11,19 +11,19 @@ use crate::core::api_collection::{
 };
 use crate::core::app::AppState;
 use crate::core::db::{
-    create_or_update_collection_table, get_collection_by_name_or_id, list_collections,
-    save_collection_metadata, Val,
+    create_or_update_collection_table, get_collection_by_name_or_id, is_system_schema_field,
+    list_collections, save_collection_metadata, Val,
 };
 use crate::core::env::Env;
 use crate::core::functions::list_functions;
-use crate::core::schema::{generate_id, is_safe_identifier, is_system_schema_field, Collection};
+use crate::core::schema::{generate_id, is_safe_identifier, Collection};
 
 #[derive(Parser)]
 #[command(
     name = "padiBase",
     author = "padiBase Team",
     version = env!("CARGO_PKG_VERSION"),
-    about = "PocketBase-inspired Backend-as-a-Service written in Rust",
+    about = "Backend-as-a-Service written in Rust",
     long_about = "High performance BaaS in Rust supporting SQLite, MySQL, MariaDB, and PostgreSQL with Realtime SSE, Dynamic Collections, Auth, and Embedded Admin Dashboard."
 )]
 pub struct Cli {
@@ -73,8 +73,11 @@ pub enum Commands {
     },
     /// Run local schema migrations from ./padi_migrations/*.json (development mode only)
     Migrate {
+        #[command(subcommand)]
+        action: Option<MigrateCommands>,
+
         /// Directory containing migration JSON files
-        #[arg(short, long, default_value = "./padi_migrations")]
+        #[arg(short, long, default_value = "./padi_migrations", global = true)]
         path: PathBuf,
 
         /// Re-apply already recorded migrations
@@ -83,6 +86,19 @@ pub enum Commands {
     },
     /// Print padiBase version
     Version,
+}
+
+#[derive(Subcommand)]
+pub enum MigrateCommands {
+    /// Generate a new numbered migration JSON file (e.g. `padiBase migrate make create_posts`)
+    Make {
+        /// Migration name (e.g. create_posts, add_orders)
+        name: String,
+
+        /// Target collection/table name (defaults to name without create_/update_/alter_ prefix)
+        #[arg(short, long)]
+        table: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -296,7 +312,11 @@ pub async fn run_cli() -> Result<()> {
         Commands::Version => {
             println!("padiBase v{}", env!("CARGO_PKG_VERSION"));
         }
-        Commands::Migrate { path, force } => {
+        Commands::Migrate {
+            action,
+            path,
+            force,
+        } => {
             Env::load(".env");
             if !Env::is_development() {
                 let current_env = Env::get_or("APP_ENV", "production");
@@ -305,11 +325,90 @@ pub async fn run_cli() -> Result<()> {
                     current_env
                 );
             }
-            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            run_migrations_cli(&state, &path, force).await?;
+            match action {
+                Some(MigrateCommands::Make { name, table }) => {
+                    make_migration_file_cli(&path, &name, table.as_deref())?;
+                }
+                None => {
+                    let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+                    run_migrations_cli(&state, &path, force).await?;
+                }
+            }
         }
     }
 
+    Ok(())
+}
+
+fn make_migration_file_cli(
+    migrations_dir: &Path,
+    raw_name: &str,
+    table_override: Option<&str>,
+) -> Result<()> {
+    fs::create_dir_all(migrations_dir)?;
+
+    let clean_name: String = raw_name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    let clean_name = clean_name.trim_matches('_').to_string();
+    if clean_name.is_empty() {
+        anyhow::bail!("Migration name cannot be empty.");
+    }
+
+    let derived_table = table_override
+        .map(|t| t.trim().to_lowercase())
+        .unwrap_or_else(|| {
+            clean_name
+                .strip_prefix("create_")
+                .or_else(|| clean_name.strip_prefix("update_"))
+                .or_else(|| clean_name.strip_prefix("alter_"))
+                .or_else(|| clean_name.strip_prefix("add_"))
+                .unwrap_or(&clean_name)
+                .to_string()
+        });
+    if !is_safe_identifier(&derived_table) {
+        anyhow::bail!("Invalid derived table name '{}'. Use --table <valid_name>.", derived_table);
+    }
+
+    let mut max_num: u32 = 0;
+    for entry in fs::read_dir(migrations_dir)? {
+        if let Ok(ent) = entry {
+            if let Some(fname) = ent.file_name().to_str() {
+                if let Some((prefix, _)) = fname.split_once('_') {
+                    if let Ok(n) = prefix.parse::<u32>() {
+                        max_num = max_num.max(n);
+                    }
+                }
+            }
+        }
+    }
+
+    let filename = format!("{:03}_{}.json", max_num + 1, clean_name);
+    let file_path = migrations_dir.join(&filename);
+    if file_path.exists() {
+        anyhow::bail!("Migration file {:?} already exists.", file_path);
+    }
+
+    let template = serde_json::json!({
+        "name": derived_table,
+        "type": "base",
+        "realtime": true,
+        "blameable": true,
+        "listRule": "public",
+        "viewRule": "public",
+        "createRule": "@request.auth.id != \"\"",
+        "updateRule": "@request.auth.id != \"\"",
+        "deleteRule": "@request.auth.id != \"\"",
+        "schema": [
+            { "name": "title", "type": "text", "required": true }
+        ]
+    });
+    fs::write(&file_path, serde_json::to_string_pretty(&template)?)?;
+    println!("✓ Created migration: {:?}", file_path);
+    println!("👉 Edit the schema in {:?}, then run: padiBase migrate", file_path);
     Ok(())
 }
 

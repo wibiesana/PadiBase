@@ -987,6 +987,16 @@ export interface PadiGetOneOptions {
   raw?: boolean;
 }
 
+export interface PadiMutationOptions extends PadiGetOneOptions {
+  /** Override collection realtime setting for this mutation (`true` = force broadcast SSE, `false` = skip broadcast). */
+  realtime?: boolean;
+}
+
+export interface PadiDeleteOptions {
+  /** Override collection realtime setting for this delete (`true` = force broadcast SSE, `false` = skip broadcast). */
+  realtime?: boolean;
+}
+
 export interface PadiDeleteResult {
   deleted: boolean;
   id: string;
@@ -1016,11 +1026,11 @@ export interface PadiCollection<T = Record<string, any>> {
   getOne(id: string | number, opts?: PadiGetOneOptions): T | null;
   findById(id: string | number, opts?: PadiGetOneOptions): T | null;
   first(filter?: string | PadiListOptions, opts?: PadiListOptions): T | null;
-  create(data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
-  update(id: string | number, data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
-  save(data: Partial<T> & Record<string, any>, opts?: PadiGetOneOptions): T;
-  delete(id: string | number): PadiDeleteResult;
-  remove(id: string | number): PadiDeleteResult;
+  create(data: Partial<T> & Record<string, any>, opts?: PadiMutationOptions): T;
+  update(id: string | number, data: Partial<T> & Record<string, any>, opts?: PadiMutationOptions): T;
+  save(data: Partial<T> & Record<string, any>, opts?: PadiMutationOptions): T;
+  delete(id: string | number, opts?: PadiDeleteOptions): PadiDeleteResult;
+  remove(id: string | number, opts?: PadiDeleteOptions): PadiDeleteResult;
   count(filter?: string): number;
   where(filter: string): PadiCollectionQuery<T>;
   sort(expr: string): PadiCollectionQuery<T>;
@@ -1030,6 +1040,7 @@ export interface PadiCollection<T = Record<string, any>> {
   fields(cols: string | string[]): PadiCollectionQuery<T>;
   select(cols: string | string[]): PadiCollectionQuery<T>;
   raw(flag?: boolean): PadiCollection<T>;
+  realtime(flag?: boolean): PadiCollection<T>;
   page(n: number): PadiCollectionQuery<T>;
   perPage(n: number): PadiCollectionQuery<T>;
   limit(n: number): PadiCollectionQuery<T>;
@@ -1208,7 +1219,7 @@ export default function handler(req, ctx) {{
 ```
 
 ### Runtime Notes
-- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations), returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`), and **automatically broadcasts Realtime SSE events** when `realtime` is enabled on the collection (mutations inside `ctx.db.transaction(...)` broadcast only after commit).
+- **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations), returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`), and **automatically broadcasts Realtime SSE events** when `realtime` is enabled on the collection (mutations inside `ctx.db.transaction(...)` broadcast only after commit). Pass `{{ realtime: true }}` or `{{ realtime: false }}` in `create`/`update`/`save`/`delete` options (or chain `.realtime(true/false)`) to override the collection setting per call.
 - **Route Overrides (`config.route`)**: set `route: "/api/collections/sales/records"` or `route: "/api/sales/:id"` to handle custom URLs or override built-in REST routes; matched path segments are available in `req.params`.
 - **Paginated SQL (`ctx.db.paginate(sql, params, {{ page, perPage }})`)**: automatically strips any trailing `LIMIT`/`OFFSET`, counts `totalItems`/`totalPages`, and returns `{{ page, perPage, totalItems, totalPages, items }}`.
 - `ctx.db.*`, `ctx.collection(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
@@ -1217,7 +1228,41 @@ export default function handler(req, ctx) {{
 
 ---
 
-## 4. Examples
+## 4. Schema Migrations (`padiBase migrate` — Development Only)
+
+AI agents can create or update tables declaratively by generating a numbered JSON file in `./padi_migrations/*.json` and running `padiBase migrate`:
+```bash
+# 1. Generate a numbered migration file (e.g. ./padi_migrations/001_create_posts.json)
+padiBase migrate make create_posts
+
+# 2. Edit the generated JSON schema, then apply pending migrations
+padiBase migrate
+```
+- **Strictly Development-Only:** Refuses to run unless `APP_ENV` is `development`, `dev`, or `local`.
+- **Auto-Syncs Everything:** Creates/updates the physical SQL table, registers metadata in `_collections`, records the migration in `_migrations`, and regenerates `AGENTS.md` & `padibase.d.ts`.
+- **Default Access Rules** (when omitted): `listRule: "public"`, `viewRule: "public"`, and `createRule`/`updateRule`/`deleteRule: "@request.auth.id != \"\""`.
+
+Example `./padi_migrations/001_create_posts.json`:
+```json
+{{
+  "name": "posts",
+  "type": "base",
+  "realtime": true,
+  "blameable": true,
+  "schema": [
+    {{ "name": "title", "type": "text", "required": true }},
+    {{ "name": "slug", "type": "text", "required": true, "unique": true }},
+    {{ "name": "is_published", "type": "bool" }},
+    {{ "name": "author_id", "type": "relation", "options": {{ "collectionId": "users" }} }}
+  ]
+}}
+```
+
+---
+
+## 5. Examples
+
+> **Note (Internal CRUD vs JS Function):** If you only need standard single-table CRUD (`/api/<table>` and `/api/<table>/:id`) without custom validation, side effects, or multi-table logic, **prefer PadiBase's built-in Rust REST API** — it requires zero custom code, enforces your collection access rules & field projections natively, and automatically broadcasts Realtime SSE. The CRUD patterns below (`Pattern 0`, `0B`, `0C`) are **reference examples** for when you need to customize, filter, transform, or wrap CRUD inside custom JS logic.
 
 ### Pattern 0: Active Record CRUD with Native PadiBase Responses (`padi_functions/customer.js`)
 ```js
@@ -1718,34 +1763,6 @@ export default function handler(req, ctx) {{
   return ctx.json({{ deleted: res.rowsAffected }});
 }}
 ```
-
----
-
-## 5. Schema Migrations (`padiBase migrate` — Development Only)
-
-AI agents can create or update tables declaratively by writing JSON files in `./padi_migrations/*.json` (sorted alphabetically, e.g. `001_create_posts.json`) and running:
-```bash
-padiBase migrate
-```
-- **Strictly Development-Only:** Refuses to run unless `APP_ENV` is `development`, `dev`, or `local`.
-- **Auto-Syncs Everything:** Creates/updates the physical SQL table, registers metadata in `_collections`, records the migration in `_migrations`, and regenerates `AGENTS.md` & `padibase.d.ts`.
-- **Default Access Rules** (when omitted): `listRule: "public"`, `viewRule: "public"`, and `createRule`/`updateRule`/`deleteRule: "@request.auth.id != \"\""`.
-
-Example `./padi_migrations/001_create_posts.json`:
-```json
-{{
-  "name": "posts",
-  "type": "base",
-  "realtime": true,
-  "blameable": true,
-  "schema": [
-    {{ "name": "title", "type": "text", "required": true }},
-    {{ "name": "slug", "type": "text", "required": true, "unique": true }},
-    {{ "name": "is_published", "type": "bool" }},
-    {{ "name": "author_id", "type": "relation", "options": {{ "collectionId": "users" }} }}
-  ]
-}}
-```
 "#,
         roles_display = roles_display,
         tables_section = tables_section
@@ -1895,8 +1912,15 @@ struct InvocationState {
 }
 
 impl InvocationState {
-    fn emit_realtime_event(&mut self, col: &Collection, action: &str, record: Value) {
-        if !col.realtime || self.realtime.is_none() {
+    fn emit_realtime_event(
+        &mut self,
+        col: &Collection,
+        action: &str,
+        record: Value,
+        realtime_override: Option<bool>,
+    ) {
+        let should_emit = realtime_override.unwrap_or(col.realtime);
+        if !should_emit || self.realtime.is_none() {
             return;
         }
         let msg = RealtimeMessage::new(action, &col.name, record);
@@ -2501,10 +2525,12 @@ fn init_worker_context(
                     })
                     .map_err(|e| throw_js(&ctx, format!("Active Record create error: {}", e)))?;
 
+                let rt_override = opts.get("realtime").and_then(|v| v.as_bool());
                 inv.emit_realtime_event(
                     &col,
                     "create",
                     serde_json::to_value(&created).unwrap_or_default(),
+                    rt_override,
                 );
 
                 if !is_raw_mode(&opts) {
@@ -2567,10 +2593,12 @@ fn init_worker_context(
                     })
                     .map_err(|e| throw_js(&ctx, format!("Active Record update error: {}", e)))?;
 
+                let rt_override = opts.get("realtime").and_then(|v| v.as_bool());
                 inv.emit_realtime_event(
                     &col,
                     "update",
                     serde_json::to_value(&updated).unwrap_or_default(),
+                    rt_override,
                 );
 
                 if !is_raw_mode(&opts) {
@@ -2594,10 +2622,19 @@ fn init_worker_context(
                 .map_err(|e| anyhow!("Failed to register __padi_ar_update: {}", e))?;
         }
 
-        // __padi_ar_delete(collection, id)
+        // __padi_ar_delete(collection, id, optsJson)
         {
             let st = state_cell.clone();
-            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, id: String| -> rquickjs::Result<String> {
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, col_name: String, id: String, opts_str: String| -> rquickjs::Result<String> {
+                let opts_val: Value = if opts_str.is_empty() {
+                    json!({})
+                } else {
+                    serde_json::from_str(&opts_str)
+                        .map_err(|e| throw_js(&ctx, format!("Invalid delete options JSON: {}", e)))?
+                };
+                let opts = opts_val.as_object().cloned().unwrap_or_default();
+                let rt_override = opts.get("realtime").and_then(|v| v.as_bool());
+
                 let mut borrow = st.borrow_mut();
                 let inv = borrow
                     .as_mut()
@@ -2616,7 +2653,7 @@ fn init_worker_context(
                     .map_err(|e| throw_js(&ctx, format!("Active Record delete error: {}", e)))?;
 
                 if deleted {
-                    inv.emit_realtime_event(&col, "delete", json!({ "id": id }));
+                    inv.emit_realtime_event(&col, "delete", json!({ "id": id }), rt_override);
                 }
 
                 Ok(json!({ "deleted": deleted, "id": id }).to_string())
@@ -2900,8 +2937,8 @@ globalThis.__padi_make_collection = function(name, baseOpts) {
       }
       return this.create(d, opts);
     },
-    delete(id) { return JSON.parse(__padi_ar_delete(colName, String(id))); },
-    remove(id) { return this.delete(id); },
+    delete(id, opts) { return JSON.parse(__padi_ar_delete(colName, String(id), JSON.stringify({ ...defaults, ...(opts || {}) }))); },
+    remove(id, opts) { return this.delete(id, opts); },
     count(filter) { return Number(__padi_ar_count(colName, filter ? String(filter) : "")); },
     where(filter) { return makeQuery({}).where(filter); },
     sort(expr) { return makeQuery({}).sort(expr); },
@@ -2911,6 +2948,7 @@ globalThis.__padi_make_collection = function(name, baseOpts) {
     fields(cols) { return makeQuery({}).fields(cols); },
     select(cols) { return makeQuery({}).select(cols); },
     raw(flag = true) { return globalThis.__padi_make_collection(colName, { ...defaults, raw: Boolean(flag) }); },
+    realtime(flag = true) { return globalThis.__padi_make_collection(colName, { ...defaults, realtime: Boolean(flag) }); },
     page(n) { return makeQuery({}).page(n); },
     perPage(n) { return makeQuery({}).perPage(n); },
     limit(n) { return makeQuery({}).limit(n); },

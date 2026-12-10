@@ -1,12 +1,13 @@
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Path},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Request},
     http::{header, HeaderMap, Response, StatusCode},
-    middleware,
-    response::Redirect,
+    middleware::{self, Next},
+    response::{IntoResponse, Redirect},
     routing::{any, delete, get, patch, post, put},
-    Router,
+    Json, Router,
 };
+use std::net::{IpAddr, SocketAddr};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::{
     predicate::{NotForContentType, Predicate, SizeAbove},
@@ -23,6 +24,116 @@ use super::{
     admins, api_collection, auth_records, backups, collections, cron, files, functions, health,
     realtime, records, transactions,
 };
+
+fn is_admin_ui_route(path: &str) -> bool {
+    path == "/"
+        || path == "/_padibase"
+        || path.starts_with("/_padibase/")
+        || path == "/dashboard"
+        || path.starts_with("/dashboard/")
+}
+
+fn is_admin_api_route(path: &str) -> bool {
+    path.starts_with("/api/admins")
+        || path.starts_with("/api/settings")
+        || path.starts_with("/api/collections")
+        || path.starts_with("/api/tables")
+        || path.starts_with("/api/functions")
+        || path.starts_with("/api/backups")
+        || path.starts_with("/api/cron")
+        || path == "/api/sql"
+        || path.starts_with("/api/api-collection")
+        || path.starts_with("/api/export/api-collection")
+}
+
+fn parse_client_ip(req: &Request) -> Option<IpAddr> {
+    let socket_ip = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip());
+    if let Some(ip) = socket_ip {
+        if ip.is_loopback() {
+            if let Some(xff) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+                if let Some(first) = xff.split(',').next().and_then(|s| s.trim().parse::<IpAddr>().ok()) {
+                    return Some(first);
+                }
+            }
+            if let Some(xri) = req.headers().get("x-real-ip").and_then(|v| v.to_str().ok()) {
+                if let Ok(parsed) = xri.trim().parse::<IpAddr>() {
+                    return Some(parsed);
+                }
+            }
+        }
+        return Some(ip);
+    }
+    None
+}
+
+fn is_ip_in_allowlist(ip: IpAddr, allowlist: &str) -> bool {
+    for raw in allowlist.split(',') {
+        let entry = raw.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        if entry.eq_ignore_ascii_case("localhost") || entry.eq_ignore_ascii_case("local") {
+            if ip.is_loopback() {
+                return true;
+            }
+            continue;
+        }
+        if let Ok(allowed_ip) = entry.parse::<IpAddr>() {
+            if ip == allowed_ip {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+async fn admin_access_guard(req: Request, next: Next) -> Response<Body> {
+    let path = req.uri().path();
+    let is_ui = is_admin_ui_route(path);
+    let is_admin = is_ui || is_admin_api_route(path);
+
+    if is_ui {
+        let ui_enabled_str = crate::core::env::Env::get_or("ADMIN_UI_ENABLED", "true");
+        let ui_disabled = matches!(
+            ui_enabled_str.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no" | "off"
+        );
+        if ui_disabled {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({
+                    "code": 404,
+                    "message": "Admin UI is disabled on this server."
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    if is_admin {
+        let allowlist = crate::core::env::Env::get_or("ADMIN_ALLOWED_IPS", "");
+        let trimmed = allowlist.trim();
+        if !trimmed.is_empty() && trimmed != "*" {
+            if let Some(client_ip) = parse_client_ip(&req) {
+                if !is_ip_in_allowlist(client_ip, trimmed) {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({
+                            "code": 403,
+                            "message": format!("Access denied: IP '{}' is not in ADMIN_ALLOWED_IPS.", client_ip)
+                        })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+    }
+
+    next.run(req).await
+}
 
 pub fn create_router(state: AppState) -> Router {
     let cors_origins = crate::core::env::Env::get_or("CORS_ALLOWED_ORIGINS", "*");
@@ -626,6 +737,7 @@ pub fn create_router(state: AppState) -> Router {
             "/",
             get(|| async { Redirect::temporary("/_padibase/") }),
         )
+        .layer(middleware::from_fn(admin_access_guard))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             padi_response_middleware,
