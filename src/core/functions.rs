@@ -1258,6 +1258,161 @@ export default function handler(req, ctx) {{
 }}
 ```
 
+### Pattern 0B: Standard Raw SQL CRUD (Without Active Record) (`padi_functions/items_raw.js`)
+Use `ctx.db.query`, `ctx.db.queryOne`, `ctx.db.paginate`, and `ctx.db.execute` directly when you want full SQL control without Active Record (`ctx.collection`).
+```js
+export const config = {{
+  methods: ["GET", "POST", "PATCH", "DELETE"],
+  rule: '@request.auth.id != ""',
+  timeoutMs: 10000,
+  description: "Standard Raw SQL CRUD without Active Record",
+}};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  if (req.method === "GET") {{
+    // Single row lookup
+    if (req.query.id) {{
+      const item = ctx.db.queryOne(
+        "SELECT id, code, name, stock, buy_price, sell_price FROM items WHERE id = ?",
+        [req.query.id]
+      );
+      return item ? ctx.json(item) : ctx.error("Item not found", 404);
+    }}
+
+    // Paginated list with optional keyword search
+    const q = (req.query.q || "").trim();
+    const whereSql = q ? "WHERE name LIKE ? OR code LIKE ?" : "";
+    const params = q ? [`%${{q}}%`, `%${{q}}%`] : [];
+    return ctx.db.paginate(
+      `SELECT id, code, name, stock, buy_price, sell_price FROM items ${{whereSql}} ORDER BY name ASC`,
+      params,
+      {{ page: Number(req.query.page || 1), perPage: Number(req.query.perPage || 20) }}
+    );
+  }}
+
+  if (req.method === "POST") {{
+    const {{ code, name, stock = 0, buy_price = 0, sell_price = 0 }} = req.body || {{}};
+    if (!code || !name) return ctx.error("code and name are required", 400);
+
+    const id = ctx.crypto.uuid().replace(/-/g, "").slice(0, 15);
+    ctx.db.execute(
+      "INSERT INTO items (id, code, name, stock, buy_price, sell_price) VALUES (?, ?, ?, ?, ?, ?)",
+      [id, code, name, Number(stock), Number(buy_price), Number(sell_price)]
+    );
+    const created = ctx.db.queryOne("SELECT * FROM items WHERE id = ?", [id]);
+    return ctx.json(created, 201);
+  }}
+
+  if (req.method === "PATCH") {{
+    const id = req.body?.id ?? req.query.id;
+    if (!id) return ctx.error("id is required", 400);
+
+    const {{ name, stock, sell_price }} = req.body || {{}};
+    const res = ctx.db.execute(
+      "UPDATE items SET name = COALESCE(?, name), stock = COALESCE(?, stock), sell_price = COALESCE(?, sell_price) WHERE id = ?",
+      [name ?? null, stock ?? null, sell_price ?? null, id]
+    );
+    if (res.rowsAffected === 0) return ctx.error("Item not found", 404);
+    return ctx.json(ctx.db.queryOne("SELECT * FROM items WHERE id = ?", [id]));
+  }}
+
+  if (req.method === "DELETE") {{
+    const id = req.body?.id ?? req.query.id;
+    if (!id) return ctx.error("id is required", 400);
+
+    const res = ctx.db.execute("DELETE FROM items WHERE id = ?", [id]);
+    if (res.rowsAffected === 0) return ctx.error("Item not found", 404);
+    return ctx.json({{ deleted: true, id }});
+  }}
+}}
+```
+
+### Pattern 0C: Separate Single-Purpose Endpoints (`GET`, `CREATE`, `UPDATE`, `DELETE`)
+
+#### 1. GET List & Detail (`padi_functions/items_get.js`)
+```js
+export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const items = ctx.collection("items");
+  if (req.query.id) {{
+    const row = items.getOne(req.query.id);
+    return row || ctx.error("Item not found", 404);
+  }}
+  return items
+    .where(req.query.q ? `name LIKE '%${{req.query.q}}%'` : "")
+    .sort("name")
+    .page(Number(req.query.page || 1))
+    .perPage(Number(req.query.perPage || 20))
+    .list();
+}}
+```
+
+#### 2. CREATE (`padi_functions/items_create.js`)
+```js
+export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const {{ code, name, stock = 0, buy_price = 0, sell_price = 0 }} = req.body || {{}};
+  if (!code || !name) return ctx.error("code and name are required", 400);
+
+  const created = ctx.collection("items").create({{
+    code,
+    name,
+    stock: Number(stock),
+    buy_price: Number(buy_price),
+    sell_price: Number(sell_price),
+  }});
+  return ctx.json(created, 201);
+}}
+```
+
+#### 3. UPDATE (`padi_functions/items_update.js`)
+```js
+export const config = {{ methods: ["PATCH", "PUT"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const id = req.params.id ?? req.body?.id ?? req.query.id;
+  if (!id) return ctx.error("id is required", 400);
+
+  const updated = ctx.collection("items").update(id, req.body || {{}});
+  return ctx.json(updated);
+}}
+```
+
+#### 4. DELETE (`padi_functions/items_delete.js`)
+```js
+export const config = {{ methods: ["DELETE"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const id = req.params.id ?? req.body?.id ?? req.query.id;
+  if (!id) return ctx.error("id is required", 400);
+
+  const result = ctx.collection("items").delete(id);
+  return ctx.json(result);
+}}
+```
+
 ### Pattern 1: Atomic Multi-Table Transaction (`padi_functions/checkout.js`)
 ```js
 export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
@@ -1302,19 +1457,79 @@ export default function handler(req, ctx) {{
 }}
 ```
 
-### Pattern 2: Multi-Query Dashboard (`padi_functions/dashboard.js`)
+### Pattern 2: Multi-Query Dashboard Analytics (`padi_functions/dashboard.js`)
+Combine `ctx.db.queryOne` and `ctx.db.query` in a single endpoint to serve KPI cards, daily charts, top items, and recent transactions at once.
 ```js
-export const config = {{ methods: ["GET"], rule: '@request.auth.role = "admin"' }};
+export const config = {{
+  methods: ["GET"],
+  rule: '@request.auth.role = "admin"',
+  timeoutMs: 10000,
+  description: "Executive dashboard KPIs, daily chart, top items, and recent sales",
+}};
 
 /**
  * @param {{import('./padibase').PadiRequest}} req
  * @param {{import('./padibase').PadiContext}} ctx
  */
 export default function handler(req, ctx) {{
-  const summary = ctx.db.queryOne("SELECT COUNT(*) AS total_orders, COALESCE(SUM(total), 0) AS revenue FROM orders");
-  const chart = ctx.db.query("SELECT DATE(created_at) AS day, SUM(total) AS revenue FROM orders GROUP BY DATE(created_at) ORDER BY day DESC LIMIT 30");
-  const recent = ctx.db.query("SELECT * FROM orders ORDER BY id DESC LIMIT 10");
-  return ctx.json({{ summary, chart, recent }});
+  const startDate = req.query.start_date || "2000-01-01";
+  const endDate = req.query.end_date || "2099-12-31";
+
+  // 1. KPI summary cards
+  const kpi = ctx.db.queryOne(
+    `SELECT
+       COUNT(*) AS total_transactions,
+       COALESCE(SUM(grand_total), 0) AS total_revenue,
+       COALESCE(AVG(grand_total), 0) AS avg_order_value
+     FROM sales
+     WHERE DATE(sale_data) BETWEEN ? AND ?`,
+    [startDate, endDate]
+  );
+
+  const inventory = ctx.db.queryOne(
+    "SELECT COUNT(*) AS total_items, SUM(CASE WHEN stock <= 10 THEN 1 ELSE 0 END) AS low_stock_items FROM items"
+  );
+
+  // 2. Daily revenue trend chart (last 30 days)
+  const daily_chart = ctx.db.query(
+    `SELECT DATE(sale_data) AS day, COUNT(*) AS orders, COALESCE(SUM(grand_total), 0) AS revenue
+     FROM sales
+     WHERE DATE(sale_data) BETWEEN ? AND ?
+     GROUP BY DATE(sale_data)
+     ORDER BY day DESC
+     LIMIT 30`,
+    [startDate, endDate]
+  );
+
+  // 3. Top 5 best-selling items
+  const top_items = ctx.db.query(
+    `SELECT i.id, i.code, i.name, SUM(si.quantity) AS total_qty, COALESCE(SUM(si.sub_total), 0) AS total_sales
+     FROM sale_items si
+     INNER JOIN items i ON i.id = si.item_id
+     INNER JOIN sales s ON s.id = si.sale_id
+     WHERE DATE(s.sale_data) BETWEEN ? AND ?
+     GROUP BY i.id, i.code, i.name
+     ORDER BY total_qty DESC
+     LIMIT 5`,
+    [startDate, endDate]
+  );
+
+  // 4. Recent 10 sales with customer name
+  const recent_sales = ctx.db.query(
+    `SELECT s.id, s.invoice_number, s.sale_data, s.grand_total, s.payment_method, s.status, c.name AS customer_name
+     FROM sales s
+     LEFT JOIN customer c ON c.id = s.customer_id
+     ORDER BY s.sale_data DESC, s.id DESC
+     LIMIT 10`
+  );
+
+  return ctx.json({{
+    range: {{ startDate, endDate }},
+    kpi: {{ ...kpi, ...inventory }},
+    daily_chart,
+    top_items,
+    recent_sales,
+  }});
 }}
 ```
 
