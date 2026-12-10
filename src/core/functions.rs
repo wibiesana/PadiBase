@@ -1718,6 +1718,34 @@ export default function handler(req, ctx) {{
   return ctx.json({{ deleted: res.rowsAffected }});
 }}
 ```
+
+---
+
+## 5. Schema Migrations (`padiBase migrate` — Development Only)
+
+AI agents can create or update tables declaratively by writing JSON files in `./padi_migrations/*.json` (sorted alphabetically, e.g. `001_create_posts.json`) and running:
+```bash
+padiBase migrate
+```
+- **Strictly Development-Only:** Refuses to run unless `APP_ENV` is `development`, `dev`, or `local`.
+- **Auto-Syncs Everything:** Creates/updates the physical SQL table, registers metadata in `_collections`, records the migration in `_migrations`, and regenerates `AGENTS.md` & `padibase.d.ts`.
+- **Default Access Rules** (when omitted): `listRule: "public"`, `viewRule: "public"`, and `createRule`/`updateRule`/`deleteRule: "@request.auth.id != \"\""`.
+
+Example `./padi_migrations/001_create_posts.json`:
+```json
+{{
+  "name": "posts",
+  "type": "base",
+  "realtime": true,
+  "blameable": true,
+  "schema": [
+    {{ "name": "title", "type": "text", "required": true }},
+    {{ "name": "slug", "type": "text", "required": true, "unique": true }},
+    {{ "name": "is_published", "type": "bool" }},
+    {{ "name": "author_id", "type": "relation", "options": {{ "collectionId": "users" }} }}
+  ]
+}}
+```
 "#,
         roles_display = roles_display,
         tables_section = tables_section

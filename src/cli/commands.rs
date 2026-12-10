@@ -10,9 +10,13 @@ use crate::core::api_collection::{
     build_all_collections_with_custom_json, build_single_collection_json,
 };
 use crate::core::app::AppState;
-use crate::core::db::{get_collection_by_name_or_id, list_collections};
+use crate::core::db::{
+    create_or_update_collection_table, get_collection_by_name_or_id, list_collections,
+    save_collection_metadata, Val,
+};
 use crate::core::env::Env;
 use crate::core::functions::list_functions;
+use crate::core::schema::{generate_id, is_safe_identifier, is_system_schema_field, Collection};
 
 #[derive(Parser)]
 #[command(
@@ -65,6 +69,16 @@ pub enum Commands {
 
         /// Overwrite existing files without asking
         #[arg(short, long)]
+        force: bool,
+    },
+    /// Run local schema migrations from ./padi_migrations/*.json (development mode only)
+    Migrate {
+        /// Directory containing migration JSON files
+        #[arg(short, long, default_value = "./padi_migrations")]
+        path: PathBuf,
+
+        /// Re-apply already recorded migrations
+        #[arg(long)]
         force: bool,
     },
     /// Print padiBase version
@@ -282,6 +296,177 @@ pub async fn run_cli() -> Result<()> {
         Commands::Version => {
             println!("padiBase v{}", env!("CARGO_PKG_VERSION"));
         }
+        Commands::Migrate { path, force } => {
+            Env::load(".env");
+            if !Env::is_development() {
+                let current_env = Env::get_or("APP_ENV", "production");
+                anyhow::bail!(
+                    "Refusing to run 'padiBase migrate': migrations are strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to run migrations.",
+                    current_env
+                );
+            }
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            run_migrations_cli(&state, &path, force).await?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool) -> Result<()> {
+    if !migrations_dir.exists() {
+        fs::create_dir_all(migrations_dir)?;
+        println!(
+            "📁 Created migrations directory at {:?}. Add *.json schema files and re-run `padiBase migrate`.",
+            migrations_dir
+        );
+        return Ok(());
+    }
+
+    state
+        .db
+        .execute(
+            r#"
+            CREATE TABLE IF NOT EXISTS `_migrations` (
+                `name` VARCHAR(255) PRIMARY KEY,
+                `applied_at` VARCHAR(64) NOT NULL
+            );
+            "#,
+            &[],
+        )
+        .await?;
+
+    let mut files: Vec<PathBuf> = fs::read_dir(migrations_dir)?
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.eq_ignore_ascii_case("json"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    files.sort();
+
+    if files.is_empty() {
+        println!("ℹ No .json migration files found in {:?}.", migrations_dir);
+        return Ok(());
+    }
+
+    let mut applied_count = 0usize;
+    for file_path in files {
+        let fname = file_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown.json")
+            .to_string();
+
+        if !force {
+            let existing_mig = state
+                .db
+                .fetch_optional(
+                    "SELECT `name` FROM `_migrations` WHERE `name` = ?",
+                    &[Val::from(fname.clone())],
+                )
+                .await?;
+            if existing_mig.is_some() {
+                continue;
+            }
+        }
+
+        let raw = fs::read_to_string(&file_path)?;
+        let json_val: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| anyhow!("Invalid JSON in migration '{}': {}", fname, e))?;
+
+        let collections: Vec<Collection> = if json_val.is_array() {
+            serde_json::from_value(json_val)?
+        } else if let Some(arr) = json_val.get("collections") {
+            serde_json::from_value(arr.clone())?
+        } else {
+            vec![serde_json::from_value(json_val)?]
+        };
+
+        for mut col in collections {
+            col.name = col.name.trim().to_lowercase();
+            if col.name.is_empty() || col.name.len() > 64 || !is_safe_identifier(&col.name) {
+                anyhow::bail!(
+                    "Invalid collection name '{}' in migration '{}'.",
+                    col.name,
+                    fname
+                );
+            }
+            for f in &col.schema {
+                if f.name.len() > 64 || !is_safe_identifier(&f.name) {
+                    anyhow::bail!(
+                        "Invalid field name '{}' in collection '{}' (migration '{}').",
+                        f.name,
+                        col.name,
+                        fname
+                    );
+                }
+            }
+            col.schema.retain(|f| !is_system_schema_field(&f.name));
+
+            let now = chrono::Utc::now().to_rfc3339();
+            if let Some(existing_col) = get_collection_by_name_or_id(&state.db, &col.name).await? {
+                col.id = existing_col.id;
+                col.created = existing_col.created;
+                col.updated = now;
+            } else {
+                if col.id.is_empty() {
+                    col.id = generate_id();
+                }
+                col.created = now.clone();
+                col.updated = now;
+                if col.list_rule.is_none() {
+                    col.list_rule = Some("public".to_string());
+                }
+                if col.view_rule.is_none() {
+                    col.view_rule = Some("public".to_string());
+                }
+                if col.create_rule.is_none() {
+                    col.create_rule = Some("@request.auth.id != \"\"".to_string());
+                }
+                if col.update_rule.is_none() {
+                    col.update_rule = Some("@request.auth.id != \"\"".to_string());
+                }
+                if col.delete_rule.is_none() {
+                    col.delete_rule = Some("@request.auth.id != \"\"".to_string());
+                }
+            }
+
+            create_or_update_collection_table(&state.db, &col).await?;
+            save_collection_metadata(&state.db, &col).await?;
+            println!("  ✓ Synced table '{}'", col.name);
+        }
+
+        let now = chrono::Utc::now().to_rfc3339();
+        state
+            .db
+            .execute(
+                "DELETE FROM `_migrations` WHERE `name` = ?",
+                &[Val::from(fname.clone())],
+            )
+            .await?;
+        state
+            .db
+            .execute(
+                "INSERT INTO `_migrations` (`name`, `applied_at`) VALUES (?, ?)",
+                &[Val::from(fname.clone()), Val::from(now)],
+            )
+            .await?;
+        println!("✓ Applied migration: {}", fname);
+        applied_count += 1;
+    }
+
+    if applied_count > 0 {
+        if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+            tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
+        } else {
+            println!("🤖 Synced AI context (AGENTS.md & padibase.d.ts)");
+        }
+    } else {
+        println!("✓ All migrations are already up to date.");
     }
 
     Ok(())
