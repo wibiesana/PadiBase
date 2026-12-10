@@ -2790,8 +2790,8 @@ pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) 
                         .unwrap_or("id");
                     let on_delete = if field.required { "CASCADE" } else { "SET NULL" };
                     fk_constraints.push(format!(
-                        "FOREIGN KEY (`{}`) REFERENCES `{}`(`{}`) ON DELETE {}",
-                        field.name, tbl, target_pk, on_delete
+                        "CONSTRAINT `fk_{}_{}` FOREIGN KEY (`{}`) REFERENCES `{}`(`{}`) ON DELETE {}",
+                        col.name, field.name, field.name, tbl, target_pk, on_delete
                     ));
                 }
             }
