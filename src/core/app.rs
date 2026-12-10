@@ -26,7 +26,10 @@ impl AppState {
         db_url: Option<&str>,
     ) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
-        let storage_dir = data_dir.join("storage");
+        let storage_dir = super::env::Env::get("STORAGE_DIR")
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data_dir.join("storage"));
         if !storage_dir.exists() {
             std::fs::create_dir_all(&storage_dir)?;
         }

@@ -37,6 +37,7 @@ pub struct SchemaCache {
     pub collections: RwLock<HashMap<String, Collection>>,
     pub collections_list: RwLock<Option<Vec<Collection>>>,
     pub last_health_ok_ms: AtomicU64,
+    pub last_cleared_ms: AtomicU64,
     pub settings: RwLock<Option<serde_json::Value>>,
 }
 
@@ -374,6 +375,29 @@ impl DbPool {
     }
 
     #[inline]
+    pub fn maybe_expire_cache(&self) {
+        let ttl_ms = Env::schema_cache_ttl_ms();
+        if ttl_ms == 0 {
+            return;
+        }
+        let now = monotonic_ms();
+        let last = self.cache.last_cleared_ms.load(Ordering::Relaxed);
+        if last == 0 {
+            let _ = self.cache.last_cleared_ms.compare_exchange(0, now, Ordering::AcqRel, Ordering::Relaxed);
+            return;
+        }
+        if now.saturating_sub(last) >= ttl_ms
+            && self
+                .cache
+                .last_cleared_ms
+                .compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            self.clear_all_schema_cache();
+        }
+    }
+
+    #[inline]
     pub fn clear_all_schema_cache(&self) {
         if let Ok(mut cache) = self.cache.table_metadata.write() {
             cache.clear();
@@ -388,6 +412,7 @@ impl DbPool {
             *list_cache = None;
         }
         self.cache.last_health_ok_ms.store(0, Ordering::Release);
+        self.cache.last_cleared_ms.store(monotonic_ms(), Ordering::Release);
         if let Ok(mut cache) = self.cache.settings.write() {
             *cache = None;
         }
@@ -395,6 +420,7 @@ impl DbPool {
 
     #[inline]
     pub fn get_cached_collection(&self, name_or_id: &str) -> Option<Collection> {
+        self.maybe_expire_cache();
         let cache = self.cache.collections.read().ok()?;
         cache.get(name_or_id).cloned()
     }
@@ -412,6 +438,7 @@ impl DbPool {
 
     #[inline]
     pub fn get_cached_metadata(&self, table_name: &str) -> Option<TableMetadata> {
+        self.maybe_expire_cache();
         let cache = self.cache.table_metadata.read().ok()?;
         cache.get(table_name).cloned()
     }
@@ -425,6 +452,7 @@ impl DbPool {
 
     #[inline]
     pub fn get_cached_relations(&self, table_name: &str) -> Option<Vec<DetectedRelation>> {
+        self.maybe_expire_cache();
         let cache = self.cache.relations.read().ok()?;
         cache.get(table_name).cloned()
     }
@@ -438,6 +466,7 @@ impl DbPool {
 
     #[inline]
     pub fn get_cached_settings(&self) -> Option<serde_json::Value> {
+        self.maybe_expire_cache();
         let cache = self.cache.settings.read().ok()?;
         cache.clone()
     }
@@ -1708,6 +1737,7 @@ pub async fn get_collection_by_name_or_id(
 }
 
 pub async fn list_collections(pool: &DbPool) -> Result<Vec<Collection>> {
+    pool.maybe_expire_cache();
     if let Ok(list_guard) = pool.cache.collections_list.read() {
         if let Some(ref cached_list) = *list_guard {
             return Ok(cached_list.clone());

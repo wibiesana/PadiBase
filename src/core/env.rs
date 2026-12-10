@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +92,7 @@ static FAST_RATE_LIMIT_PER_MINUTE: AtomicU32 = AtomicU32::new(0);
 static FAST_RESPONSE_FORMAT: AtomicU8 = AtomicU8::new(ResponseFormat::Full as u8);
 static FAST_TRUST_PROXY: AtomicBool = AtomicBool::new(false);
 static FAST_AUTH_RATE_LIMIT: AtomicU32 = AtomicU32::new(60);
+static FAST_SCHEMA_CACHE_TTL_MS: AtomicU64 = AtomicU64::new(0);
 
 fn parse_bool_str(v: &str) -> bool {
     let s = v.trim();
@@ -133,6 +134,9 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
     let auth_rate_limit = map_get_non_empty(cache, "AUTH_RATE_LIMIT_PER_MINUTE")
         .and_then(|v| v.trim().parse::<u32>().ok())
         .unwrap_or(60);
+    let schema_cache_ttl_secs = map_get_non_empty(cache, "SCHEMA_CACHE_TTL_SECS")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0);
 
     let resp_fmt = match map_get_non_empty(cache, "RESPONSE_FORMAT") {
         Some(f) if f.trim().eq_ignore_ascii_case("simple") => ResponseFormat::Simple,
@@ -149,6 +153,7 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
     FAST_RESPONSE_FORMAT.store(resp_fmt as u8, Ordering::Release);
     FAST_TRUST_PROXY.store(trust_proxy, Ordering::Release);
     FAST_AUTH_RATE_LIMIT.store(auth_rate_limit, Ordering::Release);
+    FAST_SCHEMA_CACHE_TTL_MS.store(schema_cache_ttl_secs.saturating_mul(1000), Ordering::Release);
 
     let app_name = map_get_non_empty(cache, "APP_NAME")
         .unwrap_or("PadiBase Studio")
@@ -351,6 +356,12 @@ impl Env {
         FAST_IS_DEBUG.load(Ordering::Relaxed)
     }
 
+    /// Lock-free O(1) read: Metadata/settings RAM cache TTL in milliseconds (`0` = never expire).
+    #[inline]
+    pub fn schema_cache_ttl_ms() -> u64 {
+        FAST_SCHEMA_CACHE_TTL_MS.load(Ordering::Relaxed)
+    }
+
     /// Lock-free O(1) check: True when `AUTO_LOAD_RELATIONS=true`.
     #[inline]
     pub fn auto_load_relations() -> bool {
@@ -530,6 +541,21 @@ ADMIN_UI_ENABLED=true
 # ADMIN_ALLOWED_IPS: Comma-separated IPs allowed to access /_padibase, /dashboard, and admin APIs
 #   Supports `localhost`, IPv4, IPv6 (e.g. 127.0.0.1,::1,192.168.1.10). Leave commented or `*` to allow all IPs.
 # ADMIN_ALLOWED_IPS=127.0.0.1,::1
+
+# ============================================================================
+# Multi-Node & Horizontal Scaling (Optional)
+# ============================================================================
+# REALTIME_REDIS_URL: Enable cross-node Realtime SSE via Redis Pub/Sub (leave empty for single-node in-memory)
+# REALTIME_REDIS_URL=redis://127.0.0.1:6379
+REALTIME_REDIS_CHANNEL=padibase:realtime
+# STORAGE_DIR: Custom shared storage path (e.g. NFS/EFS mount). Defaults to <data_dir>/storage
+# STORAGE_DIR=/mnt/nfs/padibase_storage
+# CRON_ENABLED: Set to false on worker nodes if a dedicated node or external scheduler runs cron jobs
+CRON_ENABLED=true
+# CRON_DISTRIBUTED_LOCK: Atomic DB lock in `_cron_locks` so only 1 node executes each scheduled job per minute
+CRON_DISTRIBUTED_LOCK=true
+# SCHEMA_CACHE_TTL_SECS: Refresh `_collections` & `_params` RAM cache every N seconds (0 = never expire)
+SCHEMA_CACHE_TTL_SECS=0
 
 # ============================================================================
 # SMTP & Outgoing Email Configuration (PadiBase Standard)

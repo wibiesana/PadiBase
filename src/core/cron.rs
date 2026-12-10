@@ -616,11 +616,76 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
 // ================= BACKGROUND SCHEDULER =================
 
 static LAST_RUN_MINUTE: AtomicI64 = AtomicI64::new(-1);
+static CRON_LOCK_TABLE_READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
+fn is_env_truthy(key: &str, default_val: bool) -> bool {
+    match Env::get(key) {
+        Some(v) => {
+            let s = v.trim().to_ascii_lowercase();
+            if s.is_empty() {
+                default_val
+            } else {
+                matches!(s.as_str(), "true" | "1" | "yes" | "on")
+            }
+        }
+        None => default_val,
+    }
+}
+
+async fn try_acquire_cron_lock(pool: &DbPool, job_id: &str, minute_bucket: i64) -> bool {
+    let _ = CRON_LOCK_TABLE_READY
+        .get_or_init(|| async {
+            let _ = pool
+                .execute(
+                    r#"
+                    CREATE TABLE IF NOT EXISTS `_cron_locks` (
+                        `lock_key` VARCHAR(255) PRIMARY KEY,
+                        `locked_at` VARCHAR(64) NOT NULL
+                    );
+                    "#,
+                    &[],
+                )
+                .await;
+        })
+        .await;
+
+    let lock_key = format!("{}:{}", job_id, minute_bucket);
+    let now_str = Utc::now().to_rfc3339();
+    if pool
+        .execute(
+            "INSERT INTO `_cron_locks` (`lock_key`, `locked_at`) VALUES (?, ?)",
+            &[Val::from(lock_key), Val::from(now_str)],
+        )
+        .await
+        .is_err()
+    {
+        return false;
+    }
+
+    // Best-effort prune of locks older than 24 hours
+    let cutoff = (Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
+    let _ = pool
+        .execute(
+            "DELETE FROM `_cron_locks` WHERE `locked_at` < ?",
+            &[Val::from(cutoff)],
+        )
+        .await;
+    true
+}
 
 /// Start the background cron scheduler loop.
 pub fn start_cron_scheduler(pool: DbPool) {
+    if !is_env_truthy("CRON_ENABLED", true) {
+        info!("Cron scheduler disabled (CRON_ENABLED=false).");
+        return;
+    }
+
+    let use_dist_lock = is_env_truthy("CRON_DISTRIBUTED_LOCK", true);
     tokio::spawn(async move {
-        info!("Starting PadiBase Cron background scheduler...");
+        info!(
+            "Starting PadiBase Cron background scheduler (distributed_lock={})...",
+            use_dist_lock
+        );
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
 
         loop {
@@ -650,6 +715,11 @@ pub fn start_cron_scheduler(pool: DbPool) {
                         let j_name = job.name.clone();
 
                         tokio::spawn(async move {
+                            if use_dist_lock
+                                && !try_acquire_cron_lock(&pool_clone, &j_id, current_minute).await
+                            {
+                                return;
+                            }
                             info!("Cron scheduler: Running job '{}' (ID: {})", j_name, j_id);
                             match execute_cron_job(&pool_clone, &j_id).await {
                                 Ok(res) => {
