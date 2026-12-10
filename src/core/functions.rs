@@ -1209,10 +1209,10 @@ export default function handler(req, ctx) {{
 
 ### Runtime Notes
 - **Active Record (`ctx.collection(name)`)** is the recommended way for CRUD: it uses PadiBase's native record engine (auto IDs, schema defaults, timestamps, relations), returns the **exact same JSON shape as PadiBase's built-in REST API** (`PaginatedRecords` / full `Record`), and **automatically broadcasts Realtime SSE events** when `realtime` is enabled on the collection (mutations inside `ctx.db.transaction(...)` broadcast only after commit).
-- **Route Overrides (`config.route`)**: set `route: "/api/collections/orders/records"` or `route: "/api/orders/:id"` to handle custom URLs or override built-in REST routes; matched path segments are available in `req.params`.
+- **Route Overrides (`config.route`)**: set `route: "/api/collections/sales/records"` or `route: "/api/sales/:id"` to handle custom URLs or override built-in REST routes; matched path segments are available in `req.params`.
 - **Paginated SQL (`ctx.db.paginate(sql, params, {{ page, perPage }})`)**: automatically strips any trailing `LIMIT`/`OFFSET`, counts `totalItems`/`totalPages`, and returns `{{ page, perPage, totalItems, totalPages, items }}`.
 - `ctx.db.*`, `ctx.collection(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
-- Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM orders WHERE user_id = ?", [ctx.auth.id])`).
+- Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM sales WHERE customer_id = ?", [req.query.customer_id])`).
 - Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => {{ ... }})` automatically rolls back the entire transaction (both raw SQL and `tx.collection(...)`) and discards queued realtime events.
 
 ---
@@ -1236,8 +1236,8 @@ export default function handler(req, ctx) {{
       return item || ctx.error("Customer not found", 404);
     }}
     return customers
-      .where(req.query.status ? `status = '${{req.query.status}}'` : "")
-      .sort("-created_at")
+      .where(req.query.q ? `name LIKE '%${{req.query.q}}%'` : "")
+      .sort("-id")
       .page(req.query.page || 1)
       .perPage(req.query.perPage || 30)
       .list();
@@ -1331,9 +1331,10 @@ export default function handler(req, ctx) {{
 }}
 ```
 
-### Pattern 0C: Separate Single-Purpose Endpoints (`GET`, `CREATE`, `UPDATE`, `DELETE`)
+### Pattern 0C: Separate Single-Purpose Endpoints (`GET`, `CREATE`, `UPDATE`, `DELETE`) — Active Record & Raw SQL
 
-#### 1. GET List & Detail (`padi_functions/items_get.js`)
+#### 1. GET List & Detail
+**Active Record (`padi_functions/items_get_ar.js`)**
 ```js
 export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
 
@@ -1356,7 +1357,35 @@ export default function handler(req, ctx) {{
 }}
 ```
 
-#### 2. CREATE (`padi_functions/items_create.js`)
+**Raw SQL (`padi_functions/items_get_sql.js`)**
+```js
+export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  if (req.query.id) {{
+    const row = ctx.db.queryOne(
+      "SELECT id, code, name, stock, buy_price, sell_price FROM items WHERE id = ?",
+      [req.query.id]
+    );
+    return row ? ctx.json(row) : ctx.error("Item not found", 404);
+  }}
+  const q = (req.query.q || "").trim();
+  const whereSql = q ? "WHERE name LIKE ? OR code LIKE ?" : "";
+  const params = q ? [`%${{q}}%`, `%${{q}}%`] : [];
+  return ctx.db.paginate(
+    `SELECT id, code, name, stock, buy_price, sell_price FROM items ${{whereSql}} ORDER BY name ASC`,
+    params,
+    {{ page: Number(req.query.page || 1), perPage: Number(req.query.perPage || 20) }}
+  );
+}}
+```
+
+#### 2. CREATE (`POST`)
+**Active Record (`padi_functions/items_create_ar.js`)**
 ```js
 export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
 
@@ -1379,7 +1408,30 @@ export default function handler(req, ctx) {{
 }}
 ```
 
-#### 3. UPDATE (`padi_functions/items_update.js`)
+**Raw SQL (`padi_functions/items_create_sql.js`)**
+```js
+export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const {{ code, name, stock = 0, buy_price = 0, sell_price = 0 }} = req.body || {{}};
+  if (!code || !name) return ctx.error("code and name are required", 400);
+
+  const id = ctx.crypto.uuid().replace(/-/g, "").slice(0, 15);
+  ctx.db.execute(
+    "INSERT INTO items (id, code, name, stock, buy_price, sell_price) VALUES (?, ?, ?, ?, ?, ?)",
+    [id, code, name, Number(stock), Number(buy_price), Number(sell_price)]
+  );
+  const created = ctx.db.queryOne("SELECT * FROM items WHERE id = ?", [id]);
+  return ctx.json(created, 201);
+}}
+```
+
+#### 3. UPDATE (`PATCH` / `PUT`)
+**Active Record (`padi_functions/items_update_ar.js`)**
 ```js
 export const config = {{ methods: ["PATCH", "PUT"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
 
@@ -1396,7 +1448,30 @@ export default function handler(req, ctx) {{
 }}
 ```
 
-#### 4. DELETE (`padi_functions/items_delete.js`)
+**Raw SQL (`padi_functions/items_update_sql.js`)**
+```js
+export const config = {{ methods: ["PATCH", "PUT"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const id = req.params.id ?? req.body?.id ?? req.query.id;
+  if (!id) return ctx.error("id is required", 400);
+
+  const {{ name, stock, sell_price }} = req.body || {{}};
+  const res = ctx.db.execute(
+    "UPDATE items SET name = COALESCE(?, name), stock = COALESCE(?, stock), sell_price = COALESCE(?, sell_price) WHERE id = ?",
+    [name ?? null, stock ?? null, sell_price ?? null, id]
+  );
+  if (res.rowsAffected === 0) return ctx.error("Item not found", 404);
+  return ctx.json(ctx.db.queryOne("SELECT * FROM items WHERE id = ?", [id]));
+}}
+```
+
+#### 4. DELETE
+**Active Record (`padi_functions/items_delete_ar.js`)**
 ```js
 export const config = {{ methods: ["DELETE"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
 
@@ -1413,6 +1488,24 @@ export default function handler(req, ctx) {{
 }}
 ```
 
+**Raw SQL (`padi_functions/items_delete_sql.js`)**
+```js
+export const config = {{ methods: ["DELETE"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
+
+/**
+ * @param {{import('./padibase').PadiRequest}} req
+ * @param {{import('./padibase').PadiContext}} ctx
+ */
+export default function handler(req, ctx) {{
+  const id = req.params.id ?? req.body?.id ?? req.query.id;
+  if (!id) return ctx.error("id is required", 400);
+
+  const res = ctx.db.execute("DELETE FROM items WHERE id = ?", [id]);
+  if (res.rowsAffected === 0) return ctx.error("Item not found", 404);
+  return ctx.json({{ deleted: true, id }});
+}}
+```
+
 ### Pattern 1: Atomic Multi-Table Transaction (`padi_functions/checkout.js`)
 ```js
 export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', timeoutMs: 10000 }};
@@ -1422,38 +1515,52 @@ export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', time
  * @param {{import('./padibase').PadiContext}} ctx
  */
 export default function handler(req, ctx) {{
-  const {{ items }} = req.body || {{}};
+  const {{ customer_id, invoice_number, payment_method = "cash", items = [] }} = req.body || {{}};
   if (!Array.isArray(items) || items.length === 0) {{
     return ctx.error("Cart items are required", 400);
   }}
 
-  const order = ctx.db.transaction((tx) => {{
-    let total = 0;
-    for (const item of items) {{
-      const prod = tx.queryOne("SELECT id, price, stock FROM products WHERE id = ?", [item.product_id]);
-      if (!prod || prod.stock < item.qty) {{
-        throw new Error(`Insufficient stock for product #${{item.product_id}}`);
+  const sale = ctx.db.transaction((tx) => {{
+    let subTotal = 0;
+    const lineItems = [];
+
+    for (const row of items) {{
+      const item = tx.queryOne("SELECT id, name, stock, sell_price FROM items WHERE id = ?", [row.item_id]);
+      if (!item || item.stock < row.quantity) {{
+        throw new Error(`Insufficient stock for item #${{row.item_id}}`);
       }}
-      total += prod.price * item.qty;
+      const lineSub = (item.sell_price * row.quantity) - Number(row.discount || 0);
+      subTotal += lineSub;
+      lineItems.push({{ ...row, unit_price: item.sell_price, discount: Number(row.discount || 0), sub_total: lineSub }});
     }}
 
-    const res = tx.execute(
-      "INSERT INTO orders (user_id, total, status) VALUES (?, ?, 'pending')",
-      [ctx.auth.id, total]
-    );
-    const orderId = res.lastInsertId;
+    const primary = tx.collection("sales").create({{
+      invoice_number: invoice_number || `INV-${{Date.now()}}`,
+      sale_data: new Date().toISOString().slice(0, 10),
+      sub_total: subTotal,
+      discount_amount: 0,
+      tax_amount: 0,
+      grand_total: subTotal,
+      payment_method,
+      status: "paid",
+      customer_id: customer_id || null,
+    }});
 
-    for (const item of items) {{
-      tx.execute(
-        "INSERT INTO order_items (order_id, product_id, qty) VALUES (?, ?, ?)",
-        [orderId, item.product_id, item.qty]
-      );
-      tx.execute("UPDATE products SET stock = stock - ? WHERE id = ?", [item.qty, item.product_id]);
+    for (const line of lineItems) {{
+      tx.collection("sale_items").create({{
+        sale_id: primary.id,
+        item_id: line.item_id,
+        quantity: line.quantity,
+        unit_price: line.unit_price,
+        discount: line.discount,
+        sub_total: line.sub_total,
+      }});
+      tx.execute("UPDATE items SET stock = stock - ? WHERE id = ?", [line.quantity, line.item_id]);
     }}
-    return {{ orderId, total }};
+    return primary;
   }});
 
-  return ctx.json(order, 201);
+  return ctx.json(sale, 201);
 }}
 ```
 
@@ -1533,7 +1640,7 @@ export default function handler(req, ctx) {{
 }}
 ```
 
-### Pattern 3: Paginated Search & Filter (`padi_functions/search_orders.js`)
+### Pattern 3: Paginated Search & Filter (`padi_functions/search_sales.js`)
 ```js
 export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""' }};
 
@@ -1543,15 +1650,14 @@ export const config = {{ methods: ["GET"], rule: '@request.auth.id != ""' }};
  */
 export default function handler(req, ctx) {{
   const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 20)));
-  const offset = (page - 1) * limit;
-  const status = req.query.status || "pending";
+  const perPage = Math.min(100, Math.max(1, Number(req.query.perPage || 20)));
+  const status = req.query.status || "paid";
 
-  const items = ctx.db.query(
-    "SELECT * FROM orders WHERE user_id = ? AND status = ? ORDER BY id DESC LIMIT ? OFFSET ?",
-    [ctx.auth.id, status, limit, offset]
+  return ctx.db.paginate(
+    "SELECT id, invoice_number, sale_data, grand_total, payment_method, status, customer_id FROM sales WHERE status = ? ORDER BY sale_data DESC, id DESC",
+    [status],
+    {{ page, perPage }}
   );
-  return ctx.json({{ page, limit, items }});
 }}
 ```
 
@@ -1564,10 +1670,10 @@ export const config = {{ methods: ["POST"], rule: '@request.auth.id != ""', time
  * @param {{import('./padibase').PadiContext}} ctx
  */
 export default function handler(req, ctx) {{
-  const {{ order_id, amount }} = req.body || {{}};
+  const {{ sale_id, amount }} = req.body || {{}};
   const resp = ctx.http.post("https://api.payment.example/charge", {{
     headers: {{ Authorization: `Bearer ${{ctx.env("PAYMENT_SECRET_KEY")}}` }},
-    body: {{ order_id, amount, customer_email: ctx.auth.email }},
+    body: {{ sale_id, amount, customer_email: ctx.auth.email }},
   }});
 
   if (!resp.ok) {{
@@ -1592,7 +1698,7 @@ export default function handler(req, ctx) {{
   if (signature !== expected) {{
     return ctx.error("Invalid signature", 401);
   }}
-  ctx.db.execute("UPDATE orders SET status = 'paid' WHERE id = ?", [req.body?.order_id]);
+  ctx.db.execute("UPDATE sales SET status = 'paid' WHERE id = ?", [req.body?.sale_id]);
   return ctx.json({{ received: true }});
 }}
 ```
@@ -1607,8 +1713,8 @@ export const config = {{ methods: ["POST"], rule: "admin" }};
  * @param {{import('./padibase').PadiContext}} ctx
  */
 export default function handler(req, ctx) {{
-  const res = ctx.db.execute("DELETE FROM logs WHERE created_at < datetime('now', '-30 days')", []);
-  ctx.log("Cleaned old logs:", res.rowsAffected);
+  const res = ctx.db.execute("DELETE FROM sales WHERE status = 'draft' AND sale_data < date('now', '-30 days')", []);
+  ctx.log("Cleaned old draft sales:", res.rowsAffected);
   return ctx.json({{ deleted: res.rowsAffected }});
 }}
 ```
