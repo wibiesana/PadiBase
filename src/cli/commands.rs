@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
 use std::fs;
+use std::io::{self, IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use tracing::info;
@@ -14,7 +15,7 @@ use crate::core::db::{
     create_or_update_collection_table, get_collection_by_name_or_id, is_system_schema_field,
     list_collections, save_collection_metadata, Val,
 };
-use crate::core::env::Env;
+use crate::core::env::{Env, InitDbDriver, InitEnvConfig};
 use crate::core::functions::list_functions;
 use crate::core::schema::{generate_id, is_safe_identifier, Collection};
 
@@ -41,6 +42,12 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// Interactive setup wizard to configure .env, database connection, and admin account
+    Init {
+        /// Overwrite existing .env file without asking
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Start the padiBase web server
     Serve {
         /// The network interface and port to bind to (defaults to APP_HOST:APP_PORT from .env or 127.0.0.1:8085)
@@ -199,17 +206,57 @@ pub async fn run_cli() -> Result<()> {
     let db_url = cli.db_url;
 
     match cli.command.unwrap_or(Commands::Serve { http: None }) {
-        Commands::Serve { http } => {
-            match Env::ensure_default_file(".env") {
-                Ok(true) => {
-                    info!("📝 Created default .env configuration file.");
+        Commands::Init { force } => {
+            let created = run_init_wizard(&data_dir, force)?;
+            if created {
+                Env::load_with(".env", true);
+                if io::stdin().is_terminal()
+                    && prompt_yes_no("Test database connection and initialize system tables now?", true)?
+                {
+                    match AppState::new_with_db_url(&data_dir, db_url.as_deref()).await {
+                        Ok(state) => {
+                            println!(
+                                "\x1b[32m✓ Connected to {} database and initialized system tables.\x1b[0m",
+                                state.db.driver_name().to_uppercase()
+                            );
+                            if !state.has_admins().await.unwrap_or(true) {
+                                prompt_create_first_admin(&state).await?;
+                            }
+                        }
+                        Err(e) => {
+                            println!("\x1b[31m✗ Could not connect to database: {}\x1b[0m", e);
+                            println!(
+                                "\x1b[33m💡 Verify your database server/credentials in .env or re-run 'padiBase init --force'.\x1b[0m"
+                            );
+                        }
+                    }
                 }
-                Ok(false) => {}
-                Err(err) => {
-                    tracing::warn!("⚠️  Could not auto-create .env file: {}", err);
+                println!("\n\x1b[32m🎉 Initialization complete! Run 'padiBase serve' to start the server.\x1b[0m");
+            }
+        }
+        Commands::Serve { http } => {
+            let env_path = Path::new(".env");
+            let mut ran_first_time_init = false;
+            if !env_path.exists() {
+                if db_url.is_none() && io::stdin().is_terminal() {
+                    ran_first_time_init = run_init_wizard(&data_dir, false)?;
+                } else {
+                    match Env::ensure_default_file(env_path) {
+                        Ok(true) => {
+                            info!("📝 Created default .env configuration file.");
+                        }
+                        Ok(false) => {}
+                        Err(err) => {
+                            tracing::warn!("⚠️  Could not auto-create .env file: {}", err);
+                        }
+                    }
                 }
             }
-            Env::load(".env");
+            if ran_first_time_init {
+                Env::load_with(".env", true);
+            } else {
+                Env::load(".env");
+            }
 
             if Env::is_production() && crate::core::auth::jwt_secret_is_weak() {
                 anyhow::bail!(
@@ -234,6 +281,9 @@ pub async fn run_cli() -> Result<()> {
             }
 
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            if ran_first_time_init && io::stdin().is_terminal() && !state.has_admins().await.unwrap_or(true) {
+                prompt_create_first_admin(&state).await?;
+            }
             if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
                 tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
             }
@@ -568,5 +618,158 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
         println!("✓ All migrations are already up to date.");
     }
 
+    Ok(())
+}
+
+fn prompt_line(label: &str, default: Option<&str>) -> Result<String> {
+    match default {
+        Some(d) if !d.is_empty() => print!("{} [{}]: ", label, d),
+        Some(_) => print!("{} [empty]: ", label),
+        None => print!("{}: ", label),
+    }
+    io::stdout().flush()?;
+
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        Ok(default.unwrap_or("").to_string())
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+fn prompt_yes_no(label: &str, default_yes: bool) -> Result<bool> {
+    let hint = if default_yes { "Y/n" } else { "y/N" };
+    loop {
+        print!("{} ({}): ", label, hint);
+        io::stdout().flush()?;
+
+        let mut input = String::new();
+        io::stdin().read_line(&mut input)?;
+        let trimmed = input.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return Ok(default_yes);
+        }
+        match trimmed.as_str() {
+            "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => println!("  Please enter 'y' or 'n'."),
+        }
+    }
+}
+
+fn prompt_db_driver() -> Result<InitDbDriver> {
+    println!("\nSelect Database Driver:");
+    println!("  [1] SQLite (Default - local file, zero setup)");
+    println!("  [2] MySQL");
+    println!("  [3] MariaDB");
+    println!("  [4] PostgreSQL");
+
+    loop {
+        let choice = prompt_line("Choose database [1-4]", Some("1"))?;
+        match choice.to_ascii_lowercase().as_str() {
+            "1" | "sqlite" => return Ok(InitDbDriver::Sqlite),
+            "2" | "mysql" => return Ok(InitDbDriver::MySql),
+            "3" | "mariadb" => return Ok(InitDbDriver::MariaDb),
+            "4" | "postgres" | "postgresql" | "pgsql" => return Ok(InitDbDriver::Postgres),
+            _ => println!("  Invalid choice '{}'. Enter 1, 2, 3, or 4.", choice),
+        }
+    }
+}
+
+fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
+    let env_path = Path::new(".env");
+
+    println!("\n\x1b[32m🌾 PadiBase Initialization Wizard (padi init)\x1b[0m");
+    println!("{}", "=".repeat(60));
+
+    if env_path.exists() && !force {
+        if !io::stdin().is_terminal() {
+            println!("ℹ .env already exists. Use --force to overwrite.");
+            return Ok(false);
+        }
+        if !prompt_yes_no(".env already exists. Overwrite it?", false)? {
+            println!("Initialization cancelled. Existing .env was kept.");
+            return Ok(false);
+        }
+    } else if !env_path.exists() {
+        println!("No .env configuration found. Let's configure your environment!\n");
+    }
+
+    let app_name = prompt_line("App Name", Some("PadiBase Studio"))?;
+    let app_env = loop {
+        let val = prompt_line("App Environment (development/production)", Some("development"))?;
+        let lower = val.to_ascii_lowercase();
+        if matches!(lower.as_str(), "development" | "dev" | "local" | "production" | "prod") {
+            break lower;
+        }
+        println!("  Please enter 'development' or 'production'.");
+    };
+    let app_debug = !matches!(app_env.as_str(), "production" | "prod");
+    let app_host = prompt_line("Server Host", Some("127.0.0.1"))?;
+    let app_port = prompt_line("Server Port", Some("8085"))?;
+
+    let db_driver = prompt_db_driver()?;
+
+    let mut cfg = InitEnvConfig {
+        app_name,
+        app_env,
+        app_debug,
+        app_host,
+        app_port,
+        db_driver,
+        ..InitEnvConfig::default()
+    };
+
+    match db_driver {
+        InitDbDriver::Sqlite => {
+            let default_db = data_dir.join("data.db").to_string_lossy().replace('\\', "/");
+            cfg.db_database = prompt_line("SQLite Database Path", Some(&default_db))?;
+        }
+        InitDbDriver::MySql | InitDbDriver::MariaDb => {
+            cfg.db_host = prompt_line("Database Host", Some("127.0.0.1"))?;
+            cfg.db_port = prompt_line("Database Port", Some("3306"))?;
+            cfg.db_database = prompt_line("Database Name", Some("db_padi"))?;
+            cfg.db_username = prompt_line("Database Username", Some("root"))?;
+            cfg.db_password = prompt_line("Database Password", Some(""))?;
+        }
+        InitDbDriver::Postgres => {
+            cfg.db_host = prompt_line("Database Host", Some("127.0.0.1"))?;
+            cfg.db_port = prompt_line("Database Port", Some("5432"))?;
+            cfg.db_database = prompt_line("Database Name", Some("db_padi"))?;
+            cfg.db_username = prompt_line("Database Username", Some("postgres"))?;
+            cfg.db_password = prompt_line("Database Password", Some("postgres"))?;
+        }
+    }
+
+    Env::write_configured_file(env_path, &cfg, true)?;
+    println!("\n\x1b[32m✓ Created .env configuration file.\x1b[0m");
+    Ok(true)
+}
+
+async fn prompt_create_first_admin(state: &AppState) -> Result<()> {
+    if !prompt_yes_no("\nNo admin account found. Create a Super Admin account now?", true)? {
+        return Ok(());
+    }
+
+    let email = loop {
+        let val = prompt_line("Admin Email", Some("admin@padibase.local"))?;
+        if val.contains('@') && !val.trim().is_empty() {
+            break val;
+        }
+        println!("  Please enter a valid email address.");
+    };
+
+    let password = loop {
+        let val = prompt_line("Admin Password (min 8 chars)", None)?;
+        if val.len() >= 8 {
+            break val;
+        }
+        println!("  Password must be at least 8 characters.");
+    };
+
+    state.create_admin(&email, &password).await?;
+    println!("\x1b[32m✓ Super Admin account '{}' created successfully.\x1b[0m", email);
     Ok(())
 }

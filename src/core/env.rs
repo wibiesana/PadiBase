@@ -194,6 +194,62 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
     };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitDbDriver {
+    Sqlite,
+    MySql,
+    MariaDb,
+    Postgres,
+}
+
+#[derive(Clone, Debug)]
+pub struct InitEnvConfig {
+    pub app_name: String,
+    pub app_env: String,
+    pub app_debug: bool,
+    pub app_host: String,
+    pub app_port: String,
+    pub db_driver: InitDbDriver,
+    pub db_host: String,
+    pub db_port: String,
+    pub db_database: String,
+    pub db_username: String,
+    pub db_password: String,
+}
+
+impl Default for InitEnvConfig {
+    fn default() -> Self {
+        Self {
+            app_name: "PadiBase Studio".to_string(),
+            app_env: "development".to_string(),
+            app_debug: true,
+            app_host: "127.0.0.1".to_string(),
+            app_port: "8085".to_string(),
+            db_driver: InitDbDriver::Sqlite,
+            db_host: "127.0.0.1".to_string(),
+            db_port: "3306".to_string(),
+            db_database: "padi_data/data.db".to_string(),
+            db_username: "root".to_string(),
+            db_password: String::new(),
+        }
+    }
+}
+
+fn format_env_value(val: &str) -> String {
+    if val.is_empty() {
+        return String::new();
+    }
+    if val.contains(' ') || val.contains('#') || val.contains('\'') || val.contains('$') {
+        if !val.contains('"') {
+            return format!("\"{}\"", val);
+        }
+        if !val.contains('\'') {
+            return format!("'{}'", val);
+        }
+    }
+    val.to_string()
+}
+
 pub struct Env;
 
 impl Env {
@@ -429,8 +485,19 @@ impl Env {
     ///
     /// Returns `Ok(true)` if a new file was created, or `Ok(false)` if it already existed.
     pub fn ensure_default_file(path: impl AsRef<Path>) -> std::io::Result<bool> {
+        Self::write_configured_file(path, &InitEnvConfig::default(), false)
+    }
+
+    /// Write a `.env` file from an [`InitEnvConfig`] with a random 64-character `JWT_SECRET`.
+    ///
+    /// When `overwrite` is `false` and `path` already exists, returns `Ok(false)` without modifying it.
+    pub fn write_configured_file(
+        path: impl AsRef<Path>,
+        cfg: &InitEnvConfig,
+        overwrite: bool,
+    ) -> std::io::Result<bool> {
         let path = path.as_ref();
-        if path.exists() {
+        if !overwrite && path.exists() {
             return Ok(false);
         }
 
@@ -440,64 +507,181 @@ impl Env {
             uuid::Uuid::new_v4().simple()
         );
 
+        let app_name = if cfg.app_name.trim().is_empty() {
+            "PadiBase Studio"
+        } else {
+            cfg.app_name.trim()
+        };
+        let app_env = if cfg.app_env.trim().is_empty() {
+            "development"
+        } else {
+            cfg.app_env.trim()
+        };
+        let app_host = if cfg.app_host.trim().is_empty() {
+            "127.0.0.1"
+        } else {
+            cfg.app_host.trim()
+        };
+        let app_port = if cfg.app_port.trim().is_empty() {
+            "8085"
+        } else {
+            cfg.app_port.trim()
+        };
+
+        let sqlite_block = if cfg.db_driver == InitDbDriver::Sqlite {
+            let db_path = if cfg.db_database.trim().is_empty() {
+                "padi_data/data.db"
+            } else {
+                cfg.db_database.trim()
+            };
+            format!(
+                "# ----------------------------------------------------------------------------\n\
+                 # 1. SQLITE (Default - Active)\n\
+                 # ----------------------------------------------------------------------------\n\
+                 DB_DRIVER=sqlite\n\
+                 DB_DATABASE={}\n\
+                 DB_MAX_CONNECTIONS=20",
+                format_env_value(db_path)
+            )
+        } else {
+            "# ----------------------------------------------------------------------------\n\
+             # 1. SQLITE (Uncomment to use SQLite)\n\
+             # ----------------------------------------------------------------------------\n\
+             # DB_DRIVER=sqlite\n\
+             # DB_DATABASE=padi_data/data.db\n\
+             # DB_MAX_CONNECTIONS=20"
+                .to_string()
+        };
+
+        let mysql_block = if cfg.db_driver == InitDbDriver::MySql {
+            format!(
+                "# ----------------------------------------------------------------------------\n\
+                 # 2. MYSQL (Active)\n\
+                 # ----------------------------------------------------------------------------\n\
+                 DB_DRIVER=mysql\n\
+                 DB_HOST={}\n\
+                 DB_PORT={}\n\
+                 DB_DATABASE={}\n\
+                 DB_USERNAME={}\n\
+                 DB_PASSWORD={}\n\
+                 DB_MAX_CONNECTIONS=20",
+                format_env_value(&cfg.db_host),
+                format_env_value(&cfg.db_port),
+                format_env_value(&cfg.db_database),
+                format_env_value(&cfg.db_username),
+                format_env_value(&cfg.db_password),
+            )
+        } else {
+            "# ----------------------------------------------------------------------------\n\
+             # 2. MYSQL (Uncomment to use MySQL)\n\
+             # ----------------------------------------------------------------------------\n\
+             # DB_DRIVER=mysql\n\
+             # DB_HOST=127.0.0.1\n\
+             # DB_PORT=3306\n\
+             # DB_DATABASE=db_padi\n\
+             # DB_USERNAME=root\n\
+             # DB_PASSWORD=\n\
+             # DB_MAX_CONNECTIONS=20"
+                .to_string()
+        };
+
+        let mariadb_block = if cfg.db_driver == InitDbDriver::MariaDb {
+            format!(
+                "# ----------------------------------------------------------------------------\n\
+                 # 3. MARIADB (Active)\n\
+                 # ----------------------------------------------------------------------------\n\
+                 DB_DRIVER=mariadb\n\
+                 DB_HOST={}\n\
+                 DB_PORT={}\n\
+                 DB_DATABASE={}\n\
+                 DB_USERNAME={}\n\
+                 DB_PASSWORD={}\n\
+                 DB_MAX_CONNECTIONS=20",
+                format_env_value(&cfg.db_host),
+                format_env_value(&cfg.db_port),
+                format_env_value(&cfg.db_database),
+                format_env_value(&cfg.db_username),
+                format_env_value(&cfg.db_password),
+            )
+        } else {
+            "# ----------------------------------------------------------------------------\n\
+             # 3. MARIADB (Uncomment to use MariaDB)\n\
+             # ----------------------------------------------------------------------------\n\
+             # DB_DRIVER=mariadb\n\
+             # DB_HOST=127.0.0.1\n\
+             # DB_PORT=3306\n\
+             # DB_DATABASE=db_padi\n\
+             # DB_USERNAME=root\n\
+             # DB_PASSWORD=\n\
+             # DB_MAX_CONNECTIONS=20"
+                .to_string()
+        };
+
+        let postgres_block = if cfg.db_driver == InitDbDriver::Postgres {
+            format!(
+                "# ----------------------------------------------------------------------------\n\
+                 # 4. POSTGRESQL (Active)\n\
+                 # ----------------------------------------------------------------------------\n\
+                 DB_DRIVER=postgres\n\
+                 DB_HOST={}\n\
+                 DB_PORT={}\n\
+                 DB_DATABASE={}\n\
+                 DB_USERNAME={}\n\
+                 DB_PASSWORD={}\n\
+                 DB_MAX_CONNECTIONS=20",
+                format_env_value(&cfg.db_host),
+                format_env_value(&cfg.db_port),
+                format_env_value(&cfg.db_database),
+                format_env_value(&cfg.db_username),
+                format_env_value(&cfg.db_password),
+            )
+        } else {
+            "# ----------------------------------------------------------------------------\n\
+             # 4. POSTGRESQL (Uncomment to use PostgreSQL)\n\
+             # ----------------------------------------------------------------------------\n\
+             # DB_DRIVER=postgres\n\
+             # DB_HOST=127.0.0.1\n\
+             # DB_PORT=5432\n\
+             # DB_DATABASE=db_padi\n\
+             # DB_USERNAME=postgres\n\
+             # DB_PASSWORD=postgres\n\
+             # DB_MAX_CONNECTIONS=20"
+                .to_string()
+        };
+
+        let active_label = match cfg.db_driver {
+            InitDbDriver::Sqlite => "SQLite",
+            InitDbDriver::MySql => "MySQL",
+            InitDbDriver::MariaDb => "MariaDB",
+            InitDbDriver::Postgres => "PostgreSQL",
+        };
+
         let content = format!(
             r#"# ============================================================================
 # PadiBase - Environment & Database Configuration (.env)
 # Compatible with Padi Rust API Framework (padi_core)
 # ============================================================================
 
-APP_NAME="PadiBase Studio"
-APP_ENV=development
-APP_DEBUG=true
-APP_HOST=127.0.0.1
-APP_PORT=8085
+APP_NAME="{app_name}"
+APP_ENV={app_env}
+APP_DEBUG={app_debug}
+APP_HOST={app_host}
+APP_PORT={app_port}
 
 # ============================================================================
 # DATABASE SELECTION
-# Default: SQLite (Active).
-# To switch databases, comment out ('#') the SQLite configuration below,
+# Default: {active_label} (Active).
+# To switch databases, comment out ('#') the active configuration below,
 # then uncomment the database block you want to use.
 # ============================================================================
 
-# ----------------------------------------------------------------------------
-# 1. SQLITE (Default - Active)
-# ----------------------------------------------------------------------------
-DB_DRIVER=sqlite
-DB_DATABASE=padi_data/data.db
-DB_MAX_CONNECTIONS=20
+{sqlite_block}
 
-# ----------------------------------------------------------------------------
-# 2. MYSQL (Uncomment to use MySQL)
-# ----------------------------------------------------------------------------
-# DB_DRIVER=mysql
-# DB_HOST=127.0.0.1
-# DB_PORT=3306
-# DB_DATABASE=db_padi
-# DB_USERNAME=root
-# DB_PASSWORD=
-# DB_MAX_CONNECTIONS=20
+{mysql_block}
 
-# ----------------------------------------------------------------------------
-# 3. MARIADB (Uncomment to use MariaDB)
-# ----------------------------------------------------------------------------
-# DB_DRIVER=mariadb
-# DB_HOST=127.0.0.1
-# DB_PORT=3306
-# DB_DATABASE=db_padi
-# DB_USERNAME=root
-# DB_PASSWORD=
-# DB_MAX_CONNECTIONS=20
+{mariadb_block}
 
-# ----------------------------------------------------------------------------
-# 4. POSTGRESQL (Uncomment to use PostgreSQL)
-# ----------------------------------------------------------------------------
-# DB_DRIVER=postgres
-# DB_HOST=127.0.0.1
-# DB_PORT=5432
-# DB_DATABASE=db_padi
-# DB_USERNAME=postgres
-# DB_PASSWORD=postgres
-# DB_MAX_CONNECTIONS=20
+{postgres_block}
 
 # ----------------------------------------------------------------------------
 # 5. OR USE A SINGLE FULL DATABASE_URL LINE (Optional)
@@ -576,19 +760,38 @@ SMTP_PORT=587
 SMTP_USERNAME=
 SMTP_PASSWORD=
 SMTP_ENCRYPTION=starttls # starttls | tls | none
-SMTP_FROM_NAME="PadiBase Studio"
+SMTP_FROM_NAME="{app_name}"
 SMTP_FROM_ADDRESS=noreply@example.com
-"#
+"#,
+            app_name = app_name.replace('"', ""),
+            app_env = app_env,
+            app_debug = cfg.app_debug,
+            app_host = app_host,
+            app_port = app_port,
+            active_label = active_label,
+            sqlite_block = sqlite_block,
+            mysql_block = mysql_block,
+            mariadb_block = mariadb_block,
+            postgres_block = postgres_block,
+            jwt_secret = jwt_secret,
         );
 
-        let mut file = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-            Err(e) => return Err(e),
+        let mut file = if overwrite {
+            fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(path)?
+        } else {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+            {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+                Err(e) => return Err(e),
+            }
         };
 
         file.write_all(content.as_bytes())?;
@@ -640,6 +843,72 @@ mod tests {
 
         let contents_after = fs::read_to_string(&path).expect("file should remain readable");
         assert_eq!(contents, contents_after);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn write_configured_file_supports_mysql_and_postgres_and_overwrite() {
+        use super::{InitDbDriver, InitEnvConfig};
+
+        let path = std::env::temp_dir().join(format!(
+            "padibase_test_init_{}.env",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = fs::remove_file(&path);
+
+        let mysql_cfg = InitEnvConfig {
+            app_name: "My Padi App".to_string(),
+            app_env: "production".to_string(),
+            app_debug: false,
+            app_host: "0.0.0.0".to_string(),
+            app_port: "9090".to_string(),
+            db_driver: InitDbDriver::MySql,
+            db_host: "10.0.0.5".to_string(),
+            db_port: "3307".to_string(),
+            db_database: "prod_db".to_string(),
+            db_username: "padi_user".to_string(),
+            db_password: "secret #1".to_string(),
+        };
+
+        let created = Env::write_configured_file(&path, &mysql_cfg, false)
+            .expect("writing mysql .env should succeed");
+        assert!(created);
+
+        let contents = fs::read_to_string(&path).expect("mysql .env should be readable");
+        assert!(contents.contains("APP_NAME=\"My Padi App\""));
+        assert!(contents.contains("APP_ENV=production"));
+        assert!(contents.contains("APP_DEBUG=false"));
+        assert!(contents.contains("DB_DRIVER=mysql"));
+        assert!(contents.contains("DB_HOST=10.0.0.5"));
+        assert!(contents.contains("DB_PORT=3307"));
+        assert!(contents.contains("DB_DATABASE=prod_db"));
+        assert!(contents.contains("DB_USERNAME=padi_user"));
+        assert!(contents.contains("DB_PASSWORD=\"secret #1\""));
+        assert!(contents.contains("# DB_DRIVER=sqlite"));
+        assert!(contents.contains("# DB_DRIVER=postgres"));
+
+        // Without overwrite=true, should return false
+        let skipped = Env::write_configured_file(&path, &mysql_cfg, false)
+            .expect("non-overwrite should succeed with false");
+        assert!(!skipped);
+
+        // With overwrite=true, should update to postgres
+        let pg_cfg = InitEnvConfig {
+            db_driver: InitDbDriver::Postgres,
+            db_port: "5432".to_string(),
+            db_username: "pg_admin".to_string(),
+            db_password: "pg_secret".to_string(),
+            ..mysql_cfg
+        };
+        let overwritten = Env::write_configured_file(&path, &pg_cfg, true)
+            .expect("overwrite should succeed");
+        assert!(overwritten);
+
+        let pg_contents = fs::read_to_string(&path).expect("pg .env should be readable");
+        assert!(pg_contents.contains("DB_DRIVER=postgres"));
+        assert!(pg_contents.contains("DB_USERNAME=pg_admin"));
+        assert!(pg_contents.contains("# DB_DRIVER=mysql"));
 
         let _ = fs::remove_file(&path);
     }
