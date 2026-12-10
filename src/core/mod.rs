@@ -11,3 +11,4 @@ pub mod record;
 pub mod response;
 pub mod schema;
 pub mod sql_helpers;
+pub mod storage_s3;

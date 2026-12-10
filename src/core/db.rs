@@ -1344,31 +1344,7 @@ pub fn default_system_settings() -> Value {
         "roles": [
             "admin",
             "user"
-        ],
-        "smtp": {
-            "enabled": Env::get_or("SMTP_ENABLED", "false").eq_ignore_ascii_case("true") || Env::get_or("SMTP_ENABLED", "false") == "1",
-            "host": Env::get_or("SMTP_HOST", ""),
-            "port": Env::get_or("SMTP_PORT", "587").parse::<u16>().unwrap_or(587),
-            "username": Env::get_or("SMTP_USERNAME", ""),
-            "password": Env::get_or("SMTP_PASSWORD", ""),
-            "encryption": Env::get_or("SMTP_ENCRYPTION", "opportunistic"),
-            "auth_method": Env::get_or("SMTP_AUTH_METHOD", "LOGIN"),
-            "ehlo_domain": Env::get_or("SMTP_EHLO_DOMAIN", ""),
-            "from_name": Env::get_or("SMTP_FROM_NAME", &Env::get_or("APP_NAME", "PadiBase Studio")),
-            "from_address": Env::get_or("SMTP_FROM_ADDRESS", "noreply@example.com"),
-            "events": {
-                "welcome": true,
-                "forgot_password": true,
-                "password_changed": true,
-                "admin_created": true
-            },
-            "templates": {
-                "welcome": crate::core::email::default_welcome_template(),
-                "forgot_password": crate::core::email::default_forgot_password_template(),
-                "password_changed": crate::core::email::default_password_changed_template(),
-                "admin_created": crate::core::email::default_admin_created_template()
-            }
-        }
+        ]
     })
 }
 
@@ -1404,12 +1380,15 @@ pub async fn get_system_settings(pool: &DbPool) -> Result<Value> {
         )
         .await?;
 
-    let val = if let Some(r) = row {
+    let mut val = if let Some(r) = row {
         let val_str = json_get_str(&r, "value");
         serde_json::from_str::<Value>(&val_str).unwrap_or_else(|_| default_system_settings())
     } else {
         default_system_settings()
     };
+    if let Some(obj) = val.as_object_mut() {
+        obj.remove("smtp");
+    }
 
     pool.set_cached_settings(val.clone());
     Ok(val)

@@ -259,10 +259,73 @@ pub async fn get_settings(
         )
     })?;
 
-    // Superusers get everything (SMTP credentials included); anonymous callers only
+    // Superusers get everything (SMTP credentials + read-only runtime_env included); anonymous callers only
     // receive non-sensitive public metadata.
     if require_admin(&state, &headers).await.is_ok() {
-        return Ok(Json(settings));
+        use crate::core::env::Env;
+        let is_truthy = |key: &str, default_val: bool| -> bool {
+            match Env::get(key) {
+                Some(v) => {
+                    let s = v.trim().to_ascii_lowercase();
+                    if s.is_empty() {
+                        default_val
+                    } else {
+                        matches!(s.as_str(), "true" | "1" | "yes" | "on")
+                    }
+                }
+                None => default_val,
+            }
+        };
+        let smtp = crate::core::email::get_smtp_config(&state.db).await;
+        let s3_active = crate::core::storage_s3::S3Client::from_env().is_some();
+        let mut out = settings;
+        if let Some(obj) = out.as_object_mut() {
+            obj.remove("smtp");
+            obj.insert(
+                "runtime_env".to_string(),
+                json!({
+                    "app_env": Env::get_or("APP_ENV", "development"),
+                    "app_host": Env::get_or("APP_HOST", "127.0.0.1"),
+                    "app_port": Env::get_or("APP_PORT", "8085"),
+                    "app_debug": Env::is_debug(),
+                    "response_format": Env::get_or("RESPONSE_FORMAT", "full"),
+                    "auto_load_relations": Env::auto_load_relations(),
+                    "db_driver": state.db.driver_name(),
+                    "admin_ui_enabled": is_truthy("ADMIN_UI_ENABLED", true),
+                    "admin_allowed_ips": Env::get_or("ADMIN_ALLOWED_IPS", ""),
+                    "cors_allowed_origins": Env::get_or("CORS_ALLOWED_ORIGINS", "*"),
+                    "security_headers": is_truthy("SECURITY_HEADERS", true),
+                    "rate_limit_per_minute": Env::get_int("RATE_LIMIT_PER_MINUTE", 0),
+                    "realtime_redis_enabled": !Env::get_or("REALTIME_REDIS_URL", "").trim().is_empty(),
+                    "realtime_redis_channel": Env::get_or("REALTIME_REDIS_CHANNEL", "padibase:realtime"),
+                    "storage_driver": Env::get_or("STORAGE_DRIVER", "local"),
+                    "storage_dir": state.storage_dir.to_string_lossy().to_string(),
+                    "max_upload_mb": Env::get_int("MAX_UPLOAD_MB", 50),
+                    "s3_configured": s3_active,
+                    "s3_endpoint": Env::get_or("S3_ENDPOINT", ""),
+                    "s3_bucket": Env::get_or("S3_BUCKET", ""),
+                    "s3_region": Env::get_or("S3_REGION", "us-east-1"),
+                    "s3_prefix": Env::get_or("S3_PREFIX", ""),
+                    "s3_force_path_style": is_truthy("S3_FORCE_PATH_STYLE", true),
+                    "cron_enabled": is_truthy("CRON_ENABLED", true),
+                    "cron_distributed_lock": is_truthy("CRON_DISTRIBUTED_LOCK", true),
+                    "schema_cache_ttl_secs": Env::schema_cache_ttl_ms() / 1000,
+                    "smtp": {
+                        "enabled": smtp.enabled,
+                        "host": smtp.host,
+                        "port": smtp.port,
+                        "username": smtp.username,
+                        "password_configured": !smtp.password.is_empty(),
+                        "encryption": smtp.encryption,
+                        "auth_method": smtp.auth_method,
+                        "ehlo_domain": smtp.ehlo_domain,
+                        "from_name": smtp.from_name,
+                        "from_address": smtp.from_address,
+                    }
+                }),
+            );
+        }
+        return Ok(Json(out));
     }
     Ok(Json(json!({
         "meta": settings.get("meta").cloned().unwrap_or(json!({})),
@@ -273,9 +336,13 @@ pub async fn get_settings(
 pub async fn update_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<serde_json::Value>,
+    Json(mut payload): Json<serde_json::Value>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     require_admin(&state, &headers).await?;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.remove("runtime_env");
+        obj.remove("smtp");
+    }
     let updated = save_system_settings(&state.db, payload).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,

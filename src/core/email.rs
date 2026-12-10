@@ -136,79 +136,49 @@ impl Default for SmtpConfig {
     }
 }
 
-/// Retrieve the active SMTP configuration from database settings with environment variable fallbacks.
-pub async fn get_smtp_config(pool: &DbPool) -> SmtpConfig {
+/// Retrieve the active SMTP configuration strictly from `.env` / environment variables.
+pub async fn get_smtp_config(_pool: &DbPool) -> SmtpConfig {
     let mut config = SmtpConfig::default();
 
-    // Check system settings stored in database
-    if let Ok(settings) = get_system_settings(pool).await {
-        if let Some(smtp_val) = settings.get("smtp") {
-            if let Ok(parsed) = serde_json::from_value::<SmtpConfig>(smtp_val.clone()) {
-                config = parsed;
-            }
+    let env_enabled = Env::get_or("SMTP_ENABLED", "false");
+    config.enabled = env_enabled.eq_ignore_ascii_case("true") || env_enabled == "1";
+
+    if let Some(h) = Env::get("SMTP_HOST") {
+        config.host = h;
+    }
+
+    if let Some(p_str) = Env::get("SMTP_PORT") {
+        if let Ok(p) = p_str.parse::<u16>() {
+            config.port = p;
         }
     }
 
-    // Apply environment variables fallback if values are not configured or empty
-    if !config.enabled {
-        let env_enabled = Env::get_or("SMTP_ENABLED", "false");
-        if env_enabled.eq_ignore_ascii_case("true") || env_enabled == "1" {
-            config.enabled = true;
-        }
+    if let Some(u) = Env::get("SMTP_USERNAME").or_else(|| Env::get("SMTP_USER")) {
+        config.username = u;
     }
 
-    if config.host.is_empty() {
-        if let Some(h) = Env::get("SMTP_HOST") {
-            config.host = h;
-        }
+    if let Some(pw) = Env::get("SMTP_PASSWORD").or_else(|| Env::get("SMTP_PASS")) {
+        config.password = pw;
     }
 
-    if config.port == 587 || config.port == 0 {
-        if let Some(p_str) = Env::get("SMTP_PORT") {
-            if let Ok(p) = p_str.parse::<u16>() {
-                config.port = p;
-            }
-        }
+    if let Some(enc) = Env::get("SMTP_ENCRYPTION") {
+        config.encryption = enc;
     }
 
-    if config.username.is_empty() {
-        if let Some(u) = Env::get("SMTP_USERNAME").or_else(|| Env::get("SMTP_USER")) {
-            config.username = u;
-        }
+    if let Some(name) = Env::get("SMTP_FROM_NAME").or_else(|| Env::get("APP_NAME")) {
+        config.from_name = name;
     }
 
-    if config.password.is_empty() {
-        if let Some(pw) = Env::get("SMTP_PASSWORD").or_else(|| Env::get("SMTP_PASS")) {
-            config.password = pw;
-        }
-    }
-
-    if config.encryption.is_empty() || config.encryption == "starttls" {
-        if let Some(enc) = Env::get("SMTP_ENCRYPTION") {
-            config.encryption = enc;
-        }
-    }
-
-    if config.from_name.is_empty() || config.from_name == "PadiBase Studio" {
-        if let Some(name) = Env::get("SMTP_FROM_NAME").or_else(|| Env::get("APP_NAME")) {
-            config.from_name = name;
-        }
-    }
-
-    if config.from_address.is_empty() || config.from_address == "noreply@example.com" {
-        if let Some(addr) = Env::get("SMTP_FROM_ADDRESS").or_else(|| Env::get("SMTP_FROM")) {
-            config.from_address = addr;
-        }
+    if let Some(addr) = Env::get("SMTP_FROM_ADDRESS").or_else(|| Env::get("SMTP_FROM")) {
+        config.from_address = addr;
     }
 
     if let Some(am) = Env::get("SMTP_AUTH_METHOD") {
         config.auth_method = am;
     }
 
-    if config.ehlo_domain.is_empty() {
-        if let Some(ehlo) = Env::get("SMTP_EHLO_DOMAIN").or_else(|| Env::get("SMTP_HELO_DOMAIN")) {
-            config.ehlo_domain = ehlo;
-        }
+    if let Some(ehlo) = Env::get("SMTP_EHLO_DOMAIN").or_else(|| Env::get("SMTP_HELO_DOMAIN")) {
+        config.ehlo_domain = ehlo;
     }
 
     config

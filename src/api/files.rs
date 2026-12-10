@@ -22,6 +22,7 @@ use crate::core::env::Env;
 use crate::core::realtime::RealtimeMessage;
 use crate::core::record::{get_record, update_record};
 use crate::core::schema::{Collection, FieldType};
+use crate::core::storage_s3::S3Client;
 
 type ApiError = (StatusCode, Json<serde_json::Value>);
 
@@ -51,6 +52,71 @@ pub(crate) fn is_safe_segment(s: &str) -> bool {
         && !s.contains("..")
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+async fn read_field_bytes(
+    field: &mut axum::extract::multipart::Field<'_>,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ApiError> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|e| internal("Failed to read uploaded stream", e))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(err(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("File exceeds the maximum size of {} MB.", max_bytes / 1024 / 1024),
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+fn build_file_response(
+    body: Body,
+    filename: &str,
+    is_download: bool,
+    is_public: bool,
+) -> Result<Response, ApiError> {
+    let guessed = from_path(filename).first_or_octet_stream();
+    let active = is_active_content(guessed.as_ref());
+    let content_type = if active {
+        "application/octet-stream".to_string()
+    } else {
+        guessed.to_string()
+    };
+    let disposition = if is_download || active {
+        format!("attachment; filename=\"{}\"", filename)
+    } else {
+        format!("inline; filename=\"{}\"", filename)
+    };
+    let cache_control = if is_public {
+        HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400")
+    } else {
+        HeaderValue::from_static("private, no-store")
+    };
+
+    Response::builder()
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(&content_type)
+                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        )
+        .header(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
+        )
+        .header(header::CACHE_CONTROL, cache_control)
+        .header(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"))
+        .header(
+            HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        )
+        .body(body)
+        .map_err(|e| internal("Failed to build response", e))
 }
 
 async fn stream_field_to_file(
@@ -284,6 +350,31 @@ pub async fn get_file(
         check_permission(RecordAction::View, &col, auth.as_ref(), Some(&rec.data))?;
     }
 
+    let is_download = query
+        .get("download")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+    let is_public = is_public_rule(col.view_rule.as_deref());
+
+    if let Some(s3) = S3Client::from_env() {
+        let primary_key = format!("{}/{}/{}", col.name, record_id, filename);
+        let obj = match s3.get_object(&primary_key).await {
+            Ok(Some(v)) => Some(v),
+            Ok(None) if col.name != collection => {
+                let alt_key = format!("{}/{}/{}", collection, record_id, filename);
+                s3.get_object(&alt_key)
+                    .await
+                    .map_err(|e| internal("Failed to fetch file from S3", e))?
+            }
+            Ok(None) => None,
+            Err(e) => return Err(internal("Failed to fetch file from S3", e)),
+        };
+        let Some((bytes, _)) = obj else {
+            return Err(err(StatusCode::NOT_FOUND, "File not found."));
+        };
+        return build_file_response(Body::from(bytes), &filename, is_download, is_public);
+    }
+
     let mut file_path = state
         .storage_dir
         .join(&col.name)
@@ -410,11 +501,14 @@ pub async fn upload_file(
         .and_then(|v| v.as_object().cloned());
     check_permission(RecordAction::Update, &col, auth.as_ref(), existing_map.as_ref())?;
 
-    // 3. Ensure storage directory exists
+    // 3. Ensure storage directory exists (when using local driver)
+    let s3_client = S3Client::from_env();
     let rec_dir = state.storage_dir.join(&col.name).join(&record_id);
-    tokio::fs::create_dir_all(&rec_dir)
-        .await
-        .map_err(|e| internal("Failed to create storage directory", e))?;
+    if s3_client.is_none() {
+        tokio::fs::create_dir_all(&rec_dir)
+            .await
+            .map_err(|e| internal("Failed to create storage directory", e))?;
+    }
 
     let max_bytes = max_file_bytes();
     let mut uploaded_files = Vec::new();
@@ -439,22 +533,38 @@ pub async fn upload_file(
                 ));
             }
             let safe_name = sanitize_filename(&orig_name);
-            let dest = rec_dir.join(&safe_name);
+            let mime = from_path(&safe_name).first_or_octet_stream().to_string();
 
-            let size = stream_field_to_file(&mut field, &dest, max_bytes).await?;
-
-            // If updating, delete the previous file from storage to avoid orphaned files
-            if let Some(old_val) = record.data.get(&field_name).and_then(|v| v.as_str()) {
-                if is_safe_segment(old_val) && old_val != safe_name {
-                    let old_dest = rec_dir.join(old_val);
-                    if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
-                        let _ = tokio::fs::remove_file(&old_dest).await;
+            let size = if let Some(ref s3) = s3_client {
+                let bytes = read_field_bytes(&mut field, max_bytes).await?;
+                let sz = bytes.len();
+                let key = format!("{}/{}/{}", col.name, record_id, safe_name);
+                s3.put_object(&key, &bytes, &mime)
+                    .await
+                    .map_err(|e| internal("Failed to upload file to S3", e))?;
+                if let Some(old_val) = record.data.get(&field_name).and_then(|v| v.as_str()) {
+                    if is_safe_segment(old_val) && old_val != safe_name {
+                        let _ = s3.delete_object(&format!("{}/{}/{}", col.name, record_id, old_val)).await;
                     }
                 }
-            }
+                sz
+            } else {
+                let dest = rec_dir.join(&safe_name);
+                let sz = stream_field_to_file(&mut field, &dest, max_bytes).await?;
+
+                // If updating, delete the previous file from storage to avoid orphaned files
+                if let Some(old_val) = record.data.get(&field_name).and_then(|v| v.as_str()) {
+                    if is_safe_segment(old_val) && old_val != safe_name {
+                        let old_dest = rec_dir.join(old_val);
+                        if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
+                            let _ = tokio::fs::remove_file(&old_dest).await;
+                        }
+                    }
+                }
+                sz
+            };
 
             let file_url = format!("/api/files/{}/{}/{}", col.name, record_id, safe_name);
-            let mime = from_path(&safe_name).first_or_octet_stream().to_string();
 
             uploaded_files.push(json!({
                 "field": field_name,
@@ -551,14 +661,21 @@ pub async fn delete_file(
         .and_then(|v| v.as_object().cloned());
     check_permission(RecordAction::Update, &col, auth.as_ref(), existing_map.as_ref())?;
 
-    let file_path = state
-        .storage_dir
-        .join(&col.name)
-        .join(&record_id)
-        .join(&filename);
+    if let Some(s3) = S3Client::from_env() {
+        let key = format!("{}/{}/{}", col.name, record_id, filename);
+        s3.delete_object(&key)
+            .await
+            .map_err(|e| internal("Failed to delete file from S3", e))?;
+    } else {
+        let file_path = state
+            .storage_dir
+            .join(&col.name)
+            .join(&record_id)
+            .join(&filename);
 
-    if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
-        let _ = tokio::fs::remove_file(&file_path).await;
+        if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
+            let _ = tokio::fs::remove_file(&file_path).await;
+        }
     }
 
     // Only clear columns that are declared file fields.
@@ -602,10 +719,13 @@ pub async fn upload_to_bucket(
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
     check_storage_rule(&state, &bucket, "upload", auth.as_ref()).await?;
 
+    let s3_client = S3Client::from_env();
     let bucket_dir = state.storage_dir.join(&bucket);
-    tokio::fs::create_dir_all(&bucket_dir)
-        .await
-        .map_err(|e| internal("Failed to create storage bucket directory", e))?;
+    if s3_client.is_none() {
+        tokio::fs::create_dir_all(&bucket_dir)
+            .await
+            .map_err(|e| internal("Failed to create storage bucket directory", e))?;
+    }
 
     let max_bytes = max_file_bytes();
     let mut uploaded_files = Vec::new();
@@ -623,13 +743,22 @@ pub async fn upload_to_bucket(
                 continue;
             }
             let safe_name = sanitize_filename(&orig_name);
-            let dest = bucket_dir.join(&safe_name);
-
-            let size = stream_field_to_file(&mut field, &dest, max_bytes).await?;
-
-            let file_url = format!("/api/storage/{}/{}", bucket, safe_name);
             let key = format!("{}/{}", bucket, safe_name);
             let mime = from_path(&safe_name).first_or_octet_stream().to_string();
+
+            let size = if let Some(ref s3) = s3_client {
+                let bytes = read_field_bytes(&mut field, max_bytes).await?;
+                let sz = bytes.len();
+                s3.put_object(&key, &bytes, &mime)
+                    .await
+                    .map_err(|e| internal("Failed to upload file to S3", e))?;
+                sz
+            } else {
+                let dest = bucket_dir.join(&safe_name);
+                stream_field_to_file(&mut field, &dest, max_bytes).await?
+            };
+
+            let file_url = format!("/api/storage/{}/{}", bucket, safe_name);
 
             uploaded_files.push(json!({
                 "field": field_name,
@@ -686,6 +815,22 @@ pub async fn get_storage_file(
         authenticate_with_query_token(&state, &headers, query.get("token").map(String::as_str))
             .await?;
     let is_public = check_storage_rule(&state, &bucket, "view", auth.as_ref()).await?;
+
+    if let Some(s3) = S3Client::from_env() {
+        let is_download = query
+            .get("download")
+            .map(|v| v == "true" || v == "1")
+            .unwrap_or(false);
+        let key = format!("{}/{}", bucket, filename);
+        let obj = s3
+            .get_object(&key)
+            .await
+            .map_err(|e| internal("Failed to fetch storage file from S3", e))?;
+        let Some((bytes, _)) = obj else {
+            return Err(err(StatusCode::NOT_FOUND, "File not found."));
+        };
+        return build_file_response(Body::from(bytes), &filename, is_download, is_public);
+    }
 
     let file_path = state.storage_dir.join(&bucket).join(&filename);
 
@@ -768,11 +913,18 @@ pub async fn delete_storage_file(
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
     check_storage_rule(&state, &bucket, "delete", auth.as_ref()).await?;
 
-    let file_path = state.storage_dir.join(&bucket).join(&filename);
-    if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
-        tokio::fs::remove_file(&file_path)
+    if let Some(s3) = S3Client::from_env() {
+        let key = format!("{}/{}", bucket, filename);
+        s3.delete_object(&key)
             .await
-            .map_err(|e| internal("Failed to delete storage file", e))?;
+            .map_err(|e| internal("Failed to delete storage file from S3", e))?;
+    } else {
+        let file_path = state.storage_dir.join(&bucket).join(&filename);
+        if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
+            tokio::fs::remove_file(&file_path)
+                .await
+                .map_err(|e| internal("Failed to delete storage file", e))?;
+        }
     }
 
     Ok(Json(json!({
@@ -804,6 +956,20 @@ pub async fn create_bucket(
         return Err(err(
             StatusCode::BAD_REQUEST,
             "Invalid bucket name. Use lowercase letters, numbers, dashes, or underscores.",
+        ));
+    }
+
+    if let Some(s3) = S3Client::from_env() {
+        s3.put_object(&format!("{}/.keep", bucket_name), &[], "application/octet-stream")
+            .await
+            .map_err(|e| internal("Failed to create S3 bucket prefix", e))?;
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "success": true,
+                "message": format!("Bucket '{}' created in S3 successfully.", bucket_name),
+                "bucket": bucket_name
+            })),
         ));
     }
 
@@ -856,6 +1022,20 @@ pub async fn delete_bucket(
         return Err(err(StatusCode::BAD_REQUEST, "Invalid bucket name."));
     }
 
+    if let Some(s3) = S3Client::from_env() {
+        let objs = s3
+            .list_objects(Some(&bucket))
+            .await
+            .map_err(|e| internal("Failed to list S3 bucket objects", e))?;
+        for obj in objs {
+            let _ = s3.delete_object(&obj.key).await;
+        }
+        return Ok(Json(json!({
+            "success": true,
+            "message": format!("Bucket '{}' deleted from S3 successfully.", bucket)
+        })));
+    }
+
     let bucket_dir = state.storage_dir.join(&bucket);
     if !tokio::fs::try_exists(&bucket_dir).await.unwrap_or(false) {
         return Err(err(StatusCode::NOT_FOUND, format!("Bucket '{}' does not exist.", bucket)));
@@ -902,96 +1082,110 @@ pub async fn list_storage(
         }
     }
 
-    let storage_dir = state.storage_dir.clone();
-
-    let (buckets_map, all_files, total_files, total_bytes) = tokio::task::spawn_blocking(move || {
+    let (buckets_map, all_files, total_files, total_bytes) = if let Some(s3) = S3Client::from_env() {
+        let objects = s3
+            .list_objects(None)
+            .await
+            .map_err(|e| internal("Failed to list S3 objects", e))?;
         let mut buckets: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
         let mut files = Vec::new();
         let mut tot_files: usize = 0;
         let mut tot_bytes: u64 = 0;
 
-        let search_dirs = vec![
-            storage_dir.clone(),
-            std::path::PathBuf::from("./padi_data/storage"),
-            std::path::PathBuf::from("padi_data/storage"),
-        ];
+        for obj in objects {
+            let parts: Vec<&str> = obj.key.split('/').collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let bucket_name = parts[0].to_string();
+            if !is_safe_segment(&bucket_name) {
+                continue;
+            }
+            buckets.entry(bucket_name.clone()).or_insert((0, 0));
+            let file_name = *parts.last().unwrap_or(&"");
+            if file_name == ".keep" {
+                continue;
+            }
 
-        let actual_dir = search_dirs.into_iter().find(|d| d.exists()).unwrap_or(storage_dir);
+            let stat = buckets.entry(bucket_name.clone()).or_insert((0, 0));
+            stat.0 += 1;
+            stat.1 += obj.size;
+            tot_files += 1;
+            tot_bytes += obj.size;
 
-        if let Ok(col_entries) = std::fs::read_dir(&actual_dir) {
-            for col_entry in col_entries.flatten() {
-                let col_name = col_entry.file_name().to_string_lossy().to_string();
-                if !is_safe_segment(&col_name) {
-                    continue;
-                }
-                let col_path = col_entry.path();
-                if !col_path.is_dir() {
-                    continue;
-                }
+            let mime = from_path(file_name).first_or_octet_stream().to_string();
+            let modified = chrono::DateTime::parse_from_rfc3339(&obj.last_modified)
+                .map(|dt| dt.timestamp_millis())
+                .unwrap_or(0);
 
-                buckets.entry(col_name.clone()).or_insert((0, 0));
+            if parts.len() == 2 {
+                files.push(json!({
+                    "name": file_name,
+                    "bucket": bucket_name,
+                    "collection": bucket_name,
+                    "record_id": "-",
+                    "key": obj.key,
+                    "size": obj.size,
+                    "mime": mime,
+                    "modified_at": modified,
+                    "url": format!("/api/storage/{}/{}", bucket_name, file_name),
+                }));
+            } else {
+                let rec_id = parts[1].to_string();
+                files.push(json!({
+                    "name": file_name,
+                    "bucket": bucket_name,
+                    "collection": bucket_name,
+                    "record_id": rec_id,
+                    "key": obj.key,
+                    "size": obj.size,
+                    "mime": mime,
+                    "modified_at": modified,
+                    "url": format!("/api/files/{}/{}/{}", bucket_name, rec_id, file_name),
+                }));
+            }
+        }
+        (buckets, files, tot_files, tot_bytes)
+    } else {
+        let storage_dir = state.storage_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut buckets: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
+            let mut files = Vec::new();
+            let mut tot_files: usize = 0;
+            let mut tot_bytes: u64 = 0;
 
-                if let Ok(rec_entries) = std::fs::read_dir(&col_path) {
-                    for rec_entry in rec_entries.flatten() {
-                        let rec_id = rec_entry.file_name().to_string_lossy().to_string();
-                        if !is_safe_segment(&rec_id) {
-                            continue;
-                        }
-                        let rec_path = rec_entry.path();
+            let search_dirs = vec![
+                storage_dir.clone(),
+                std::path::PathBuf::from("./padi_data/storage"),
+                std::path::PathBuf::from("padi_data/storage"),
+            ];
 
-                        // Case 1: Direct file inside storage/{bucket}/{filename}
-                        if rec_path.is_file() {
-                            if let Ok(metadata) = rec_entry.metadata() {
-                                let size = metadata.len();
-                                let modified = metadata
-                                    .modified()
-                                    .ok()
-                                    .and_then(|t| {
-                                        let duration = t.duration_since(std::time::UNIX_EPOCH).ok()?;
-                                        Some(duration.as_millis() as i64)
-                                    })
-                                    .unwrap_or(0);
+            let actual_dir = search_dirs.into_iter().find(|d| d.exists()).unwrap_or(storage_dir);
 
-                                let stat = buckets.entry(col_name.clone()).or_insert((0, 0));
-                                stat.0 += 1;
-                                stat.1 += size;
+            if let Ok(col_entries) = std::fs::read_dir(&actual_dir) {
+                for col_entry in col_entries.flatten() {
+                    let col_name = col_entry.file_name().to_string_lossy().to_string();
+                    if !is_safe_segment(&col_name) {
+                        continue;
+                    }
+                    let col_path = col_entry.path();
+                    if !col_path.is_dir() {
+                        continue;
+                    }
 
-                                tot_files += 1;
-                                tot_bytes += size;
+                    buckets.entry(col_name.clone()).or_insert((0, 0));
 
-                                let mime = from_path(&rec_id).first_or_octet_stream().to_string();
-                                let url = format!("/api/storage/{}/{}", col_name, rec_id);
-
-                                files.push(json!({
-                                    "name": rec_id,
-                                    "bucket": col_name,
-                                    "collection": col_name,
-                                    "record_id": "-",
-                                    "key": format!("{}/{}", col_name, rec_id),
-                                    "size": size,
-                                    "mime": mime,
-                                    "modified_at": modified,
-                                    "url": url,
-                                }));
+                    if let Ok(rec_entries) = std::fs::read_dir(&col_path) {
+                        for rec_entry in rec_entries.flatten() {
+                            let rec_id = rec_entry.file_name().to_string_lossy().to_string();
+                            if !is_safe_segment(&rec_id) {
+                                continue;
                             }
-                            continue;
-                        }
+                            let rec_path = rec_entry.path();
 
-                        if !rec_path.is_dir() {
-                            continue;
-                        }
-
-                        // Case 2: Nested file inside storage/{bucket}/{record_id}/{filename}
-                        if let Ok(file_entries) = std::fs::read_dir(&rec_path) {
-                            for file_entry in file_entries.flatten() {
-                                let file_name = file_entry.file_name().to_string_lossy().to_string();
-                                if !is_safe_segment(&file_name) {
-                                    continue;
-                                }
-                                if let Ok(metadata) = file_entry.metadata() {
-                                    if !metadata.is_file() {
-                                        continue;
-                                    }
+                            // Case 1: Direct file inside storage/{bucket}/{filename}
+                            if rec_path.is_file() {
+                                if let Ok(metadata) = rec_entry.metadata() {
                                     let size = metadata.len();
                                     let modified = metadata
                                         .modified()
@@ -1009,31 +1203,82 @@ pub async fn list_storage(
                                     tot_files += 1;
                                     tot_bytes += size;
 
-                                    let mime = from_path(&file_name).first_or_octet_stream().to_string();
-                                    let url = format!("/api/files/{}/{}/{}", col_name, rec_id, file_name);
+                                    let mime = from_path(&rec_id).first_or_octet_stream().to_string();
+                                    let url = format!("/api/storage/{}/{}", col_name, rec_id);
 
                                     files.push(json!({
-                                        "name": file_name,
+                                        "name": rec_id,
                                         "bucket": col_name,
                                         "collection": col_name,
-                                        "record_id": rec_id,
-                                        "key": format!("{}/{}/{}", col_name, rec_id, file_name),
+                                        "record_id": "-",
+                                        "key": format!("{}/{}", col_name, rec_id),
                                         "size": size,
                                         "mime": mime,
                                         "modified_at": modified,
                                         "url": url,
                                     }));
                                 }
+                                continue;
+                            }
+
+                            if !rec_path.is_dir() {
+                                continue;
+                            }
+
+                            // Case 2: Nested file inside storage/{bucket}/{record_id}/{filename}
+                            if let Ok(file_entries) = std::fs::read_dir(&rec_path) {
+                                for file_entry in file_entries.flatten() {
+                                    let file_name = file_entry.file_name().to_string_lossy().to_string();
+                                    if !is_safe_segment(&file_name) {
+                                        continue;
+                                    }
+                                    if let Ok(metadata) = file_entry.metadata() {
+                                        if !metadata.is_file() {
+                                            continue;
+                                        }
+                                        let size = metadata.len();
+                                        let modified = metadata
+                                            .modified()
+                                            .ok()
+                                            .and_then(|t| {
+                                                let duration = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+                                                Some(duration.as_millis() as i64)
+                                            })
+                                            .unwrap_or(0);
+
+                                        let stat = buckets.entry(col_name.clone()).or_insert((0, 0));
+                                        stat.0 += 1;
+                                        stat.1 += size;
+
+                                        tot_files += 1;
+                                        tot_bytes += size;
+
+                                        let mime = from_path(&file_name).first_or_octet_stream().to_string();
+                                        let url = format!("/api/files/{}/{}/{}", col_name, rec_id, file_name);
+
+                                        files.push(json!({
+                                            "name": file_name,
+                                            "bucket": col_name,
+                                            "collection": col_name,
+                                            "record_id": rec_id,
+                                            "key": format!("{}/{}/{}", col_name, rec_id, file_name),
+                                            "size": size,
+                                            "mime": mime,
+                                            "modified_at": modified,
+                                            "url": url,
+                                        }));
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        (buckets, files, tot_files, tot_bytes)
-    })
-    .await
-    .map_err(|e| internal("Failed to inspect storage directory", e))?;
+            (buckets, files, tot_files, tot_bytes)
+        })
+        .await
+        .map_err(|e| internal("Failed to inspect storage directory", e))?
+    };
 
     // Keep only user-created bucket directories discovered in actual_dir
 
