@@ -1,0 +1,1 @@
+import{C as e,E as t}from"./_plugin-vue_export-helper-BtZn8QYY.js";var n=`_q_li_`,r=`_q_fo_`;function i(){return e()?.appContext.config.globalProperties.$q??t(`_q_`)}export{r as n,n as r,i as t};
