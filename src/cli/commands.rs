@@ -64,6 +64,25 @@ pub enum Commands {
         #[command(subcommand)]
         action: RoleCommands,
     },
+    /// Manage scheduled background cron jobs
+    Cron {
+        #[command(subcommand)]
+        action: CronCommands,
+    },
+    /// Generate mock/seed data for tables (development mode only)
+    #[command(name = "seed", alias = "mock")]
+    Seed {
+        /// Target table/collection name (if omitted, seeds all non-system collections)
+        table: Option<String>,
+
+        /// Number of mock records to generate per table
+        #[arg(short, long, default_value = "10")]
+        count: usize,
+
+        /// Delete existing records in target table(s) before seeding
+        #[arg(long)]
+        fresh: bool,
+    },
     /// Export REST Client API Collection (Postman v2.1.0 JSON format compatible with Postman, Insomnia, Thunder Client, Bruno, and VS Code REST Client)
     #[command(name = "api-collection", alias = "export-api-collection")]
     ApiCollection {
@@ -137,6 +156,64 @@ pub enum RoleCommands {
     Remove {
         /// Role name to remove
         name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum CronCommands {
+    /// List all configured cron jobs
+    List,
+    /// Add a new cron job (e.g. `padiBase cron add "Cleanup" -s "@daily" -t sql --sql "DELETE FROM ..."`)
+    Add {
+        /// Cron job name
+        name: String,
+        /// Cron schedule expression or alias ("0 * * * *", "@hourly", "@daily", "@every 5m")
+        #[arg(short, long)]
+        schedule: String,
+        /// Job type: sql, http, or function
+        #[arg(short = 't', long = "type", default_value = "sql")]
+        job_type: String,
+        /// SQL query to execute (when --type sql)
+        #[arg(long)]
+        sql: Option<String>,
+        /// Target URL (when --type http)
+        #[arg(long)]
+        url: Option<String>,
+        /// HTTP method (when --type http)
+        #[arg(long, default_value = "GET")]
+        method: String,
+        /// HTTP JSON body (when --type http)
+        #[arg(long)]
+        body: Option<String>,
+        /// JS function filename in padi_functions/ (when --type function)
+        #[arg(long)]
+        function: Option<String>,
+        /// JSON payload string for JS function (when --type function)
+        #[arg(long)]
+        payload: Option<String>,
+        /// Create the job disabled initially
+        #[arg(long)]
+        disabled: bool,
+    },
+    /// Run a cron job immediately by ID or name
+    Run {
+        /// Cron job ID or exact name
+        id_or_name: String,
+    },
+    /// Remove a cron job by ID or name
+    Remove {
+        /// Cron job ID or exact name
+        id_or_name: String,
+    },
+    /// Enable a cron job by ID or name
+    Enable {
+        /// Cron job ID or exact name
+        id_or_name: String,
+    },
+    /// Disable a cron job by ID or name
+    Disable {
+        /// Cron job ID or exact name
+        id_or_name: String,
     },
 }
 
@@ -371,6 +448,27 @@ pub async fn run_cli() -> Result<()> {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             handle_role_cli(&state, action).await?;
+        }
+        Commands::Cron { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_cron_cli(&state, action).await?;
+        }
+        Commands::Seed {
+            table,
+            count,
+            fresh,
+        } => {
+            Env::load(".env");
+            if !Env::is_development() {
+                let current_env = Env::get_or("APP_ENV", "production");
+                anyhow::bail!(
+                    "Refusing to run 'padiBase seed': mock data seeding is strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to seed mock data.",
+                    current_env
+                );
+            }
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_seed_cli(&state, table.as_deref(), count, fresh).await?;
         }
         Commands::ApiCollection {
             collection,
@@ -860,4 +958,383 @@ async fn prompt_create_first_admin(state: &AppState) -> Result<()> {
     state.create_admin(&email, &password).await?;
     println!("\x1b[32m✓ Super Admin account '{}' created successfully.\x1b[0m", email);
     Ok(())
+}
+
+async fn find_cron_job<'a>(
+    jobs: &'a [crate::core::cron::CronJob],
+    id_or_name: &str,
+) -> Result<&'a crate::core::cron::CronJob> {
+    let key = id_or_name.trim();
+    jobs.iter()
+        .find(|j| j.id == key || j.name.eq_ignore_ascii_case(key))
+        .ok_or_else(|| anyhow!("Cron job '{}' not found.", id_or_name))
+}
+
+async fn handle_cron_cli(state: &AppState, action: CronCommands) -> Result<()> {
+    use crate::core::cron::{
+        delete_cron_job, execute_cron_job, get_cron_jobs, next_cron_run, upsert_cron_job,
+        validate_cron_schedule, CronJob,
+    };
+
+    match action {
+        CronCommands::List => {
+            let jobs = get_cron_jobs(&state.db).await?;
+            if jobs.is_empty() {
+                println!("ℹ No cron jobs configured.");
+                return Ok(());
+            }
+            let now = chrono::Utc::now();
+            println!("{:<36}  {:<20}  {:<15}  {:<8}  {:<7}  {}", "ID", "Name", "Schedule", "Type", "Enabled", "Next Run");
+            println!("{}", "-".repeat(110));
+            for job in jobs {
+                let next = if job.enabled {
+                    next_cron_run(&job.schedule, now)
+                        .map(|d| d.to_rfc3339())
+                        .unwrap_or_else(|| "-".to_string())
+                } else {
+                    "disabled".to_string()
+                };
+                println!(
+                    "{:<36}  {:<20}  {:<15}  {:<8}  {:<7}  {}",
+                    job.id, job.name, job.schedule, job.job_type, job.enabled, next
+                );
+            }
+        }
+        CronCommands::Add {
+            name,
+            schedule,
+            job_type,
+            sql,
+            url,
+            method,
+            body,
+            function,
+            payload,
+            disabled,
+        } => {
+            let clean_name = name.trim().to_string();
+            if clean_name.is_empty() {
+                anyhow::bail!("Cron job name cannot be empty.");
+            }
+            let valid_schedule = validate_cron_schedule(&schedule)
+                .map_err(|e| anyhow!("Invalid cron schedule '{}': {}", schedule, e))?;
+
+            let jtype = job_type.trim().to_lowercase();
+            match jtype.as_str() {
+                "sql" => {
+                    if sql.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        anyhow::bail!("--sql is required when --type is 'sql'.");
+                    }
+                }
+                "http" => {
+                    if url.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        anyhow::bail!("--url is required when --type is 'http'.");
+                    }
+                }
+                "function" => {
+                    if function.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        anyhow::bail!("--function is required when --type is 'function'.");
+                    }
+                }
+                _ => anyhow::bail!("Invalid --type '{}'. Must be 'sql', 'http', or 'function'.", jtype),
+            }
+
+            let now = chrono::Utc::now().to_rfc3339();
+            let job = CronJob {
+                id: uuid::Uuid::new_v4().to_string(),
+                name: clean_name.clone(),
+                schedule: valid_schedule.clone(),
+                job_type: jtype.clone(),
+                enabled: !disabled,
+                sql_query: sql,
+                http_method: if jtype == "http" { Some(method.to_uppercase()) } else { None },
+                http_url: url,
+                http_headers: None,
+                http_body: body,
+                function_name: function,
+                function_payload: payload,
+                last_run_at: None,
+                last_status: None,
+                last_duration_ms: None,
+                last_error: None,
+                last_result: None,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+
+            let saved = upsert_cron_job(&state.db, job).await?;
+            println!(
+                "\x1b[32m✓ Created cron job '{}'\x1b[0m (id: {}, schedule: {}, type: {}, enabled: {})",
+                saved.name, saved.id, saved.schedule, saved.job_type, saved.enabled
+            );
+        }
+        CronCommands::Run { id_or_name } => {
+            let jobs = get_cron_jobs(&state.db).await?;
+            let job = find_cron_job(&jobs, &id_or_name).await?;
+            println!("▶ Running cron job '{}' ({})...", job.name, job.id);
+            let res = execute_cron_job(&state.db, &job.id).await?;
+            if res.status == "success" {
+                println!("\x1b[32m✓ Success\x1b[0m ({} ms)", res.duration_ms);
+                if let Some(out) = res.result {
+                    println!("  Result: {}", out);
+                }
+            } else {
+                println!("\x1b[31m✗ Failed\x1b[0m ({} ms): {}", res.duration_ms, res.error.unwrap_or_default());
+            }
+        }
+        CronCommands::Remove { id_or_name } => {
+            let jobs = get_cron_jobs(&state.db).await?;
+            let job_id = find_cron_job(&jobs, &id_or_name).await?.id.clone();
+            delete_cron_job(&state.db, &job_id).await?;
+            println!("\x1b[32m✓ Removed cron job '{}'.\x1b[0m", id_or_name);
+        }
+        CronCommands::Enable { id_or_name } | CronCommands::Disable { id_or_name } => {
+            let enable = matches!(action, CronCommands::Enable { .. });
+            let jobs = get_cron_jobs(&state.db).await?;
+            let mut job = find_cron_job(&jobs, &id_or_name).await?.clone();
+            job.enabled = enable;
+            job.updated_at = chrono::Utc::now().to_rfc3339();
+            upsert_cron_job(&state.db, job.clone()).await?;
+            println!(
+                "\x1b[32m✓ Cron job '{}' is now {}.\x1b[0m",
+                job.name,
+                if enable { "enabled" } else { "disabled" }
+            );
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_seed_cli(
+    state: &AppState,
+    table_opt: Option<&str>,
+    count: usize,
+    fresh: bool,
+) -> Result<()> {
+    use crate::core::auth::{generate_token_key, hash_password};
+    use crate::core::db::{get_available_roles, json_get_str};
+    use crate::core::record::create_record;
+    use crate::core::schema::{Collection, CollectionType, FieldType, SchemaField};
+    use serde_json::{Map, Value};
+    use std::collections::HashMap;
+
+    if count == 0 {
+        println!("ℹ --count is 0, nothing to seed.");
+        return Ok(());
+    }
+
+    let targets: Vec<Collection> = if let Some(name) = table_opt {
+        let col = get_collection_by_name_or_id(&state.db, name)
+            .await?
+            .ok_or_else(|| anyhow!("Collection/table '{}' not found.", name))?;
+        vec![col]
+    } else {
+        list_collections(&state.db)
+            .await?
+            .into_iter()
+            .filter(|c| !matches!(c.collection_type, CollectionType::View))
+            .collect()
+    };
+
+    if targets.is_empty() {
+        println!("ℹ No collections found to seed.");
+        return Ok(());
+    }
+
+    let roles = get_available_roles(&state.db).await;
+    let default_role = roles
+        .iter()
+        .find(|r| !r.eq_ignore_ascii_case("admin"))
+        .cloned()
+        .unwrap_or_else(|| "user".to_string());
+
+    let mut relation_cache: HashMap<String, Vec<String>> = HashMap::new();
+
+    for col in targets {
+        if matches!(col.collection_type, CollectionType::View) {
+            println!("⏭ Skipping view '{}'.", col.name);
+            continue;
+        }
+
+        if fresh {
+            let safe_tbl = col.name.replace('`', "");
+            state.db.execute(&format!("DELETE FROM `{}`", safe_tbl), &[]).await?;
+            println!("🧹 Cleared existing rows in '{}'.", col.name);
+        }
+
+        // Pre-fetch related IDs for any relation fields
+        for field in &col.schema {
+            if matches!(field.field_type, FieldType::Relation) {
+                if let Some(rel_table) = field.options.get("collectionId").and_then(|v| v.as_str()) {
+                    if !relation_cache.contains_key(rel_table) && is_safe_identifier(rel_table) {
+                        let sql = format!("SELECT `id` FROM `{}` LIMIT 50", rel_table.replace('`', ""));
+                        let ids = match state.db.fetch_all(&sql, &[]).await {
+                            Ok(rows) => rows.into_iter().map(|r| json_get_str(&r, "id")).filter(|id| !id.is_empty()).collect(),
+                            Err(_) => Vec::new(),
+                        };
+                        relation_cache.insert(rel_table.to_string(), ids);
+                    }
+                }
+            }
+        }
+
+        let mut inserted = 0usize;
+        let is_auth = matches!(col.collection_type, CollectionType::Auth);
+        let auth_pass_hash = if is_auth {
+            Some(hash_password("password123")?)
+        } else {
+            None
+        };
+
+        for i in 0..count {
+            let mut payload = Map::new();
+            let short_uid = uuid::Uuid::new_v4().simple().to_string();
+            let short_uid = &short_uid[..6];
+
+            for field in &col.schema {
+                if is_system_schema_field(&field.name) {
+                    continue;
+                }
+                let val = generate_mock_value(field, i, short_uid, &default_role, &relation_cache);
+                if !val.is_null() {
+                    payload.insert(field.name.clone(), val);
+                }
+            }
+
+            if is_auth {
+                payload
+                    .entry("email".to_string())
+                    .or_insert_with(|| Value::String(format!("mock_{}_{}@example.com", i + 1, short_uid)));
+                payload
+                    .entry("username".to_string())
+                    .or_insert_with(|| Value::String(format!("user_{}_{}", i + 1, short_uid)));
+                if let Some(ref hash) = auth_pass_hash {
+                    payload.insert("passwordHash".to_string(), Value::String(hash.clone()));
+                }
+                payload.insert("tokenKey".to_string(), Value::String(generate_token_key()));
+                payload.entry("verified".to_string()).or_insert(Value::Bool(true));
+                payload.entry("role".to_string()).or_insert_with(|| Value::String(default_role.clone()));
+            }
+
+            match create_record(&state.db, &col, payload).await {
+                Ok(_) => inserted += 1,
+                Err(e) => {
+                    tracing::warn!("⚠️  Failed to insert mock row #{} into '{}': {}", i + 1, col.name, e);
+                }
+            }
+        }
+
+        if is_auth {
+            println!(
+                "\x1b[32m✓ Seeded {} mock record(s) into '{}'\x1b[0m (default password: password123)",
+                inserted, col.name
+            );
+        } else {
+            println!(
+                "\x1b[32m✓ Seeded {} mock record(s) into '{}'\x1b[0m",
+                inserted, col.name
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn generate_mock_value(
+    field: &crate::core::schema::SchemaField,
+    idx: usize,
+    short_uid: &str,
+    default_role: &str,
+    relation_cache: &std::collections::HashMap<String, Vec<String>>,
+) -> serde_json::Value {
+    use crate::core::schema::FieldType;
+    use serde_json::{json, Value};
+
+    let lower = field.name.to_lowercase();
+
+    match field.field_type {
+        FieldType::Bool => Value::Bool(idx % 2 == 0),
+        FieldType::Number => {
+            if lower.contains("price") || lower.contains("amount") || lower.contains("total") || lower.contains("salary") || lower.contains("cost") {
+                json!((idx + 1) * 15000)
+            } else if lower.contains("stock") || lower.contains("qty") || lower.contains("quantity") || lower.contains("age") {
+                json!((idx % 50) + 1)
+            } else {
+                json!((idx + 1) * 10)
+            }
+        }
+        FieldType::Email => Value::String(format!("user{}_{}@example.com", idx + 1, short_uid)),
+        FieldType::Url => Value::String(format!("https://example.com/{}/{}", lower, idx + 1)),
+        FieldType::Date => {
+            let dt = chrono::Utc::now() - chrono::Duration::days(idx as i64);
+            Value::String(dt.format("%Y-%m-%d %H:%M:%S").to_string())
+        }
+        FieldType::Select => {
+            if let Some(vals) = field.options.get("values").and_then(|v| v.as_array()) {
+                let strs: Vec<&str> = vals.iter().filter_map(|v| v.as_str()).collect();
+                if !strs.is_empty() {
+                    return Value::String(strs[idx % strs.len()].to_string());
+                }
+            }
+            Value::String(format!("option_{}", (idx % 3) + 1))
+        }
+        FieldType::Json => json!({ "mock": true, "index": idx + 1 }),
+        FieldType::File => {
+            if field.required {
+                Value::String(format!("mock_file_{}.txt", idx + 1))
+            } else {
+                Value::Null
+            }
+        }
+        FieldType::Relation => {
+            if let Some(rel_table) = field.options.get("collectionId").and_then(|v| v.as_str()) {
+                if let Some(ids) = relation_cache.get(rel_table) {
+                    if !ids.is_empty() {
+                        return Value::String(ids[idx % ids.len()].clone());
+                    }
+                }
+            }
+            Value::Null
+        }
+        FieldType::Text => {
+            if lower == "role" {
+                return Value::String(default_role.to_string());
+            }
+            if lower == "status" {
+                let statuses = ["active", "pending", "completed"];
+                return Value::String(statuses[idx % statuses.len()].to_string());
+            }
+            if lower.contains("email") {
+                return Value::String(format!("mock{}_{}@example.com", idx + 1, short_uid));
+            }
+            if lower.contains("phone") || lower.contains("telp") {
+                return Value::String(format!("0812{:08}", 10000000 + idx * 137));
+            }
+            if lower.contains("address") {
+                return Value::String(format!("Jl. Merdeka No. {}, Jakarta", (idx + 1) * 5));
+            }
+            if lower.contains("slug") {
+                return Value::String(format!("sample-slug-{}-{}", idx + 1, short_uid));
+            }
+            if lower.contains("code") || lower.contains("sku") || lower.contains("invoice") {
+                return Value::String(format!("MOCK-{:04}-{}", idx + 1, short_uid));
+            }
+            if lower.contains("name") {
+                let names = ["Budi Santoso", "Siti Rahma", "Andi Wijaya", "Dewi Lestari", "Rizky Pratama"];
+                let base = names[idx % names.len()];
+                if field.unique {
+                    return Value::String(format!("{} {}", base, short_uid));
+                }
+                return Value::String(base.to_string());
+            }
+            if lower.contains("title") {
+                return Value::String(format!("Sample Title {} ({})", idx + 1, short_uid));
+            }
+            if lower.contains("desc") || lower.contains("content") || lower.contains("body") || lower.contains("note") {
+                return Value::String(format!("Mock {} content for record #{}", field.name, idx + 1));
+            }
+            Value::String(format!("{}_{}_{}", field.name, idx + 1, short_uid))
+        }
+    }
 }
