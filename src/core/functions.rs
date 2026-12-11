@@ -1074,6 +1074,21 @@ export interface PadiCrypto {
   uuid(): string;
 }
 
+export interface PadiCache {
+  /** Get a cached value by key (returns `null` on miss). Uses Redis when `REDIS_URL` is set, otherwise RAM. */
+  get<T = any>(key: string): T | null;
+  /** Store a JSON-serializable value in cache with optional TTL in seconds (default: `60`, `0` = no expiry). */
+  set(key: string, value: any, ttlSeconds?: number): void;
+  /** Delete a cached key. */
+  del(key: string): void;
+  /** Delete all cached keys matching `prefix` (returns number of removed keys). */
+  delPrefix(prefix: string): number;
+  /** Return cached value if present; otherwise run `fn()`, store its result for `ttlSeconds`, and return it. */
+  remember<T = any>(key: string, ttlSeconds: number, fn: () => T): T;
+  /** Returns `true` when backed by Redis (`REDIS_URL`), or `false` when using in-memory fallback. */
+  isRedis(): boolean;
+}
+
 export interface PadiResponse {
   __padi_response: true;
   status: number;
@@ -1086,6 +1101,7 @@ export interface PadiContext {
   db: PadiDb;
   http: PadiHttp;
   crypto: PadiCrypto;
+  cache: PadiCache;
   table<T = Record<string, any>>(name: string): PadiCollection<T>;
   env(key: string, fallback?: string): string;
   log(...args: any[]): void;
@@ -1810,6 +1826,34 @@ export default function handler(req, ctx) {
   const res = ctx.db.execute("DELETE FROM sales WHERE status = 'draft' AND sale_data < date('now', '-30 days')", []);
   ctx.log("Cleaned old draft sales:", res.rowsAffected);
   return ctx.json({ deleted: res.rowsAffected });
+}
+```
+
+### Pattern 7: Search & Query Caching with Redis / RAM (`padi_functions/search_products.js`)
+> **Redis + Automatic RAM Fallback:** `ctx.cache` uses Redis automatically when `REDIS_URL` (or `REALTIME_REDIS_URL`) is set in `.env`, and transparently falls back to an in-memory TTL cache otherwise.
+```js
+export const config = { methods: ["GET"], rule: "public" };
+
+/**
+ * @param {import('./padibase').PadiRequest} req
+ * @param {import('./padibase').PadiContext} ctx
+ */
+export default function handler(req, ctx) {
+  const q = (req.query.q || "").trim().toLowerCase();
+  const page = Math.max(1, Number(req.query.page || 1));
+  const cacheKey = `search:items:${q}:p${page}`;
+
+  const result = ctx.cache.remember(cacheKey, 60, () => {
+    const whereSql = q ? "WHERE name LIKE ? OR code LIKE ?" : "";
+    const params = q ? [`%${q}%`, `%${q}%`] : [];
+    return ctx.db.paginate(
+      `SELECT id, code, name, stock, sell_price FROM items ${whereSql} ORDER BY name ASC`,
+      params,
+      { page, perPage: 20 }
+    );
+  });
+
+  return ctx.json(result);
 }
 ```
 "#
@@ -3024,6 +3068,93 @@ fn init_worker_context(
                 .map_err(|e| anyhow!("Failed to register __padi_http: {}", e))?;
         }
 
+        // __padi_cache_get(key) -> string ("" on miss)
+        {
+            let sc = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, key: String| -> rquickjs::Result<String> {
+                let borrow = sc.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let val = inv.handle.block_on(crate::core::cache::Cache::get(&key));
+                Ok(val.unwrap_or_default())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_cache_get: {}", e))?;
+            globals
+                .set("__padi_cache_get", f)
+                .map_err(|e| anyhow!("Failed to register __padi_cache_get: {}", e))?;
+        }
+
+        // __padi_cache_set(key, val_json, ttl_secs)
+        {
+            let sc = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, key: String, val_json: String, ttl_secs: i64| -> rquickjs::Result<()> {
+                let borrow = sc.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let ttl = ttl_secs.max(0) as u64;
+                inv.handle
+                    .block_on(crate::core::cache::Cache::set(&key, &val_json, ttl))
+                    .map_err(|e| throw_js(&ctx, format!("Cache set error: {}", e)))?;
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_cache_set: {}", e))?;
+            globals
+                .set("__padi_cache_set", f)
+                .map_err(|e| anyhow!("Failed to register __padi_cache_set: {}", e))?;
+        }
+
+        // __padi_cache_del(key)
+        {
+            let sc = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, key: String| -> rquickjs::Result<()> {
+                let borrow = sc.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                inv.handle
+                    .block_on(crate::core::cache::Cache::del(&key))
+                    .map_err(|e| throw_js(&ctx, format!("Cache del error: {}", e)))?;
+                Ok(())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_cache_del: {}", e))?;
+            globals
+                .set("__padi_cache_del", f)
+                .map_err(|e| anyhow!("Failed to register __padi_cache_del: {}", e))?;
+        }
+
+        // __padi_cache_del_prefix(prefix) -> i64
+        {
+            let sc = state_cell.clone();
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, prefix: String| -> rquickjs::Result<i64> {
+                let borrow = sc.borrow();
+                let inv = borrow
+                    .as_ref()
+                    .ok_or_else(|| throw_js(&ctx, "Missing invocation state"))?;
+                let removed = inv
+                    .handle
+                    .block_on(crate::core::cache::Cache::del_prefix(&prefix))
+                    .map_err(|e| throw_js(&ctx, format!("Cache delPrefix error: {}", e)))?;
+                Ok(removed as i64)
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_cache_del_prefix: {}", e))?;
+            globals
+                .set("__padi_cache_del_prefix", f)
+                .map_err(|e| anyhow!("Failed to register __padi_cache_del_prefix: {}", e))?;
+        }
+
+        // __padi_cache_is_redis() -> bool
+        {
+            let f = Function::new(ctx.clone(), || -> rquickjs::Result<bool> {
+                Ok(crate::core::cache::Cache::is_redis_enabled())
+            })
+            .map_err(|e| anyhow!("Failed to create __padi_cache_is_redis: {}", e))?;
+            globals
+                .set("__padi_cache_is_redis", f)
+                .map_err(|e| anyhow!("Failed to register __padi_cache_is_redis: {}", e))?;
+        }
+
         // __padi_hmac_sha256(secret, data)
         {
             let f = Function::new(ctx.clone(), |ctx: Ctx<'_>, secret: String, data: String| -> rquickjs::Result<String> {
@@ -3243,6 +3374,36 @@ globalThis.__padi_crypto_api = {
   uuid() { return __padi_uuid(); },
 };
 
+globalThis.__padi_cache_api = {
+  get(key) {
+    const raw = __padi_cache_get(String(key));
+    return raw === "" ? null : JSON.parse(raw);
+  },
+  set(key, value, ttlSeconds = 60) {
+    __padi_cache_set(String(key), JSON.stringify(value === undefined ? null : value), Number(ttlSeconds) || 0);
+  },
+  del(key) {
+    __padi_cache_del(String(key));
+  },
+  delPrefix(prefix) {
+    return Number(__padi_cache_del_prefix(String(prefix)));
+  },
+  remember(key, ttlSeconds, fn) {
+    const cached = this.get(key);
+    if (cached !== null && cached !== undefined) {
+      return cached;
+    }
+    const fresh = fn();
+    if (fresh !== undefined) {
+      this.set(key, fresh, ttlSeconds);
+    }
+    return fresh;
+  },
+  isRedis() {
+    return Boolean(__padi_cache_is_redis());
+  },
+};
+
 function __padi_log_impl(...args) {
   const formatted = args.map((a) => (typeof a === "object" && a !== null ? JSON.stringify(a) : String(a))).join(" ");
   __padi_log(formatted);
@@ -3260,6 +3421,7 @@ globalThis.__padi_make_ctx = function(authObj) {
     db: globalThis.__padi_db,
     http: globalThis.__padi_http_api,
     crypto: globalThis.__padi_crypto_api,
+    cache: globalThis.__padi_cache_api,
     table: globalThis.__padi_make_collection,
     env(key, fallback) {
       return __padi_env(String(key), fallback === undefined ? "" : String(fallback));

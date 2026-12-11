@@ -466,6 +466,29 @@ pub async fn list(
     let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("list")), client_fields.as_deref());
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
+    let search_ttl = crate::core::cache::Cache::record_search_ttl_secs();
+    let cache_key = if search_ttl > 0 {
+        Some(build_search_cache_key(
+            &col.name,
+            auth.as_ref(),
+            &params,
+            sort_clause.as_deref(),
+            filter_clause.as_deref(),
+            &with_vec,
+            &fields_vec,
+        ))
+    } else {
+        None
+    };
+
+    if let Some(ref key) = cache_key {
+        if let Some(cached) = crate::core::cache::Cache::get(key).await {
+            if let Ok(val) = serde_json::from_str::<Value>(&cached) {
+                return Ok(Json(val));
+            }
+        }
+    }
+
     let effective_per_page = params
         .per_page
         .or(params.per_page_snake)
@@ -503,13 +526,18 @@ pub async fn list(
         }
 
         let total = records.len() as i64;
-        return Ok(Json(PaginatedRecords {
+        let payload = serde_json::to_value(PaginatedRecords {
             page: 1,
             per_page: total,
             total_items: total,
             total_pages: 1,
             items: records,
-        }));
+        })
+        .unwrap_or_default();
+        if let Some(ref key) = cache_key {
+            let _ = crate::core::cache::Cache::set(key, &payload.to_string(), search_ttl).await;
+        }
+        return Ok(Json(payload));
     }
 
     let skip_total = params.skip_total.or(params.skip_total_snake).unwrap_or(false);
@@ -538,7 +566,49 @@ pub async fn list(
         }
     }
 
-    Ok(Json(res))
+    let payload = serde_json::to_value(&res).unwrap_or_default();
+    if let Some(ref key) = cache_key {
+        let _ = crate::core::cache::Cache::set(key, &payload.to_string(), search_ttl).await;
+    }
+
+    Ok(Json(payload))
+}
+
+fn build_search_cache_key(
+    table: &str,
+    auth: Option<&crate::core::auth::AuthClaims>,
+    params: &ListParams,
+    sort: Option<&str>,
+    filter: Option<&str>,
+    with_vec: &Option<Vec<String>>,
+    fields_vec: &Option<Vec<String>>,
+) -> String {
+    use sha2::{Digest, Sha256};
+
+    let auth_key = auth
+        .map(|a| format!("{}:{}", a.sub, a.role))
+        .unwrap_or_else(|| "anon".to_string());
+    let raw = serde_json::json!({
+        "auth": auth_key,
+        "page": params.page,
+        "per_page": params.per_page,
+        "perPage": params.per_page_camel,
+        "limit": params.limit,
+        "sort": sort,
+        "filter": filter,
+        "with": with_vec,
+        "fields": fields_vec,
+        "skipTotal": params.skip_total.or(params.skip_total_snake),
+    })
+    .to_string();
+    let digest = hex::encode(Sha256::digest(raw.as_bytes()));
+    format!("search:{}:{}", table, &digest[..24])
+}
+
+async fn invalidate_table_search_cache(table: &str) {
+    if crate::core::cache::Cache::record_search_ttl_secs() > 0 {
+        let _ = crate::core::cache::Cache::del_prefix(&format!("search:{}:", table)).await;
+    }
 }
 
 pub async fn all(
@@ -1093,6 +1163,7 @@ pub async fn create(
             serde_json::to_value(&record).unwrap_or_default(),
         ));
     }
+    invalidate_table_search_cache(&col.name).await;
 
     Ok((StatusCode::CREATED, Json(record)))
 }
@@ -1222,6 +1293,7 @@ pub async fn update(
             serde_json::to_value(&record).unwrap_or_default(),
         ));
     }
+    invalidate_table_search_cache(&col.name).await;
 
     Ok(Json(record))
 }
@@ -1298,6 +1370,7 @@ pub async fn delete(
                 serde_json::to_value(&existing).unwrap_or_default(),
             ));
         }
+        invalidate_table_search_cache(&col.name).await;
 
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -1437,6 +1510,10 @@ pub async fn import_records(
         }
     }
 
+    if imported_count > 0 {
+        invalidate_table_search_cache(&col.name).await;
+    }
+
     Ok(Json(json!({
         "success": true,
         "imported": imported_count,
@@ -1548,6 +1625,8 @@ pub async fn delete_batch(
         }
     }
 
+    invalidate_table_search_cache(&col.name).await;
+
     Ok(Json(json!({
         "deleted": deleted_count,
         "ids": id_strings,
@@ -1637,6 +1716,8 @@ pub async fn create_batch(
         }
         created_records.push(rec);
     }
+
+    invalidate_table_search_cache(&col.name).await;
 
     Ok((
         StatusCode::CREATED,

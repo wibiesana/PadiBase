@@ -727,8 +727,13 @@ ADMIN_UI_ENABLED=true
 # ADMIN_ALLOWED_IPS=127.0.0.1,::1
 
 # ============================================================================
-# Multi-Node & Horizontal Scaling (Optional)
+# Multi-Node, Redis Cache & Horizontal Scaling (Optional)
 # ============================================================================
+# REDIS_URL: Enable Redis cache (ctx.cache & search query caching). Falls back to RAM when empty.
+# REDIS_URL=redis://127.0.0.1:6379
+REDIS_CACHE_PREFIX=padibase:cache:
+# CACHE_SEARCH_TTL_SECS: Cache GET /api/{{table}} search/list responses for N seconds (0 = disabled)
+CACHE_SEARCH_TTL_SECS=0
 # REALTIME_REDIS_URL: Enable cross-node Realtime SSE via Redis Pub/Sub (leave empty for single-node in-memory)
 # REALTIME_REDIS_URL=redis://127.0.0.1:6379
 REALTIME_REDIS_CHANNEL=padibase:realtime

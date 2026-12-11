@@ -129,7 +129,7 @@ fn parse_redis_url(raw: &str) -> Result<RedisConfig> {
     Ok(RedisConfig { addr, password, db })
 }
 
-fn encode_resp_cmd(args: &[&str]) -> Vec<u8> {
+pub(crate) fn encode_resp_cmd(args: &[&str]) -> Vec<u8> {
     let mut buf = format!("*{}\r\n", args.len()).into_bytes();
     for arg in args {
         buf.extend_from_slice(format!("${}\r\n", arg.len()).as_bytes());
@@ -140,7 +140,7 @@ fn encode_resp_cmd(args: &[&str]) -> Vec<u8> {
 }
 
 #[derive(Debug)]
-enum RespValue {
+pub(crate) enum RespValue {
     Simple,
     Error(String),
     Integer,
@@ -157,7 +157,7 @@ async fn read_line_crlf(reader: &mut BufReader<TcpStream>) -> Result<String> {
     Ok(line.trim_end_matches(&['\r', '\n'][..]).to_string())
 }
 
-fn read_resp_value<'a>(
+pub(crate) fn read_resp_value<'a>(
     reader: &'a mut BufReader<TcpStream>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<RespValue>> + Send + 'a>> {
     Box::pin(async move {
@@ -199,7 +199,7 @@ fn read_resp_value<'a>(
     })
 }
 
-async fn connect_redis(url: &str) -> Result<BufReader<TcpStream>> {
+pub(crate) async fn connect_redis(url: &str) -> Result<BufReader<TcpStream>> {
     let cfg = parse_redis_url(url)?;
     let stream = TcpStream::connect(&cfg.addr).await?;
     let _ = stream.set_nodelay(true);

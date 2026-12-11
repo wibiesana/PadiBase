@@ -1,6 +1,7 @@
 pub mod api_collection;
 pub mod app;
 pub mod auth;
+pub mod cache;
 pub mod cron;
 pub mod db;
 pub mod email;
