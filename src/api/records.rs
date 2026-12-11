@@ -576,7 +576,7 @@ pub async fn list(
 
 fn build_search_cache_key(
     table: &str,
-    auth: Option<&crate::core::auth::AuthClaims>,
+    auth: Option<&Claims>,
     params: &ListParams,
     sort: Option<&str>,
     filter: Option<&str>,
@@ -592,7 +592,7 @@ fn build_search_cache_key(
         "auth": auth_key,
         "page": params.page,
         "per_page": params.per_page,
-        "perPage": params.per_page_camel,
+        "perPage": params.per_page_snake,
         "limit": params.limit,
         "sort": sort,
         "filter": filter,
