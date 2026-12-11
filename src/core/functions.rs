@@ -1171,6 +1171,20 @@ fn generate_agents_index_md(roles: &[String]) -> String {
   - `padiBase migrate make <name>` — Generate a numbered schema migration in `./padi_migrations/`
   - `padiBase migrate` — Apply pending schema migrations (development mode only)
   - `padiBase api-collection` — Export Postman v2.1.0 API collection JSON
+
+## Environment Safety Matrix (Development vs Production)
+
+| Command | Environment | Notes |
+|---|---|---|
+| `padiBase serve` | **Dev & Prod** | Safe for prod; refuses to boot in prod if `JWT_SECRET` < 32 chars. |
+| `padiBase version` | **Dev & Prod** | Read-only version check. |
+| `padiBase init` | **Initial Setup** | Safe for first-time setup when `.env` is missing; overwriting an existing `.env` is blocked when `APP_ENV=production`. |
+| `padiBase admin create` | **Dev & Prod** | Safe for bootstrapping/updating super admin accounts. |
+| `padiBase role list\|add\|remove` | **Dev & Prod** | Safe; `list` is read-only, `add`/`remove` updates RBAC roles in `_params`. |
+| `padiBase cron list\|add\|enable\|disable\|remove\|run` | **Dev & Prod** | Safe for managing scheduled jobs; double-check SQL/function before `cron run` in prod. |
+| `padiBase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
+| `padiBase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
+| `padiBase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
 "#
     )
 }

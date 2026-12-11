@@ -477,9 +477,16 @@ pub async fn run_cli() -> Result<()> {
             force,
         } => {
             Env::load(".env");
+            if !Env::is_development() {
+                let current_env = Env::get_or("APP_ENV", "production");
+                anyhow::bail!(
+                    "Refusing to run 'padiBase api-collection': API collection export is disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to export API collections.",
+                    current_env
+                );
+            }
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
-                tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
+                tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
             }
             export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force).await?;
         }
@@ -870,16 +877,24 @@ fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
     println!("\n\x1b[32m🌾 PadiBase Initialization Wizard (padi init)\x1b[0m");
     println!("{}", "=".repeat(60));
 
-    if env_path.exists() && !force {
-        if !io::stdin().is_terminal() {
-            println!("ℹ .env already exists. Use --force to overwrite.");
-            return Ok(false);
+    if env_path.exists() {
+        Env::load(env_path);
+        if Env::is_production() {
+            anyhow::bail!(
+                "Refusing to overwrite existing .env with 'padiBase init' while APP_ENV=production. Edit .env manually or switch APP_ENV=development first."
+            );
         }
-        if !prompt_yes_no(".env already exists. Overwrite it?", false)? {
-            println!("Initialization cancelled. Existing .env was kept.");
-            return Ok(false);
+        if !force {
+            if !io::stdin().is_terminal() {
+                println!("ℹ .env already exists. Use --force to overwrite.");
+                return Ok(false);
+            }
+            if !prompt_yes_no(".env already exists. Overwrite it?", false)? {
+                println!("Initialization cancelled. Existing .env was kept.");
+                return Ok(false);
+            }
         }
-    } else if !env_path.exists() {
+    } else {
         println!("No .env configuration found. Let's configure your environment!\n");
     }
 
