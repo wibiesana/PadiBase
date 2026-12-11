@@ -1191,20 +1191,6 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
         }
     }
 
-    // Auto-migrate legacy `_collections` table into `_table` if present
-    if let Ok(legacy_rows) = pool.fetch_all("SELECT * FROM `_collections`", &[]).await {
-        for r in &legacy_rows {
-            let col = value_to_collection(r);
-            if !col.name.is_empty() {
-                let _ = save_collection_metadata(pool, &col).await;
-            }
-        }
-        let _ = pool.execute("DROP TABLE IF EXISTS `_collections`;", &[]).await;
-        if !legacy_rows.is_empty() {
-            info!("Migrated {} metadata record(s) from legacy `_collections` to `_table`", legacy_rows.len());
-        }
-    }
-
     // 2. _admins table
     pool.execute(
         r#"
