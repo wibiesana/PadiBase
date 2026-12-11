@@ -131,7 +131,7 @@ pub async fn create(
         .await
         .map_err(|e| internal("Failed to create table", e))?;
 
-    // 2. Simpan metadata ke _table
+    // 2. Simpan metadata ke _tables
     save_collection_metadata(&state.db, &payload)
         .await
         .map_err(|e| internal("Failed to save metadata", e))?;

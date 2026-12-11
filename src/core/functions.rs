@@ -1538,7 +1538,7 @@ padiBase migrate --force
 
 **What `padiBase migrate` does automatically:**
 - Creates or alters the physical SQL table (SQLite, MySQL, MariaDB, PostgreSQL).
-- Registers or updates table metadata in `_table`.
+- Registers or updates table metadata in `_tables`.
 - Records the applied file in `_migrations`.
 - Regenerates `.agents/` docs (`tables.md`, `AGENTS.md`, etc.) and `padi_functions/padibase.d.ts`.
 
@@ -2140,7 +2140,7 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `GET` | `/api/health` | Server & database health check |
 | `GET` | `/api/api-collection` | Export full Postman v2.1.0 API collection JSON |
 | `GET` / `POST` | `/api/tables` | List or create tables (Admin) |
-| `GET` / `POST` | `/api/tables/sync` | Introspect DB tables & sync `_table` (Admin) |
+| `GET` / `POST` | `/api/tables/sync` | Introspect DB tables & sync `_tables` (Admin) |
 | `PUT` | `/api/tables/import` | Import table schemas (Admin) |
 | `POST` / `PATCH` | `/api/tables/{{name_or_id}}/rename` | Rename a table (Admin) |
 | `POST` | `/api/transactions` (or `/api/batch`) | Atomic multi-operation transaction |

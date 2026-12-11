@@ -752,7 +752,7 @@ STORAGE_DRIVER=local
 CRON_ENABLED=true
 # CRON_DISTRIBUTED_LOCK: Atomic DB lock in `_cron_locks` so only 1 node executes each scheduled job per minute
 CRON_DISTRIBUTED_LOCK=true
-# SCHEMA_CACHE_TTL_SECS: Refresh `_table` & `_params` RAM cache every N seconds (0 = never expire)
+# SCHEMA_CACHE_TTL_SECS: Refresh `_tables` & `_params` RAM cache every N seconds (0 = never expire)
 SCHEMA_CACHE_TTL_SECS=0
 
 # ============================================================================
