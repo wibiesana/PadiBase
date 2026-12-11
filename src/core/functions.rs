@@ -2396,8 +2396,8 @@ const health = await padi.get('/api/health');
 
 // Atomic multi-table transaction
 await padi.transaction([
-  { action: 'create', collection: 'posts', data: { title: 'First' } },
-  { action: 'create', collection: 'posts', data: { title: 'Second' } },
+  { action: 'create', table: 'posts', data: { title: 'First' } },
+  { action: 'create', table: 'posts', data: { title: 'Second' } },
 ]);
 ```
 

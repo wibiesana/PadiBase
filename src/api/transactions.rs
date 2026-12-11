@@ -50,8 +50,8 @@ fn strip_tx_privileged_fields(
 pub struct TransactionOperation {
     /// Operation type: `"create"`, `"update"`, `"delete"`, or `"sql"` (admin only)
     pub action: String,
-    /// Target collection name or ID (required for `create`, `update`, `delete`)
-    #[serde(default)]
+    /// Target table name or ID (required for `create`, `update`, `delete`)
+    #[serde(alias = "table", default)]
     pub collection: Option<String>,
     /// Target record ID (required for `update` and `delete`)
     #[serde(default)]
