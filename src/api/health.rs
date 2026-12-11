@@ -29,7 +29,7 @@ pub async fn api_root(State(state): State<AppState>) -> impl IntoResponse {
         },
         "js_sdk": {
             "package": "padibase",
-            "local_install": "npm install ./padi_js_sdk",
+            "install": "npm i padibase",
             "quick_setup": format!("import PadiBase from 'padibase';\nexport const padi = new PadiBase('{}');", base_url),
             "examples": {
                 "crud": {

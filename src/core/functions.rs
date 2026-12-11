@@ -2261,8 +2261,8 @@ fn generate_js_sdk_md() -> String {
 ## 1. Installation & Singleton Setup
 
 ```bash
-# Install from local directory inside your frontend app
-npm install ./padi_js_sdk
+# Install PadiBase JS/TS SDK
+npm i padibase
 ```
 
 Create a shared singleton (`src/lib/padi.js` or `src/lib/padi.ts`):
