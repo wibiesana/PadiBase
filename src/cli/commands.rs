@@ -1392,7 +1392,6 @@ fn generate_mock_value(
 }
 
 struct CliStorageItem {
-    bucket: String,
     key: String,
     size: u64,
 }
@@ -1450,7 +1449,6 @@ fn collect_local_storage(storage_dir: &Path, bucket_filter: Option<&str>) -> Res
                 stat.0 += 1;
                 stat.1 += size;
                 items.push(CliStorageItem {
-                    bucket: bucket.to_string(),
                     key: format!("{}/{}", bucket, rel),
                     size,
                 });
@@ -1534,7 +1532,6 @@ async fn handle_storage_cli(state: &AppState, action: StorageCommands) -> Result
                     stat.0 += 1;
                     stat.1 += o.size;
                     list.push(CliStorageItem {
-                        bucket: b.to_string(),
                         key: o.key,
                         size: o.size,
                     });
