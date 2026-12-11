@@ -6,6 +6,8 @@
 /padi_functions
 /.agents
 /api_collection
+/src/ui/static/*
+!/src/ui/static/.gitkeep
 *.db
 *.db-shm
 *.db-wal
