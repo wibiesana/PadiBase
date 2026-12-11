@@ -1246,14 +1246,52 @@ padiBase role remove cashier
     )
 }
 
+fn sample_json_val_for_field(f: &crate::core::schema::SchemaField) -> Value {
+    match f.field_type {
+        FieldType::Number => json!(10),
+        FieldType::Bool => json!(true),
+        FieldType::Email => json!("user@example.com"),
+        FieldType::Url => json!("https://example.com"),
+        FieldType::Date => json!("2026-01-01 00:00:00"),
+        FieldType::Select => f
+            .options
+            .get("values")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .cloned()
+            .unwrap_or_else(|| json!("option_1")),
+        FieldType::Json => json!({}),
+        FieldType::File => json!("file.png"),
+        FieldType::Relation => json!("rec_1234567890"),
+        FieldType::Text => json!("string"),
+    }
+}
+
+fn format_opt_list(label: &str, list: Option<&[String]>) -> String {
+    match list {
+        Some(items) if !items.is_empty() => format!(
+            "{}: {}",
+            label,
+            items
+                .iter()
+                .map(|s| format!("`{}`", s))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(_) => format!("{}: _(empty)_", label),
+        None => String::new(),
+    }
+}
+
 fn generate_tables_md(collections: &[Collection]) -> String {
+    let global_auto_load = crate::core::env::Env::auto_load_relations();
     let mut summary_section = String::new();
     let mut details_section = String::new();
 
     if collections.is_empty() {
         summary_section.push_str("_No collections created yet._\n");
     } else {
-        summary_section.push_str("| Table | Type | Columns |\n|---|---|---|\n");
+        summary_section.push_str("| Table | Type | Auto Relations | Columns |\n|---|---|---|---|\n");
         for col in collections {
             let mut cols: Vec<String> = vec!["id".to_string()];
             for f in &col.schema {
@@ -1266,10 +1304,18 @@ fn generate_tables_md(collections: &[Collection]) -> String {
                 crate::core::schema::CollectionType::View => "view",
                 crate::core::schema::CollectionType::Base => "base",
             };
+            let rel_mode = if col.effective_resource_relations(Some("list")).is_some() {
+                "custom"
+            } else if col.auto_load_relations || global_auto_load {
+                "on"
+            } else {
+                "off"
+            };
             summary_section.push_str(&format!(
-                "| `{}` | `{}` | {} |\n",
+                "| `{}` | `{}` | `{}` | {} |\n",
                 col.name,
                 ctype,
+                rel_mode,
                 cols.iter()
                     .map(|c| format!("`{}`", c))
                     .collect::<Vec<_>>()
@@ -1297,6 +1343,150 @@ fn generate_tables_md(collections: &[Collection]) -> String {
                     ));
                 }
             }
+
+            // Resource & Relation projection configuration
+            details_section.push_str("\n**Resource & Relation Config:**\n");
+            let auto_rel_status = if col.auto_load_relations {
+                "ON (`autoLoadRelations: true`)"
+            } else if global_auto_load {
+                "ON (via global `AUTO_LOAD_RELATIONS=true`)"
+            } else {
+                "OFF (`autoLoadRelations: false`)"
+            };
+            details_section.push_str(&format!("- **Auto Load Relations:** {}\n", auto_rel_status));
+
+            let eff_fields = col.effective_resource_fields(Some("list"));
+            if let Some(rf) = eff_fields {
+                details_section.push_str(&format!(
+                    "- **Resource Fields (Projected):** {}\n",
+                    rf.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(", ")
+                ));
+            } else {
+                details_section.push_str("- **Resource Fields:** All columns (`*`)\n");
+            }
+
+            let mut custom_rel_parts: Vec<String> = Vec::new();
+            for (lbl, opt) in [
+                ("default", col.resource_relations.as_deref()),
+                ("list", col.list_relations.as_deref()),
+                ("view", col.view_relations.as_deref()),
+                ("all", col.all_relations.as_deref()),
+            ] {
+                let s = format_opt_list(lbl, opt);
+                if !s.is_empty() {
+                    custom_rel_parts.push(s);
+                }
+            }
+            if custom_rel_parts.is_empty() {
+                details_section.push_str("- **Custom Relations (`resourceRelations`):** _None (follows `autoLoadRelations`)_\n");
+            } else {
+                details_section.push_str(&format!(
+                    "- **Custom Relations (`resourceRelations`):** {}\n",
+                    custom_rel_parts.join(" | ")
+                ));
+            }
+
+            if let Some(ref rel_fields) = col.resource_relation_fields {
+                if !rel_fields.is_empty() {
+                    let parts: Vec<String> = rel_fields
+                        .iter()
+                        .map(|(k, v)| {
+                            format!(
+                                "`{}` -> [{}]",
+                                k,
+                                v.iter().map(|f| format!("`{}`", f)).collect::<Vec<_>>().join(", ")
+                            )
+                        })
+                        .collect();
+                    details_section.push_str(&format!(
+                        "- **Custom Relation Fields:** {}\n",
+                        parts.join(", ")
+                    ));
+                }
+            }
+
+            // Expected JSON Response Shape preview for GET /api/{table}
+            let mut sample = serde_json::Map::new();
+            let allow_field = |name: &str| -> bool {
+                if name.eq_ignore_ascii_case("passwordHash")
+                    || name.eq_ignore_ascii_case("tokenKey")
+                    || name.eq_ignore_ascii_case("password")
+                {
+                    return false;
+                }
+                match eff_fields {
+                    Some(list) => list.iter().any(|x| x == "*" || x.eq_ignore_ascii_case(name)),
+                    None => true,
+                }
+            };
+
+            if allow_field("id") {
+                sample.insert("id".to_string(), json!("rec_1234567890"));
+            }
+            for f in &col.schema {
+                if f.name.eq_ignore_ascii_case("id") || !allow_field(&f.name) {
+                    continue;
+                }
+                sample.insert(f.name.clone(), sample_json_val_for_field(f));
+            }
+            if allow_field("created") {
+                sample.insert("created".to_string(), json!("2026-01-01T00:00:00Z"));
+            }
+            if allow_field("updated") {
+                sample.insert("updated".to_string(), json!("2026-01-01T00:00:00Z"));
+            }
+
+            let eff_rels = col.effective_resource_relations(Some("list"));
+            let has_any_rel_field = col.has_relations();
+            let mut loaded_any_rel = false;
+            for f in &col.schema {
+                if !matches!(f.field_type, FieldType::Relation) {
+                    continue;
+                }
+                let rel_key = f.name.strip_suffix("_id").unwrap_or(&f.name);
+                let should_load = match eff_rels {
+                    Some(list) => list.iter().any(|r| {
+                        r == "*"
+                            || r.eq_ignore_ascii_case(&f.name)
+                            || r.eq_ignore_ascii_case(rel_key)
+                    }),
+                    None => col.auto_load_relations || global_auto_load,
+                };
+                if should_load {
+                    loaded_any_rel = true;
+                    let mut rel_obj = serde_json::Map::new();
+                    if let Some(sub_fields) = col.effective_relation_fields(&f.name) {
+                        for sf in sub_fields {
+                            rel_obj.insert(sf.clone(), json!(if sf == "id" { "rec_1234567890" } else { "..." }));
+                        }
+                    } else if let Some(target_name) = f.options.get("collectionId").and_then(|v| v.as_str()) {
+                        rel_obj.insert("id".to_string(), json!("rec_1234567890"));
+                        if let Some(target_col) = collections.iter().find(|c| c.name.eq_ignore_ascii_case(target_name)) {
+                            for tf in target_col.schema.iter().take(4) {
+                                if !tf.name.eq_ignore_ascii_case("passwordHash")
+                                    && !tf.name.eq_ignore_ascii_case("tokenKey")
+                                {
+                                    rel_obj.insert(tf.name.clone(), sample_json_val_for_field(tf));
+                                }
+                            }
+                        }
+                    } else {
+                        rel_obj.insert("id".to_string(), json!("rec_1234567890"));
+                    }
+                    sample.insert(rel_key.to_string(), Value::Object(rel_obj));
+                }
+            }
+
+            let sample_json = serde_json::to_string_pretty(&Value::Object(sample))
+                .unwrap_or_else(|_| "{}".to_string());
+            details_section.push_str("\n**Expected Record Shape (`GET /api/");
+            details_section.push_str(&col.name);
+            details_section.push_str("`):**\n```json\n");
+            details_section.push_str(&sample_json);
+            details_section.push_str("\n```\n");
+            if has_any_rel_field && !loaded_any_rel {
+                details_section.push_str("_Note: Relations are OFF by default for this table; pass `?expand=<rel>` or `?with=<rel>` to load nested objects._\n");
+            }
         }
     }
 
@@ -1308,7 +1498,7 @@ fn generate_tables_md(collections: &[Collection]) -> String {
 ## Table Summary
 
 {summary_section}
-## Column Details
+## Column & Resource Details
 {details_section}
 "#
     )
