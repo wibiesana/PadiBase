@@ -2286,7 +2286,7 @@ pub async fn sync_ai_context(pool: &DbPool, functions_dir: &Path) -> Result<()> 
 
     let mut relations_map = HashMap::new();
     for col in &collections {
-        let rels = crate::core::db::detect_table_relations(pool, &col.name)
+        let rels = crate::core::db::get_table_relations(pool, &col.name)
             .await
             .unwrap_or_default();
         relations_map.insert(col.name.clone(), rels);
