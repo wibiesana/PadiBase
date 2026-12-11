@@ -1183,6 +1183,7 @@ fn generate_agents_index_md(roles: &[String]) -> String {
   - `padiBase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
   - `padiBase role list` / `padiBase role add <name>` / `padiBase role remove <name>` — Manage RBAC roles
   - `padiBase cron list` / `padiBase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
+  - `padiBase storage info` / `padiBase storage list [bucket]` / `padiBase storage read <path>` — Inspect storage buckets & read stored files
   - `padiBase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
   - `padiBase migrate make <name>` — Generate a numbered schema migration in `./padi_migrations/`
   - `padiBase migrate` — Apply pending schema migrations (development mode only)
@@ -1198,6 +1199,7 @@ fn generate_agents_index_md(roles: &[String]) -> String {
 | `padiBase admin create` | **Dev & Prod** | Safe for bootstrapping/updating super admin accounts. |
 | `padiBase role list\|add\|remove` | **Dev & Prod** | Safe; `list` is read-only, `add`/`remove` updates RBAC roles in `_params`. |
 | `padiBase cron list\|add\|enable\|disable\|remove\|run` | **Dev & Prod** | Safe for managing scheduled jobs; double-check SQL/function before `cron run` in prod. |
+| `padiBase storage info\|list\|read` | **Dev & Prod** | Read-only inspection of storage buckets and files (supports local & S3). |
 | `padiBase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padiBase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padiBase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
@@ -1932,8 +1934,13 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `POST` | `/api/transactions` (or `/api/batch`) | Atomic multi-operation transaction |
 | `POST` | `/api/sql` (`/api/sql/query`, `/api/sql/execute`) | Execute raw SQL (Admin) |
 | `GET` | `/api/realtime` | Subscribe to Realtime SSE events |
-| `GET` | `/api/storage` (`/api/storage/files`, `/api/storage/buckets`) | List storage files/buckets |
-| `POST` | `/api/storage/buckets` | Create storage bucket |
+| `GET` | `/api/storage` (`/api/storage/files`, `/api/storage/buckets`) | List storage buckets & files (`?bucket=<name>`) |
+| `POST` | `/api/storage/buckets` | Create storage bucket (JSON `{ "name": "..." }`) |
+| `POST` / `DELETE` | `/api/storage/buckets/{{bucket}}` | Create or delete a storage bucket |
+| `POST` | `/api/storage/{{bucket}}` (or `/api/files/{{bucket}}`) | Upload file to a bucket (multipart) |
+| `GET` / `DELETE` | `/api/storage/{{bucket}}/{{filename}}` | Download/view or delete a file in a bucket |
+| `POST` | `/api/files/{{table}}/{{record_id}}` | Upload file attached to a table record |
+| `GET` / `DELETE` | `/api/files/{{table}}/{{record_id}}/{{filename}}` | Download/view or delete a record's file |
 | `GET` / `POST` | `/api/cron/jobs` | List or create scheduled cron jobs (Admin) |
 | `PATCH` / `DELETE` | `/api/cron/jobs/{{id}}` | Update or delete cron job (Admin) |
 | `POST` | `/api/cron/jobs/{{id}}/run` | Trigger a cron job immediately (Admin) |

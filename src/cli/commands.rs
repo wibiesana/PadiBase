@@ -69,6 +69,11 @@ pub enum Commands {
         #[command(subcommand)]
         action: CronCommands,
     },
+    /// Inspect storage buckets and read stored files
+    Storage {
+        #[command(subcommand)]
+        action: StorageCommands,
+    },
     /// Generate mock/seed data for tables (development mode only)
     #[command(name = "seed", alias = "mock")]
     Seed {
@@ -215,6 +220,27 @@ pub enum CronCommands {
         /// Cron job ID or exact name
         id_or_name: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum StorageCommands {
+    /// List storage buckets or files inside a bucket/table
+    #[command(alias = "ls")]
+    List {
+        /// Optional bucket or table name to inspect
+        bucket: Option<String>,
+    },
+    /// Read a stored file's contents (e.g. `padiBase storage read avatars/logo.txt` or `posts/rec123/note.md`)
+    #[command(alias = "cat")]
+    Read {
+        /// Storage path (`bucket/filename` or `table/record_id/filename`)
+        target: String,
+        /// Limit output to first N lines (for text files)
+        #[arg(short = 'n', long)]
+        lines: Option<usize>,
+    },
+    /// Show storage driver, directory/bucket, and usage summary
+    Info,
 }
 
 async fn export_api_collection_cli(
@@ -453,6 +479,11 @@ pub async fn run_cli() -> Result<()> {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             handle_cron_cli(&state, action).await?;
+        }
+        Commands::Storage { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_storage_cli(&state, action).await?;
         }
         Commands::Seed {
             table,
@@ -1352,4 +1383,229 @@ fn generate_mock_value(
             Value::String(format!("{}_{}_{}", field.name, idx + 1, short_uid))
         }
     }
+}
+
+struct CliStorageItem {
+    bucket: String,
+    key: String,
+    size: u64,
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.2} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.2} KB", b / KB)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
+fn collect_local_storage(storage_dir: &Path, bucket_filter: Option<&str>) -> Result<(std::collections::BTreeMap<String, (usize, u64)>, Vec<CliStorageItem>)> {
+    use std::collections::BTreeMap;
+
+    let mut buckets: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    let mut items: Vec<CliStorageItem> = Vec::new();
+
+    if !storage_dir.exists() {
+        return Ok((buckets, items));
+    }
+
+    fn walk_dir(
+        dir: &Path,
+        bucket: &str,
+        rel_prefix: &str,
+        buckets: &mut BTreeMap<String, (usize, u64)>,
+        items: &mut Vec<CliStorageItem>,
+    ) -> Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let fname = entry.file_name().to_string_lossy().into_owned();
+            if fname == ".keep" {
+                continue;
+            }
+            let rel = if rel_prefix.is_empty() {
+                fname.clone()
+            } else {
+                format!("{}/{}", rel_prefix, fname)
+            };
+            if path.is_dir() {
+                walk_dir(&path, bucket, &rel, buckets, items)?;
+            } else if path.is_file() {
+                let size = entry.metadata()?.len();
+                let stat = buckets.entry(bucket.to_string()).or_insert((0, 0));
+                stat.0 += 1;
+                stat.1 += size;
+                items.push(CliStorageItem {
+                    bucket: bucket.to_string(),
+                    key: format!("{}/{}", bucket, rel),
+                    size,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    for entry in fs::read_dir(storage_dir)? {
+        let entry = entry?;
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let bname = entry.file_name().to_string_lossy().into_owned();
+        if let Some(filter) = bucket_filter {
+            if !bname.eq_ignore_ascii_case(filter) {
+                continue;
+            }
+        }
+        buckets.entry(bname.clone()).or_insert((0, 0));
+        walk_dir(&entry.path(), &bname, "", &mut buckets, &mut items)?;
+    }
+
+    items.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok((buckets, items))
+}
+
+async fn handle_storage_cli(state: &AppState, action: StorageCommands) -> Result<()> {
+    use crate::core::storage_s3::S3Client;
+    use std::collections::BTreeMap;
+
+    match action {
+        StorageCommands::Info => {
+            if let Some(s3) = S3Client::from_env() {
+                let objs = s3.list_objects(None).await?;
+                let mut buckets = std::collections::HashSet::new();
+                let mut files = 0usize;
+                let mut total_bytes = 0u64;
+                for o in objs {
+                    if let Some((b, rest)) = o.key.split_once('/') {
+                        buckets.insert(b.to_string());
+                        if !rest.ends_with(".keep") {
+                            files += 1;
+                            total_bytes += o.size;
+                        }
+                    }
+                }
+                println!("Driver  : S3");
+                println!("Buckets : {}", buckets.len());
+                println!("Files   : {}", files);
+                println!("Size    : {}", format_bytes(total_bytes));
+            } else {
+                let (buckets, items) = collect_local_storage(&state.storage_dir, None)?;
+                let total_bytes: u64 = items.iter().map(|i| i.size).sum();
+                println!("Driver  : local ({:?})", state.storage_dir);
+                println!("Buckets : {}", buckets.len());
+                println!("Files   : {}", items.len());
+                println!("Size    : {}", format_bytes(total_bytes));
+            }
+        }
+        StorageCommands::List { bucket } => {
+            let filter = bucket.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let (buckets, items) = if let Some(s3) = S3Client::from_env() {
+                let objs = s3.list_objects(filter).await?;
+                let mut bmap: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+                let mut list = Vec::new();
+                for o in objs {
+                    let Some((b, rest)) = o.key.split_once('/') else {
+                        continue;
+                    };
+                    if let Some(f) = filter {
+                        if !b.eq_ignore_ascii_case(f) {
+                            continue;
+                        }
+                    }
+                    bmap.entry(b.to_string()).or_insert((0, 0));
+                    if rest == ".keep" || rest.ends_with("/.keep") {
+                        continue;
+                    }
+                    let stat = bmap.entry(b.to_string()).or_insert((0, 0));
+                    stat.0 += 1;
+                    stat.1 += o.size;
+                    list.push(CliStorageItem {
+                        bucket: b.to_string(),
+                        key: o.key,
+                        size: o.size,
+                    });
+                }
+                list.sort_by(|a, b| a.key.cmp(&b.key));
+                (bmap, list)
+            } else {
+                collect_local_storage(&state.storage_dir, filter)?
+            };
+
+            if filter.is_none() {
+                if buckets.is_empty() {
+                    println!("ℹ No storage buckets found.");
+                    return Ok(());
+                }
+                println!("{:<28}  {:>8}  {:>12}", "Bucket", "Files", "Size");
+                println!("{}", "-".repeat(52));
+                for (name, (count, size)) in &buckets {
+                    println!("{:<28}  {:>8}  {:>12}", name, count, format_bytes(*size));
+                }
+                println!("\n👉 Inspect files in a bucket: padiBase storage list <bucket>");
+            } else if items.is_empty() {
+                println!("ℹ No files found in bucket '{}'.", filter.unwrap_or(""));
+            } else {
+                println!("{:<60}  {:>12}", "Path", "Size");
+                println!("{}", "-".repeat(74));
+                for item in &items {
+                    println!("{:<60}  {:>12}", item.key, format_bytes(item.size));
+                }
+            }
+        }
+        StorageCommands::Read { target, lines } => {
+            let clean = target.trim().trim_start_matches('/').replace('\\', "/");
+            if clean.is_empty() || clean.contains("..") {
+                anyhow::bail!("Invalid storage path '{}'.", target);
+            }
+
+            let bytes = if let Some(s3) = S3Client::from_env() {
+                match s3.get_object(&clean).await? {
+                    Some((data, _)) => data,
+                    None => anyhow::bail!("File '{}' not found in S3 storage.", clean),
+                }
+            } else {
+                let mut full_path = state.storage_dir.clone();
+                for seg in clean.split('/').filter(|s| !s.is_empty()) {
+                    full_path.push(seg);
+                }
+                if !full_path.is_file() {
+                    anyhow::bail!("File '{}' not found at {:?}.", clean, full_path);
+                }
+                fs::read(&full_path)?
+            };
+
+            match String::from_utf8(bytes) {
+                Ok(text) => {
+                    if let Some(limit) = lines {
+                        for line in text.lines().take(limit) {
+                            println!("{}", line);
+                        }
+                    } else {
+                        print!("{}", text);
+                        if !text.ends_with('\n') {
+                            println!();
+                        }
+                    }
+                }
+                Err(e) => {
+                    let raw = e.into_bytes();
+                    println!(
+                        "ℹ '{}' is a binary file ({}). Use the HTTP API or Dashboard to download it.",
+                        clean,
+                        format_bytes(raw.len() as u64)
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
