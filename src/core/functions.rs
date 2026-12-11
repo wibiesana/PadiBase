@@ -1182,6 +1182,7 @@ fn generate_agents_index_md(roles: &[String]) -> String {
   - `padiBase init` — Interactive setup wizard (`.env`, database driver/credentials, super admin)
   - `padiBase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
   - `padiBase role list` / `padiBase role add <name>` / `padiBase role remove <name>` — Manage RBAC roles
+  - `padiBase resource get <table>` / `padiBase resource set <table> --mode <disabled|all|custom>` — Configure table resource fields & relation mode
   - `padiBase cron list` / `padiBase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
   - `padiBase storage info` / `padiBase storage list [bucket]` / `padiBase storage read <path>` — Inspect storage buckets & read stored files
   - `padiBase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
@@ -1198,6 +1199,7 @@ fn generate_agents_index_md(roles: &[String]) -> String {
 | `padiBase init` | **Initial Setup** | Safe for first-time setup when `.env` is missing; overwriting an existing `.env` is blocked when `APP_ENV=production`. |
 | `padiBase admin create` | **Dev & Prod** | Safe for bootstrapping/updating super admin accounts. |
 | `padiBase role list\|add\|remove` | **Dev & Prod** | Safe; `list` is read-only, `add`/`remove` updates RBAC roles in `_params`. |
+| `padiBase resource get\|set` | **Dev & Prod** | Safe; configures exposed fields & relation mode (`disabled` / `all` / `custom`) for a table. |
 | `padiBase cron list\|add\|enable\|disable\|remove\|run` | **Dev & Prod** | Safe for managing scheduled jobs; double-check SQL/function before `cron run` in prod. |
 | `padiBase storage info\|list\|read` | **Dev & Prod** | Read-only inspection of storage buckets and files (supports local & S3). |
 | `padiBase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
@@ -1283,7 +1285,10 @@ fn format_opt_list(label: &str, list: Option<&[String]>) -> String {
     }
 }
 
-fn generate_tables_md(collections: &[Collection]) -> String {
+fn generate_tables_md(
+    collections: &[Collection],
+    relations_map: &HashMap<String, Vec<crate::core::db::DetectedRelation>>,
+) -> String {
     let global_auto_load = crate::core::env::Env::auto_load_relations();
     let mut summary_section = String::new();
     let mut details_section = String::new();
@@ -1291,7 +1296,7 @@ fn generate_tables_md(collections: &[Collection]) -> String {
     if collections.is_empty() {
         summary_section.push_str("_No collections created yet._\n");
     } else {
-        summary_section.push_str("| Table | Type | Auto Relations | Columns |\n|---|---|---|---|\n");
+        summary_section.push_str("| Table | Type | Relation Mode | Columns |\n|---|---|---|---|\n");
         for col in collections {
             let mut cols: Vec<String> = vec!["id".to_string()];
             for f in &col.schema {
@@ -1304,12 +1309,18 @@ fn generate_tables_md(collections: &[Collection]) -> String {
                 crate::core::schema::CollectionType::View => "view",
                 crate::core::schema::CollectionType::Base => "base",
             };
-            let rel_mode = if col.effective_resource_relations(Some("list")).is_some() {
-                "custom"
-            } else if col.auto_load_relations || global_auto_load {
-                "on"
-            } else {
-                "off"
+            let eff_rels = col.effective_resource_relations(Some("list"));
+            let rel_mode = match eff_rels {
+                Some(list) if list.is_empty() => "disabled",
+                Some(list) if list.len() == 1 && list[0] == "*" => "all",
+                Some(_) => "custom",
+                None => {
+                    if col.auto_load_relations || global_auto_load {
+                        "all"
+                    } else {
+                        "disabled"
+                    }
+                }
             };
             summary_section.push_str(&format!(
                 "| `{}` | `{}` | `{}` | {} |\n",
@@ -1346,14 +1357,13 @@ fn generate_tables_md(collections: &[Collection]) -> String {
 
             // Resource & Relation projection configuration
             details_section.push_str("\n**Resource & Relation Config:**\n");
-            let auto_rel_status = if col.auto_load_relations {
-                "ON (`autoLoadRelations: true`)"
-            } else if global_auto_load {
-                "ON (via global `AUTO_LOAD_RELATIONS=true`)"
-            } else {
-                "OFF (`autoLoadRelations: false`)"
+            let mode_desc = match rel_mode {
+                "custom" => "Custom Relations (`resourceRelations`)",
+                "all" if col.auto_load_relations => "All Relations (`*`) via `autoLoadRelations: true`",
+                "all" => "All Relations (`*`) via global `AUTO_LOAD_RELATIONS=true`",
+                _ => "Disabled (`autoLoadRelations: false`)",
             };
-            details_section.push_str(&format!("- **Auto Load Relations:** {}\n", auto_rel_status));
+            details_section.push_str(&format!("- **Embedded Relations Mode:** {}\n", mode_desc));
 
             let eff_fields = col.effective_resource_fields(Some("list"));
             if let Some(rf) = eff_fields {
@@ -1377,9 +1387,7 @@ fn generate_tables_md(collections: &[Collection]) -> String {
                     custom_rel_parts.push(s);
                 }
             }
-            if custom_rel_parts.is_empty() {
-                details_section.push_str("- **Custom Relations (`resourceRelations`):** _None (follows `autoLoadRelations`)_\n");
-            } else {
+            if !custom_rel_parts.is_empty() {
                 details_section.push_str(&format!(
                     "- **Custom Relations (`resourceRelations`):** {}\n",
                     custom_rel_parts.join(" | ")
@@ -1436,44 +1444,45 @@ fn generate_tables_md(collections: &[Collection]) -> String {
                 sample.insert("updated".to_string(), json!("2026-01-01T00:00:00Z"));
             }
 
-            let eff_rels = col.effective_resource_relations(Some("list"));
-            let has_any_rel_field = col.has_relations();
+            let detected_rels = relations_map
+                .get(&col.name)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let mut loaded_any_rel = false;
-            for f in &col.schema {
-                if !matches!(f.field_type, FieldType::Relation) {
-                    continue;
-                }
-                let rel_key = f.name.strip_suffix("_id").unwrap_or(&f.name);
+            for rel in detected_rels {
                 let should_load = match eff_rels {
                     Some(list) => list.iter().any(|r| {
                         r == "*"
-                            || r.eq_ignore_ascii_case(&f.name)
-                            || r.eq_ignore_ascii_case(rel_key)
+                            || r.eq_ignore_ascii_case(&rel.column)
+                            || r.eq_ignore_ascii_case(&rel.relation_name)
                     }),
                     None => col.auto_load_relations || global_auto_load,
                 };
                 if should_load {
                     loaded_any_rel = true;
                     let mut rel_obj = serde_json::Map::new();
-                    if let Some(sub_fields) = col.effective_relation_fields(&f.name) {
+                    if let Some(sub_fields) = col
+                        .effective_relation_fields(&rel.relation_name)
+                        .or_else(|| col.effective_relation_fields(&rel.column))
+                    {
                         for sf in sub_fields {
-                            rel_obj.insert(sf.clone(), json!(if sf == "id" { "rec_1234567890" } else { "..." }));
-                        }
-                    } else if let Some(target_name) = f.options.get("collectionId").and_then(|v| v.as_str()) {
-                        rel_obj.insert("id".to_string(), json!("rec_1234567890"));
-                        if let Some(target_col) = collections.iter().find(|c| c.name.eq_ignore_ascii_case(target_name)) {
-                            for tf in target_col.schema.iter().take(4) {
-                                if !tf.name.eq_ignore_ascii_case("passwordHash")
-                                    && !tf.name.eq_ignore_ascii_case("tokenKey")
-                                {
-                                    rel_obj.insert(tf.name.clone(), sample_json_val_for_field(tf));
-                                }
-                            }
+                            rel_obj.insert(
+                                sf.clone(),
+                                json!(if sf.eq_ignore_ascii_case(&rel.target_pk) {
+                                    "rec_1234567890"
+                                } else {
+                                    "..."
+                                }),
+                            );
                         }
                     } else {
-                        rel_obj.insert("id".to_string(), json!("rec_1234567890"));
+                        // All Relations (*) default: target_pk + display_col only (matches record.rs & UI)
+                        rel_obj.insert(rel.target_pk.clone(), json!("rec_1234567890"));
+                        if !rel.display_col.eq_ignore_ascii_case(&rel.target_pk) {
+                            rel_obj.insert(rel.display_col.clone(), json!("string"));
+                        }
                     }
-                    sample.insert(rel_key.to_string(), Value::Object(rel_obj));
+                    sample.insert(rel.relation_name.clone(), Value::Object(rel_obj));
                 }
             }
 
@@ -1484,7 +1493,7 @@ fn generate_tables_md(collections: &[Collection]) -> String {
             details_section.push_str("`):**\n```json\n");
             details_section.push_str(&sample_json);
             details_section.push_str("\n```\n");
-            if has_any_rel_field && !loaded_any_rel {
+            if !detected_rels.is_empty() && !loaded_any_rel {
                 details_section.push_str("_Note: Relations are OFF by default for this table; pass `?expand=<rel>` or `?with=<rel>` to load nested objects._\n");
             }
         }
@@ -1529,7 +1538,7 @@ padiBase migrate --force
 
 **What `padiBase migrate` does automatically:**
 - Creates or alters the physical SQL table (SQLite, MySQL, MariaDB, PostgreSQL).
-- Registers or updates collection metadata in `_collections`.
+- Registers or updates table metadata in `_table`.
 - Records the applied file in `_migrations`.
 - Regenerates `.agents/` docs (`tables.md`, `AGENTS.md`, etc.) and `padi_functions/padibase.d.ts`.
 
@@ -2131,7 +2140,7 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `GET` | `/api/health` | Server & database health check |
 | `GET` | `/api/api-collection` | Export full Postman v2.1.0 API collection JSON |
 | `GET` / `POST` | `/api/tables` | List or create tables (Admin) |
-| `GET` / `POST` | `/api/tables/sync` | Introspect DB tables & sync `_collections` (Admin) |
+| `GET` / `POST` | `/api/tables/sync` | Introspect DB tables & sync `_table` (Admin) |
 | `PUT` | `/api/tables/import` | Import table schemas (Admin) |
 | `POST` / `PATCH` | `/api/tables/{{name_or_id}}/rename` | Rename a table (Admin) |
 | `POST` | `/api/transactions` (or `/api/batch`) | Atomic multi-operation transaction |
@@ -2275,9 +2284,20 @@ pub async fn sync_ai_context(pool: &DbPool, functions_dir: &Path) -> Result<()> 
         let _ = std::fs::remove_file(&legacy_agents_md);
     }
 
+    let mut relations_map = HashMap::new();
+    for col in &collections {
+        let rels = crate::core::db::detect_table_relations(pool, &col.name)
+            .await
+            .unwrap_or_default();
+        relations_map.insert(col.name.clone(), rels);
+    }
+
     std::fs::write(agents_dir.join("AGENTS.md"), generate_agents_index_md(&roles))?;
     std::fs::write(agents_dir.join("roles.md"), generate_roles_md(&roles))?;
-    std::fs::write(agents_dir.join("tables.md"), generate_tables_md(&collections))?;
+    std::fs::write(
+        agents_dir.join("tables.md"),
+        generate_tables_md(&collections, &relations_map),
+    )?;
     std::fs::write(agents_dir.join("api-list.md"), generate_api_list_md(&collections))?;
     std::fs::write(agents_dir.join("auth-api.md"), generate_auth_api_md(&collections))?;
     std::fs::write(agents_dir.join("migrations.md"), generate_migrations_md())?;

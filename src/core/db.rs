@@ -1121,10 +1121,10 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
 }
 
 async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
-    // 1. _collections table (VARCHAR(255) for PK/UNIQUE compatibility across MySQL/MariaDB, Postgres, SQLite)
+    // 1. _table metadata table (VARCHAR(255) for PK/UNIQUE compatibility across MySQL/MariaDB, Postgres, SQLite)
     pool.execute(
         r#"
-        CREATE TABLE IF NOT EXISTS `_collections` (
+        CREATE TABLE IF NOT EXISTS `_table` (
             `id` VARCHAR(255) PRIMARY KEY,
             `name` VARCHAR(255) UNIQUE NOT NULL,
             `type` VARCHAR(64) NOT NULL,
@@ -1147,12 +1147,12 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
     )
     .await?;
 
-    // Ensure `realtime`, `autoLoadRelations`, and `blameable` columns exist on existing `_collections` tables
-    if let Ok(cols) = get_existing_table_columns(pool, "_collections").await {
+    // Ensure `realtime`, `autoLoadRelations`, and `blameable` columns exist on existing `_table` tables
+    if let Ok(cols) = get_existing_table_columns(pool, "_table").await {
         if !cols.iter().any(|c| c.eq_ignore_ascii_case("realtime")) {
             let _ = pool
                 .execute(
-                    "ALTER TABLE `_collections` ADD COLUMN `realtime` INTEGER DEFAULT 1;",
+                    "ALTER TABLE `_table` ADD COLUMN `realtime` INTEGER DEFAULT 1;",
                     &[],
                 )
                 .await;
@@ -1160,7 +1160,7 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
         if !cols.iter().any(|c| c.eq_ignore_ascii_case("autoLoadRelations") || c.eq_ignore_ascii_case("auto_load_relations")) {
             let _ = pool
                 .execute(
-                    "ALTER TABLE `_collections` ADD COLUMN `autoLoadRelations` INTEGER DEFAULT 0;",
+                    "ALTER TABLE `_table` ADD COLUMN `autoLoadRelations` INTEGER DEFAULT 0;",
                     &[],
                 )
                 .await;
@@ -1168,7 +1168,7 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
         if !cols.iter().any(|c| c.eq_ignore_ascii_case("blameable")) {
             let _ = pool
                 .execute(
-                    "ALTER TABLE `_collections` ADD COLUMN `blameable` INTEGER DEFAULT 1;",
+                    "ALTER TABLE `_table` ADD COLUMN `blameable` INTEGER DEFAULT 1;",
                     &[],
                 )
                 .await;
@@ -1176,7 +1176,7 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
         if !cols.iter().any(|c| c.eq_ignore_ascii_case("allRule") || c.eq_ignore_ascii_case("all_rule")) {
             let _ = pool
                 .execute(
-                    "ALTER TABLE `_collections` ADD COLUMN `allRule` TEXT;",
+                    "ALTER TABLE `_table` ADD COLUMN `allRule` TEXT;",
                     &[],
                 )
                 .await;
@@ -1184,10 +1184,24 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
         if !cols.iter().any(|c| c.eq_ignore_ascii_case("options")) {
             let _ = pool
                 .execute(
-                    "ALTER TABLE `_collections` ADD COLUMN `options` TEXT;",
+                    "ALTER TABLE `_table` ADD COLUMN `options` TEXT;",
                     &[],
                 )
                 .await;
+        }
+    }
+
+    // Auto-migrate legacy `_collections` table into `_table` if present
+    if let Ok(legacy_rows) = pool.fetch_all("SELECT * FROM `_collections`", &[]).await {
+        for r in &legacy_rows {
+            let col = value_to_collection(r);
+            if !col.name.is_empty() {
+                let _ = save_collection_metadata(pool, &col).await;
+            }
+        }
+        let _ = pool.execute("DROP TABLE IF EXISTS `_collections`;", &[]).await;
+        if !legacy_rows.is_empty() {
+            info!("Migrated {} metadata record(s) from legacy `_collections` to `_table`", legacy_rows.len());
         }
     }
 
@@ -1222,10 +1236,10 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
     // Preload system settings into RAM cache once at startup
     let _ = get_system_settings(pool).await;
 
-    // 4. Default 'users' collection if not exists
+    // 4. Default 'users' table if not exists
     let existing_users = pool
         .fetch_optional(
-            "SELECT `id` FROM `_collections` WHERE `name` = ?",
+            "SELECT `id` FROM `_table` WHERE `name` = ?",
             &[Val::from("users")],
         )
         .await?;
@@ -1314,13 +1328,13 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
         // Ensure existing users collection is marked as Auth type
         let _ = pool
             .execute(
-                "UPDATE `_collections` SET `type` = 'auth' WHERE `name` = 'users' AND `type` != 'auth';",
+                "UPDATE `_table` SET `type` = 'auth' WHERE `name` = 'users' AND `type` != 'auth';",
                 &[],
             )
             .await;
     }
 
-    // 5. Introspect and sync existing physical database tables into _collections
+    // 5. Introspect and sync existing physical database tables into _table
     if let Ok(synced) = sync_existing_tables(pool).await {
         if !synced.is_empty() {
             info!(
@@ -1480,7 +1494,7 @@ pub async fn save_collection_metadata(pool: &DbPool, col: &Collection) -> Result
 
     let sql = if pool.is_mysql() {
         r#"
-        INSERT INTO `_collections` (`id`, `name`, `type`, `schema`, `realtime`, `autoLoadRelations`, `blameable`, `listRule`, `allRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`, `options`, `created`, `updated`)
+        INSERT INTO `_table` (`id`, `name`, `type`, `schema`, `realtime`, `autoLoadRelations`, `blameable`, `listRule`, `allRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`, `options`, `created`, `updated`)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
             `name` = VALUES(`name`),
@@ -1500,7 +1514,7 @@ pub async fn save_collection_metadata(pool: &DbPool, col: &Collection) -> Result
         "#
     } else {
         r#"
-        INSERT INTO `_collections` (`id`, `name`, `type`, `schema`, `realtime`, `autoLoadRelations`, `blameable`, `listRule`, `allRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`, `options`, `created`, `updated`)
+        INSERT INTO `_table` (`id`, `name`, `type`, `schema`, `realtime`, `autoLoadRelations`, `blameable`, `listRule`, `allRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`, `options`, `created`, `updated`)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(`id`) DO UPDATE SET
             `name` = excluded.`name`,
@@ -1700,7 +1714,7 @@ pub async fn get_collection_by_name_or_id(
         .fetch_optional(
             r#"
             SELECT `id`, `name`, `type`, `schema`, `realtime`, `autoLoadRelations`, `blameable`, `listRule`, `allRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`, `options`, `created`, `updated`
-            FROM `_collections`
+            FROM `_table`
             WHERE `id` = ? OR `name` = ?
             "#,
             &[Val::from(name_or_id), Val::from(name_or_id)],
@@ -1727,7 +1741,7 @@ pub async fn list_collections(pool: &DbPool) -> Result<Vec<Collection>> {
         .fetch_all(
             r#"
             SELECT `id`, `name`, `type`, `schema`, `realtime`, `autoLoadRelations`, `blameable`, `listRule`, `allRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`, `options`, `created`, `updated`
-            FROM `_collections`
+            FROM `_table`
             ORDER BY `name` ASC
             "#,
             &[],
@@ -1781,7 +1795,7 @@ pub async fn delete_collection(pool: &DbPool, name_or_id: &str) -> Result<bool> 
     pool.execute(&sql, &[]).await?;
 
     pool.execute(
-        "DELETE FROM `_collections` WHERE `id` = ?",
+        "DELETE FROM `_table` WHERE `id` = ?",
         &[Val::from(&col.id)],
     )
     .await?;

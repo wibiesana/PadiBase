@@ -64,6 +64,11 @@ pub enum Commands {
         #[command(subcommand)]
         action: RoleCommands,
     },
+    /// Configure API Resource & Embedded Relations mode for a table (disabled, all, or custom)
+    Resource {
+        #[command(subcommand)]
+        action: ResourceCommands,
+    },
     /// Manage scheduled background cron jobs
     Cron {
         #[command(subcommand)]
@@ -161,6 +166,33 @@ pub enum RoleCommands {
     Remove {
         /// Role name to remove
         name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ResourceCommands {
+    /// Show current Resource & Embedded Relations settings for a table
+    #[command(alias = "show")]
+    Get {
+        /// Table/collection name
+        table: String,
+    },
+    /// Set Resource & Embedded Relations mode for a table (`disabled`, `all`, or `custom`)
+    Set {
+        /// Table/collection name
+        table: String,
+        /// Relation loading mode: disabled | all | custom
+        #[arg(short, long)]
+        mode: String,
+        /// Exposed table columns (comma-separated, e.g. "id,name,email", or "*" for all)
+        #[arg(short, long)]
+        fields: Option<String>,
+        /// Custom relations to embed when --mode custom (comma-separated, e.g. "user,branch")
+        #[arg(short, long)]
+        relations: Option<String>,
+        /// Custom relation sub-fields when --mode custom (e.g. "user:id,name;branch:id,code,name")
+        #[arg(long)]
+        relation_fields: Option<String>,
     },
 }
 
@@ -474,6 +506,11 @@ pub async fn run_cli() -> Result<()> {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             handle_role_cli(&state, action).await?;
+        }
+        Commands::Resource { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_resource_cli(&state, action).await?;
         }
         Commands::Cron { action } => {
             Env::load(".env");
@@ -1607,6 +1644,152 @@ async fn handle_storage_cli(state: &AppState, action: StorageCommands) -> Result
                     );
                 }
             }
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_resource_cli(state: &AppState, action: ResourceCommands) -> Result<()> {
+    use std::collections::HashMap;
+
+    match action {
+        ResourceCommands::Get { table } => {
+            let col = get_collection_by_name_or_id(&state.db, table.trim())
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+
+            let mode = match col.effective_resource_relations(Some("list")) {
+                Some(list) if list.is_empty() => "disabled",
+                Some(list) if list.len() == 1 && list[0] == "*" => "all",
+                Some(_) => "custom",
+                None => {
+                    if col.auto_load_relations {
+                        "all"
+                    } else {
+                        "disabled"
+                    }
+                }
+            };
+
+            println!("Table             : {}", col.name);
+            println!("Relation Mode     : {}", mode);
+            println!("autoLoadRelations : {}", col.auto_load_relations);
+            println!(
+                "resourceFields    : {}",
+                col.resource_fields
+                    .as_ref()
+                    .map(|v| v.join(", "))
+                    .unwrap_or_else(|| "* (all columns)".to_string())
+            );
+            println!(
+                "resourceRelations : {}",
+                col.resource_relations
+                    .as_ref()
+                    .map(|v| if v.is_empty() { "(none / disabled)".to_string() } else { v.join(", ") })
+                    .unwrap_or_else(|| "(auto)".to_string())
+            );
+            if let Some(ref rf) = col.resource_relation_fields {
+                if !rf.is_empty() {
+                    println!("relationFields    : {:?}", rf);
+                }
+            }
+        }
+        ResourceCommands::Set {
+            table,
+            mode,
+            fields,
+            relations,
+            relation_fields,
+        } => {
+            let mut col = get_collection_by_name_or_id(&state.db, table.trim())
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+
+            let clean_mode = mode.trim().to_lowercase();
+            match clean_mode.as_str() {
+                "disabled" | "off" | "none" => {
+                    col.auto_load_relations = false;
+                    col.resource_relations = Some(Vec::new());
+                    col.list_relations = None;
+                    col.all_relations = None;
+                    col.view_relations = None;
+                    col.resource_relation_fields = None;
+                }
+                "all" | "*" | "auto" => {
+                    col.auto_load_relations = true;
+                    col.resource_relations = None;
+                    col.list_relations = None;
+                    col.all_relations = None;
+                    col.view_relations = None;
+                    col.resource_relation_fields = None;
+                }
+                "custom" => {
+                    col.auto_load_relations = true;
+                    if let Some(rels_str) = relations {
+                        let parsed: Vec<String> = rels_str
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if parsed.is_empty() {
+                            anyhow::bail!("--relations cannot be empty when --mode is 'custom'.");
+                        }
+                        col.resource_relations = Some(parsed);
+                        col.list_relations = None;
+                        col.all_relations = None;
+                        col.view_relations = None;
+                    } else if col.resource_relations.as_ref().map(|v| v.is_empty()).unwrap_or(true) {
+                        anyhow::bail!("--relations is required when switching --mode to 'custom' (e.g. --relations \"user,branch\").");
+                    }
+
+                    if let Some(rf_str) = relation_fields {
+                        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+                        for entry in rf_str.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                            let Some((rel_name, cols_str)) = entry.split_once(':') else {
+                                anyhow::bail!("Invalid --relation-fields segment '{}'. Expected format 'rel:col1,col2'.", entry);
+                            };
+                            let cols: Vec<String> = cols_str
+                                .split(',')
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            if !rel_name.trim().is_empty() && !cols.is_empty() {
+                                map.insert(rel_name.trim().to_string(), cols);
+                            }
+                        }
+                        col.resource_relation_fields = if map.is_empty() { None } else { Some(map) };
+                    }
+                }
+                _ => anyhow::bail!("Invalid --mode '{}'. Must be 'disabled', 'all', or 'custom'.", mode),
+            }
+
+            if let Some(fields_str) = fields {
+                let trimmed = fields_str.trim();
+                if trimmed == "*" || trimmed.is_empty() {
+                    col.resource_fields = None;
+                } else {
+                    let parsed: Vec<String> = trimmed
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    col.resource_fields = Some(parsed);
+                }
+                col.list_fields = None;
+                col.all_fields = None;
+                col.view_fields = None;
+            }
+
+            col.updated = chrono::Utc::now().to_rfc3339();
+            save_collection_metadata(&state.db, &col).await?;
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
+            }
+            println!(
+                "\x1b[32m✓ Updated resource settings for '{}'\x1b[0m (mode: {}, .agents/tables.md synced)",
+                col.name, clean_mode
+            );
         }
     }
 
