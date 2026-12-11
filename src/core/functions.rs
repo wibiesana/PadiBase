@@ -1948,7 +1948,7 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `POST` | `/api/sql` (`/api/sql/query`, `/api/sql/execute`) | Execute raw SQL (Admin) |
 | `GET` | `/api/realtime` | Subscribe to Realtime SSE events |
 | `GET` | `/api/storage` (`/api/storage/files`, `/api/storage/buckets`) | List storage buckets & files (`?bucket=<name>`) |
-| `POST` | `/api/storage/buckets` | Create storage bucket (JSON `{ "name": "..." }`) |
+| `POST` | `/api/storage/buckets` | Create storage bucket (JSON `{{ "name": "..." }}`) |
 | `POST` / `DELETE` | `/api/storage/buckets/{{bucket}}` | Create or delete a storage bucket |
 | `POST` | `/api/storage/{{bucket}}` (or `/api/files/{{bucket}}`) | Upload file to a bucket (multipart) |
 | `GET` / `DELETE` | `/api/storage/{{bucket}}/{{filename}}` | Download/view or delete a file in a bucket |
