@@ -285,7 +285,7 @@ pub async fn rename_function(
     Ok(Json(json!(meta)))
 }
 
-/// POST /api/functions/sync-types - Regenerate `padibase.d.ts` and `AGENTS.md` (Admin Only).
+/// POST /api/functions/sync-types - Regenerate `padibase.d.ts` and `.agents/` docs (Admin Only).
 pub async fn sync_types(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -303,7 +303,7 @@ pub async fn sync_types(
 
     Ok(Json(json!({
         "code": 200,
-        "message": "AI context (padibase.d.ts & AGENTS.md) synchronized successfully."
+        "message": "AI context (padibase.d.ts & .agents/) synchronized successfully."
     })))
 }
 

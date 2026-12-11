@@ -59,6 +59,11 @@ pub enum Commands {
         #[command(subcommand)]
         action: AdminCommands,
     },
+    /// Manage RBAC user roles
+    Role {
+        #[command(subcommand)]
+        action: RoleCommands,
+    },
     /// Export REST Client API Collection (Postman v2.1.0 JSON format compatible with Postman, Insomnia, Thunder Client, Bruno, and VS Code REST Client)
     #[command(name = "api-collection", alias = "export-api-collection")]
     ApiCollection {
@@ -116,6 +121,22 @@ pub enum AdminCommands {
         email: String,
         /// Admin password
         password: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RoleCommands {
+    /// List all active RBAC roles
+    List,
+    /// Add a new RBAC role (e.g. `padiBase role add manager`)
+    Add {
+        /// Role name (lowercase letters, digits, underscores, or hyphens)
+        name: String,
+    },
+    /// Remove an RBAC role (e.g. `padiBase role remove manager`)
+    Remove {
+        /// Role name to remove
+        name: String,
     },
 }
 
@@ -339,13 +360,18 @@ pub async fn run_cli() -> Result<()> {
             AdminCommands::Create { email, password } => {
                 Env::load(".env");
                 let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
-                tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
-            }
+                if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                    tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
+                }
                 state.create_admin(&email, &password).await?;
                 println!("Successfully created admin account: {}", email);
             }
         },
+        Commands::Role { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_role_cli(&state, action).await?;
+        }
         Commands::ApiCollection {
             collection,
             output,
@@ -610,14 +636,76 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
 
     if applied_count > 0 {
         if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
-            tracing::warn!("⚠️  Could not sync AI context in padi_functions: {}", e);
+            tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
         } else {
-            println!("🤖 Synced AI context (AGENTS.md & padibase.d.ts)");
+            println!("🤖 Synced AI context (.agents/ & padi_functions/padibase.d.ts)");
         }
     } else {
         println!("✓ All migrations are already up to date.");
     }
 
+    Ok(())
+}
+
+async fn handle_role_cli(state: &AppState, action: RoleCommands) -> Result<()> {
+    match action {
+        RoleCommands::List => {
+            let roles = crate::core::db::get_available_roles(&state.db).await;
+            println!("Active RBAC roles: {}", roles.join(", "));
+        }
+        RoleCommands::Add { name } => {
+            let clean = name.trim().to_lowercase();
+            if clean.is_empty() || clean.len() > 64 || !is_safe_identifier(&clean) {
+                anyhow::bail!(
+                    "Invalid role name '{}'. Use lowercase letters, digits, '_' or '-' (max 64 chars).",
+                    name
+                );
+            }
+
+            let mut roles = crate::core::db::get_available_roles(&state.db).await;
+            if roles.iter().any(|r| r.eq_ignore_ascii_case(&clean)) {
+                println!("ℹ Role '{}' already exists. Active roles: {}", clean, roles.join(", "));
+                return Ok(());
+            }
+
+            roles.push(clean.clone());
+            crate::core::db::save_system_settings(
+                &state.db,
+                serde_json::json!({ "roles": roles }),
+            )
+            .await?;
+
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
+            }
+            println!("\x1b[32m✓ Added role '{}'.\x1b[0m Active roles: {}", clean, roles.join(", "));
+        }
+        RoleCommands::Remove { name } => {
+            let clean = name.trim().to_lowercase();
+            if clean == "admin" {
+                anyhow::bail!("Cannot remove built-in 'admin' role.");
+            }
+
+            let mut roles = crate::core::db::get_available_roles(&state.db).await;
+            let before = roles.len();
+            roles.retain(|r| !r.eq_ignore_ascii_case(&clean));
+            if roles.len() == before {
+                println!("ℹ Role '{}' was not found. Active roles: {}", clean, roles.join(", "));
+                return Ok(());
+            }
+
+            crate::core::db::save_system_settings(
+                &state.db,
+                serde_json::json!({ "roles": roles }),
+            )
+            .await?;
+
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
+            }
+            println!("\x1b[32m✓ Removed role '{}'.\x1b[0m Active roles: {}", clean, roles.join(", "));
+        }
+    }
     Ok(())
 }
 
