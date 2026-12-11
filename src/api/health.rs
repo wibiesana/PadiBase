@@ -13,6 +13,8 @@ pub async fn api_root(State(state): State<AppState>) -> impl IntoResponse {
         "description": "High performance Backend-as-a-Service written in Rust",
         "version": env!("CARGO_PKG_VERSION"),
         "status": "online",
+        "app_env": crate::core::env::Env::get_or("APP_ENV", "development"),
+        "is_production": crate::core::env::Env::is_production(),
         "database": state.db.driver_name(),
         "supported_databases": ["sqlite", "mysql", "mariadb", "postgres"],
         "endpoints": {
@@ -69,6 +71,8 @@ pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
             "data": {
                 "version": env!("CARGO_PKG_VERSION"),
                 "engine": "rust",
+                "app_env": crate::core::env::Env::get_or("APP_ENV", "development"),
+                "is_production": crate::core::env::Env::is_production(),
                 "database": state.db.driver_name(),
                 "database_connected": db_ok,
                 "supported_databases": ["sqlite", "mysql", "mariadb", "postgres"]
