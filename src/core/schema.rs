@@ -121,6 +121,12 @@ pub struct Collection {
 }
 
 impl Collection {
+    pub fn has_relations(&self) -> bool {
+        self.schema
+            .iter()
+            .any(|f| matches!(f.field_type, FieldType::Relation))
+    }
+
     pub fn new(name: String, collection_type: CollectionType) -> Self {
         let now = Utc::now().to_rfc3339();
         let id = generate_id();

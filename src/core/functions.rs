@@ -1350,7 +1350,20 @@ padiBase migrate --force
 
 ## Supported Field Types
 
-`text`, `number`, `bool`, `email`, `url`, `date`, `json`, `select`, `file`, `relation`
+`text`, `number`, `bool`, `email`, `url`, `date`, `json`, `select` (alias: `enum`), `file`, `relation`
+
+### Select / Enum Field Format
+```json
+{
+  "name": "status",
+  "type": "select",
+  "required": true,
+  "options": {
+    "values": ["draft", "active", "archived"]
+  }
+}
+```
+> Note: `padiBase seed` and `padiBase api-collection` read `options.values` automatically. If you need strict server-side enum enforcement on writes, validate against the allowed list in a `padi_functions/` handler.
 
 ## Examples
 

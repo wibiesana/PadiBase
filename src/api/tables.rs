@@ -119,6 +119,9 @@ pub async fn create(
     if payload.id.is_empty() {
         payload.id = generate_id();
     }
+    if !payload.auto_load_relations && payload.has_relations() {
+        payload.auto_load_relations = true;
+    }
     let now = chrono::Utc::now().to_rfc3339();
     payload.created = now.clone();
     payload.updated = now;

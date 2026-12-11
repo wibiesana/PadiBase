@@ -2500,6 +2500,9 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
         }
 
         let is_auth = (has_email && has_password) || table_name.eq_ignore_ascii_case("users");
+        let has_rel = schema_fields
+            .iter()
+            .any(|f| matches!(f.field_type, FieldType::Relation));
 
         let new_col = Collection {
             id: generate_id(),
@@ -2511,7 +2514,7 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
             },
             schema: schema_fields,
             realtime: true,
-            auto_load_relations: false,
+            auto_load_relations: has_rel,
             blameable: true,
             list_rule: Some("".to_string()),
             all_rule: Some("".to_string()),

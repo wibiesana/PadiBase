@@ -689,15 +689,18 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
         let json_val: serde_json::Value = serde_json::from_str(&raw)
             .map_err(|e| anyhow!("Invalid JSON in migration '{}': {}", fname, e))?;
 
-        let collections: Vec<Collection> = if json_val.is_array() {
-            serde_json::from_value(json_val)?
-        } else if let Some(arr) = json_val.get("collections") {
-            serde_json::from_value(arr.clone())?
+        let raw_items: Vec<serde_json::Value> = if json_val.is_array() {
+            json_val.as_array().cloned().unwrap_or_default()
+        } else if let Some(arr) = json_val.get("collections").and_then(|v| v.as_array()) {
+            arr.clone()
         } else {
-            vec![serde_json::from_value(json_val)?]
+            vec![json_val]
         };
 
-        for mut col in collections {
+        for raw_item in raw_items {
+            let explicit_auto_load = raw_item.get("autoLoadRelations").is_some()
+                || raw_item.get("auto_load_relations").is_some();
+            let mut col: Collection = serde_json::from_value(raw_item)?;
             col.name = col.name.trim().to_lowercase();
             if col.name.is_empty() || col.name.len() > 64 || !is_safe_identifier(&col.name) {
                 anyhow::bail!(
@@ -717,6 +720,9 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
                 }
             }
             col.schema.retain(|f| !is_system_schema_field(&f.name));
+            if !explicit_auto_load && col.has_relations() {
+                col.auto_load_relations = true;
+            }
 
             let now = chrono::Utc::now().to_rfc3339();
             if let Some(existing_col) = get_collection_by_name_or_id(&state.db, &col.name).await? {
