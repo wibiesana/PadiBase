@@ -21,8 +21,8 @@ use crate::core::response::padi_response_middleware;
 use crate::ui::serve_admin_ui;
 
 use super::{
-    admins, api_collection, auth_records, backups, collections, cron, files, functions, health,
-    realtime, records, transactions,
+    admins, api_collection, auth_records, backups, cron, files, functions, health, realtime,
+    records, tables, transactions,
 };
 
 fn is_admin_ui_route(path: &str) -> bool {
@@ -218,26 +218,26 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/api/fn/{*path}", any(functions::invoke_function))
         // Tables & Collections (dual routing: /api/tables and /api/collections)
-        .route("/api/collections", get(collections::list).post(collections::create))
-        .route("/api/collections/sync", post(collections::sync).get(collections::sync))
-        .route("/api/collections/import", put(collections::import_collections))
-        .route(
-            "/api/collections/{name_or_id}",
-            get(collections::get_one)
-                .patch(collections::update)
-                .delete(collections::delete),
-        )
-        .route("/api/collections/{name_or_id}/rename", post(collections::rename).patch(collections::rename))
-        .route("/api/tables/{name_or_id}/rename", post(collections::rename).patch(collections::rename))
-        .route("/api/tables", get(collections::list).post(collections::create))
-        .route("/api/tables/sync", post(collections::sync).get(collections::sync))
-        .route("/api/tables/import", put(collections::import_collections))
+        .route("/api/tables", get(tables::list).post(tables::create))
+        .route("/api/tables/sync", post(tables::sync).get(tables::sync))
+        .route("/api/tables/import", put(tables::import_collections))
         .route(
             "/api/tables/{name_or_id}",
-            get(collections::get_one)
-                .patch(collections::update)
-                .delete(collections::delete),
+            get(tables::get_one)
+                .patch(tables::update)
+                .delete(tables::delete),
         )
+        .route("/api/tables/{name_or_id}/rename", post(tables::rename).patch(tables::rename))
+        .route("/api/collections", get(tables::list).post(tables::create))
+        .route("/api/collections/sync", post(tables::sync).get(tables::sync))
+        .route("/api/collections/import", put(tables::import_collections))
+        .route(
+            "/api/collections/{name_or_id}",
+            get(tables::get_one)
+                .patch(tables::update)
+                .delete(tables::delete),
+        )
+        .route("/api/collections/{name_or_id}/rename", post(tables::rename).patch(tables::rename))
         // Direct REST Routes (Cleanest & Padi Framework Standard): /api/{collection}, /api/{collection}/{id}, etc.
         .route(
             "/api/{collection}",

@@ -1088,10 +1088,10 @@ async fn handle_cron_cli(state: &AppState, action: CronCommands) -> Result<()> {
             delete_cron_job(&state.db, &job_id).await?;
             println!("\x1b[32m✓ Removed cron job '{}'.\x1b[0m", id_or_name);
         }
-        CronCommands::Enable { id_or_name } | CronCommands::Disable { id_or_name } => {
+        CronCommands::Enable { ref id_or_name } | CronCommands::Disable { ref id_or_name } => {
             let enable = matches!(action, CronCommands::Enable { .. });
             let jobs = get_cron_jobs(&state.db).await?;
-            let mut job = find_cron_job(&jobs, &id_or_name).await?.clone();
+            let mut job = find_cron_job(&jobs, id_or_name).await?.clone();
             job.enabled = enable;
             job.updated_at = chrono::Utc::now().to_rfc3339();
             upsert_cron_job(&state.db, job.clone()).await?;
@@ -1115,7 +1115,7 @@ async fn handle_seed_cli(
     use crate::core::auth::{generate_token_key, hash_password};
     use crate::core::db::{get_available_roles, json_get_str};
     use crate::core::record::create_record;
-    use crate::core::schema::{Collection, CollectionType, FieldType, SchemaField};
+    use crate::core::schema::{Collection, CollectionType, FieldType};
     use serde_json::{Map, Value};
     use std::collections::HashMap;
 

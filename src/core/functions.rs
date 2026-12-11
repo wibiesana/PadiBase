@@ -1829,25 +1829,25 @@ fn generate_api_list_md(collections: &[Collection]) -> String {
 
 ## 1. Active Table CRUD Endpoints
 
-Each table automatically exposes both short routes (`/api/{{collection}}`) and backwards-compatible routes (`/api/collections/{{collection}}/records` or `/api/tables/{{collection}}/records`):
+Each table automatically exposes short routes (`/api/{{table}}`) as well as `/api/tables/{{table}}/records`:
 
 {table_routes}
-### Standard Table Operations (`{{collection}}` = table name)
+### Standard Table Operations (`{{table}}` = table name)
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/{{collection}}` | Paginated list (`?page=1&perPage=30&sort=-created&filter=...&expand=...`) |
-| `POST` | `/api/{{collection}}` | Create a new record |
-| `GET` | `/api/{{collection}}/{{id}}` | Get a single record by ID |
-| `PATCH` / `PUT` | `/api/{{collection}}/{{id}}` | Update a record by ID |
-| `DELETE` | `/api/{{collection}}/{{id}}` | Delete a record by ID |
-| `GET` | `/api/{{collection}}/all` | Fetch all records without pagination |
-| `GET` | `/api/{{collection}}/count` | Count records matching optional `filter` |
-| `GET` | `/api/{{collection}}/first` | Fetch first matching record |
-| `POST` | `/api/{{collection}}/create-batch` | Batch insert multiple records |
-| `POST` | `/api/{{collection}}/delete-batch` | Batch delete multiple records by IDs |
-| `GET` | `/api/{{collection}}/export` | Export records (JSON / CSV) |
-| `POST` | `/api/{{collection}}/import` | Import records |
+| `GET` | `/api/{{table}}` | Paginated list (`?page=1&perPage=30&sort=-created&filter=...&expand=...`) |
+| `POST` | `/api/{{table}}` | Create a new record |
+| `GET` | `/api/{{table}}/{{id}}` | Get a single record by ID |
+| `PATCH` / `PUT` | `/api/{{table}}/{{id}}` | Update a record by ID |
+| `DELETE` | `/api/{{table}}/{{id}}` | Delete a record by ID |
+| `GET` | `/api/{{table}}/all` | Fetch all records without pagination |
+| `GET` | `/api/{{table}}/count` | Count records matching optional `filter` |
+| `GET` | `/api/{{table}}/first` | Fetch first matching record |
+| `POST` | `/api/{{table}}/create-batch` | Batch insert multiple records |
+| `POST` | `/api/{{table}}/delete-batch` | Batch delete multiple records by IDs |
+| `GET` | `/api/{{table}}/export` | Export records (JSON / CSV) |
+| `POST` | `/api/{{table}}/import` | Import records |
 
 ---
 
@@ -1861,16 +1861,16 @@ Each table automatically exposes both short routes (`/api/{{collection}}`) and b
 
 ---
 
-## 3. System, Collections, SQL, Realtime, Storage & Ops
+## 3. System, Tables, SQL, Realtime, Storage & Ops
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/health` | Server & database health check |
 | `GET` | `/api/api-collection` | Export full Postman v2.1.0 API collection JSON |
-| `GET` / `POST` | `/api/collections` | List or create collections/tables (Admin) |
-| `GET` / `POST` | `/api/collections/sync` | Introspect DB tables & sync `_collections` (Admin) |
-| `PUT` | `/api/collections/import` | Import collection schemas (Admin) |
-| `POST` / `PATCH` | `/api/collections/{{name_or_id}}/rename` | Rename a collection/table (Admin) |
+| `GET` / `POST` | `/api/tables` | List or create tables (Admin) |
+| `GET` / `POST` | `/api/tables/sync` | Introspect DB tables & sync `_collections` (Admin) |
+| `PUT` | `/api/tables/import` | Import table schemas (Admin) |
+| `POST` / `PATCH` | `/api/tables/{{name_or_id}}/rename` | Rename a table (Admin) |
 | `POST` | `/api/transactions` (or `/api/batch`) | Atomic multi-operation transaction |
 | `POST` | `/api/sql` (`/api/sql/query`, `/api/sql/execute`) | Execute raw SQL (Admin) |
 | `GET` | `/api/realtime` | Subscribe to Realtime SSE events |
@@ -1932,24 +1932,24 @@ fn generate_auth_api_md(collections: &[Collection]) -> String {
 
 ---
 
-## 2. Collection-Scoped User Auth (`/api/{{collection}}/...`)
+## 2. Table-Scoped User Auth (`/api/{{table}}/...`)
 
-For any `auth`-type collection (e.g. `users`, `customers`, `members`), the following endpoints are also available under `/api/{{collection}}/...` (and `/api/tables/{{collection}}/...`):
+For any `auth`-type table (e.g. `users`, `customers`, `members`), the following endpoints are also available under `/api/{{table}}/...` (and `/api/tables/{{table}}/...`):
 
 | Method | Endpoint |
 |---|---|
-| `POST` | `/api/{{collection}}/login` (alias: `/api/{{collection}}/auth-with-password`) |
-| `POST` | `/api/{{collection}}/register` |
-| `POST` | `/api/{{collection}}/logout` |
-| `GET` / `PATCH` / `PUT` | `/api/{{collection}}/me` (alias: `/api/{{collection}}/profile`) |
-| `GET` / `POST` | `/api/{{collection}}/auth-refresh` |
-| `POST` | `/api/{{collection}}/change-password` |
-| `POST` | `/api/{{collection}}/forgot-password` (alias: `request-password-reset`) |
-| `POST` | `/api/{{collection}}/reset-password` (alias: `confirm-password-reset`) |
-| `POST` | `/api/{{collection}}/request-verification` |
-| `POST` | `/api/{{collection}}/confirm-verification` |
-| `POST` | `/api/{{collection}}/records/{{id}}/verify` (Admin) |
-| `POST` | `/api/{{collection}}/records/{{id}}/send-verification` (Admin) |
+| `POST` | `/api/{{table}}/login` (alias: `/api/{{table}}/auth-with-password`) |
+| `POST` | `/api/{{table}}/register` |
+| `POST` | `/api/{{table}}/logout` |
+| `GET` / `PATCH` / `PUT` | `/api/{{table}}/me` (alias: `/api/{{table}}/profile`) |
+| `GET` / `POST` | `/api/{{table}}/auth-refresh` |
+| `POST` | `/api/{{table}}/change-password` |
+| `POST` | `/api/{{table}}/forgot-password` (alias: `request-password-reset`) |
+| `POST` | `/api/{{table}}/reset-password` (alias: `confirm-password-reset`) |
+| `POST` | `/api/{{table}}/request-verification` |
+| `POST` | `/api/{{table}}/confirm-verification` |
+| `POST` | `/api/{{table}}/records/{{id}}/verify` (Admin) |
+| `POST` | `/api/{{table}}/records/{{id}}/send-verification` (Admin) |
 
 ---
 

@@ -402,6 +402,7 @@ export default function handler(req, ctx) {
 ```
 
 ### Pattern 6: Scheduled Cron Job Function (`padi_functions/daily_cleanup.js`)
+> **Direct In-Process Execution:** Cron jobs with `job_type: "function"` execute the JS file directly in-process via `execute_function` (no HTTP call to `/api/fn/...`). Configure via **UI (`Settings -> Cron & Tasks -> JS Function`)** or **CLI (`padiBase cron add "Daily Cleanup" -s "0 2 * * *" -t function --function "daily_cleanup.js"`)**. Set `rule: "admin"` or `rule: "locked"` to restrict HTTP access.
 ```js
 export const config = { methods: ["POST"], rule: "admin" };
 

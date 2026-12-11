@@ -7,6 +7,8 @@
 | File | Purpose |
 |---|---|
 | [tables.md](tables.md) | Active database tables, column names, types, and relations |
+| [api-list.md](api-list.md) | Built-in REST API endpoints, per-table CRUD routes, functions, realtime, and storage |
+| [auth-api.md](auth-api.md) | User & Admin Auth APIs (login, register, me, refresh, password reset, verification) |
 | [migrations.md](migrations.md) | How to create and run schema migrations (`padiBase migrate`) with JSON examples |
 | [js-examples.md](js-examples.md) | Server-side JS functions (`padi_functions/`), runtime APIs, and Patterns 0–6 |
 | [roles.md](roles.md) | Active RBAC roles, `config.rule` expressions, and `padiBase role` CLI commands |
@@ -20,6 +22,8 @@
   - `padiBase init` — Interactive setup wizard (`.env`, database driver/credentials, super admin)
   - `padiBase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
   - `padiBase role list` / `padiBase role add <name>` / `padiBase role remove <name>` — Manage RBAC roles
+  - `padiBase cron list` / `padiBase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
+  - `padiBase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
   - `padiBase migrate make <name>` — Generate a numbered schema migration in `./padi_migrations/`
   - `padiBase migrate` — Apply pending schema migrations (development mode only)
   - `padiBase api-collection` — Export Postman v2.1.0 API collection JSON
