@@ -720,39 +720,6 @@ fn build_table_endpoints(col: &Collection) -> Vec<EndpointSpec> {
     });
 
     items.push(EndpointSpec {
-        id: format!("{}_count", c_name),
-        name: format!("Count {}", title_name),
-        method: "GET".to_string(),
-        path_template: format!("/api/{}/count", c_name),
-        path_params: vec![],
-        query: vec![
-            QueryParamSpec { key: "filter".to_string(), value: String::new(), disabled: true, description: "Optional filter expression".to_string() },
-        ],
-        headers: vec![],
-        body: BodySpec::None,
-        auth_required: !is_public(col.list_rule.as_ref(), true),
-        description: format!("Return total record count for '{}'.", c_name),
-        test_script: None,
-    });
-
-    items.push(EndpointSpec {
-        id: format!("{}_first", c_name),
-        name: format!("Get First {}", title_name),
-        method: "GET".to_string(),
-        path_template: format!("/api/{}/first", c_name),
-        path_params: vec![],
-        query: vec![
-            QueryParamSpec { key: "filter".to_string(), value: String::new(), disabled: true, description: "Optional filter expression".to_string() },
-            QueryParamSpec { key: "sort".to_string(), value: "-created".to_string(), disabled: true, description: "Optional sort order".to_string() },
-        ],
-        headers: vec![],
-        body: BodySpec::None,
-        auth_required: !is_public(col.view_rule.as_ref(), true),
-        description: format!("Retrieve the first matching record from '{}'.", c_name),
-        test_script: None,
-    });
-
-    items.push(EndpointSpec {
         id: format!("{}_get_one", c_name),
         name: format!("Get {} By ID", title_name),
         method: "GET".to_string(),
@@ -782,20 +749,6 @@ fn build_table_endpoints(col: &Collection) -> Vec<EndpointSpec> {
         auth_required: !is_public(col.create_rule.as_ref(), false),
         description: format!("Insert a new record into '{}' (POST /api/{}). Automatically saves the created ID into variable '{{{}}}'.", c_name, c_name, id_var_key),
         test_script: Some(record_id_test_script),
-    });
-
-    items.push(EndpointSpec {
-        id: format!("{}_create_batch", c_name),
-        name: format!("Batch Create {}", title_name),
-        method: "POST".to_string(),
-        path_template: format!("/api/{}/create-batch", c_name),
-        path_params: vec![],
-        query: vec![],
-        headers: vec![],
-        body: BodySpec::Json(json!({ "records": [sample_create.clone()] })),
-        auth_required: !is_public(col.create_rule.as_ref(), false),
-        description: format!("Insert multiple records into '{}' atomically.", c_name),
-        test_script: None,
     });
 
     items.push(EndpointSpec {
@@ -831,48 +784,6 @@ fn build_table_endpoints(col: &Collection) -> Vec<EndpointSpec> {
         body: BodySpec::None,
         auth_required: !is_public(col.delete_rule.as_ref(), false),
         description: format!("Delete an existing record in '{}' by ID.", c_name),
-        test_script: None,
-    });
-
-    items.push(EndpointSpec {
-        id: format!("{}_delete_batch", c_name),
-        name: format!("Batch Delete {}", title_name),
-        method: "POST".to_string(),
-        path_template: format!("/api/{}/delete-batch", c_name),
-        path_params: vec![],
-        query: vec![],
-        headers: vec![],
-        body: BodySpec::Json(json!({ "ids": [format!("{{{{{}}}}}", id_var_key)] })),
-        auth_required: !is_public(col.delete_rule.as_ref(), false),
-        description: format!("Delete multiple records from '{}' by ID list.", c_name),
-        test_script: None,
-    });
-
-    items.push(EndpointSpec {
-        id: format!("{}_export", c_name),
-        name: format!("Export Records JSON ({})", title_name),
-        method: "GET".to_string(),
-        path_template: format!("/api/{}/export", c_name),
-        path_params: vec![],
-        query: vec![],
-        headers: vec![],
-        body: BodySpec::None,
-        auth_required: true,
-        description: format!("Export all records from table '{}' as raw JSON.", c_name),
-        test_script: None,
-    });
-
-    items.push(EndpointSpec {
-        id: format!("{}_import", c_name),
-        name: format!("Import Records JSON ({})", title_name),
-        method: "POST".to_string(),
-        path_template: format!("/api/{}/import", c_name),
-        path_params: vec![],
-        query: vec![],
-        headers: vec![],
-        body: BodySpec::Json(json!([sample_create])),
-        auth_required: true,
-        description: format!("Bulk import an array of record objects into '{}'.", c_name),
         test_script: None,
     });
 
