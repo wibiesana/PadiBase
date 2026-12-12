@@ -13,8 +13,35 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  build-ui:
+    name: Build Frontend (Quasar SPA)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'ui/package-lock.json'
+
+      - name: Install & Build Frontend
+        working-directory: ui
+        run: |
+          npm install --no-audit --no-fund
+          npx quasar build
+
+      - name: Upload UI Static Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-static
+          path: src/ui/static
+
   build:
     name: Build (${{ matrix.asset_name }})
+    needs: build-ui
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -54,18 +81,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Download UI Static Assets
+        uses: actions/download-artifact@v4
         with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: 'ui/package-lock.json'
-
-      - name: Build Frontend (Quasar SPA)
-        working-directory: ui
-        run: |
-          npm ci
-          npx quasar build
+          name: ui-static
+          path: src/ui/static
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
