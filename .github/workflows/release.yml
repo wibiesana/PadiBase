@@ -90,7 +90,6 @@ jobs:
           mkdir -p dist_pkg
           cp "target/${{ matrix.target }}/release/padiBase" dist_pkg/
           tar -C dist_pkg -czf "${ARCHIVE}" "padiBase"
-          echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
 
       - name: Package Binary (Windows)
         if: matrix.archive == 'zip'
@@ -102,13 +101,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist_pkg | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/padiBase.exe" -Destination dist_pkg/
           Compress-Archive -Path "dist_pkg/padiBase.exe" -DestinationPath "$ARCHIVE"
-          "ARCHIVE=$ARCHIVE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
           name: padiBase-${{ matrix.asset_name }}
-          path: ${{ env.ARCHIVE }}
+          path: padiBase-*.${{ matrix.archive }}
 
   release:
     name: Create GitHub Release
