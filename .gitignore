@@ -13,7 +13,7 @@
 *.db-wal
 *.db-journal
 
-# Node / Quasar / Frontend (padi_ui)
+# Node / Quasar / Frontend (ui)
 node_modules/
 **/node_modules/
 .quasar/
