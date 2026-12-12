@@ -12,3 +12,16 @@
 *.db-shm
 *.db-wal
 *.db-journal
+
+# Node / Quasar / Frontend (padi_ui)
+node_modules/
+**/node_modules/
+.quasar/
+**/.quasar/
+dist/
+**/dist/
+quasar.config.*.temporary.compiled*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
