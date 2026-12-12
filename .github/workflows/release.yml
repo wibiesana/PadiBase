@@ -137,12 +137,13 @@ jobs:
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: padiBase-*
           path: artifacts
           merge-multiple: true
 
       - name: Generate SHA256 Checksums
         working-directory: artifacts
-        run: sha256sum * > SHA256SUMS.txt
+        run: sha256sum *.zip *.tar.gz > SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
