@@ -1,0 +1,133 @@
+name: Release Multi-OS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.asset_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_name: windows-x86_64
+            ext: .exe
+            archive: zip
+
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_name: linux-x86_64
+            ext: ""
+            archive: tar.gz
+
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_name: linux-arm64
+            ext: ""
+            archive: tar.gz
+
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset_name: macos-x86_64
+            ext: ""
+            archive: tar.gz
+
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset_name: macos-arm64
+            ext: ""
+            archive: tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'ui/package-lock.json'
+
+      - name: Build Frontend (Quasar SPA)
+        working-directory: ui
+        run: |
+          npm ci
+          npx quasar build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build Backend (Release)
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package Binary (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "$VERSION" != v* ]]; then VERSION="v0.1.0"; fi
+          ARCHIVE="padiBase-${VERSION}-${{ matrix.asset_name }}.tar.gz"
+          mkdir -p dist_pkg
+          cp "target/${{ matrix.target }}/release/padiBase" dist_pkg/
+          tar -C dist_pkg -czf "${ARCHIVE}" "padiBase"
+          echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
+
+      - name: Package Binary (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $VERSION = "${{ github.ref_name }}"
+          if (-not $VERSION.StartsWith("v")) { $VERSION = "v0.1.0" }
+          $ARCHIVE = "padiBase-$VERSION-${{ matrix.asset_name }}.zip"
+          New-Item -ItemType Directory -Force -Path dist_pkg | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/padiBase.exe" -Destination dist_pkg/
+          Compress-Archive -Path "dist_pkg/padiBase.exe" -DestinationPath "$ARCHIVE"
+          "ARCHIVE=$ARCHIVE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: padiBase-${{ matrix.asset_name }}
+          path: ${{ env.ARCHIVE }}
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256 Checksums
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

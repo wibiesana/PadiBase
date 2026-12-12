@@ -37,7 +37,11 @@
 
 ```
 PadiBase/
+├── .github/
+│   └── workflows/
+│       └── release.yml     # GitHub Actions Multi-OS release build (Windows, Linux, macOS)
 ├── Cargo.toml
+├── ui/                     # Admin Dashboard Frontend Source (Quasar / Vue 3 SPA)
 ├── src/
 │   ├── lib.rs              # Library exports & App State
 │   ├── main.rs             # Application entrypoint & Tracing logger
@@ -59,7 +63,7 @@ PadiBase/
 │   │   └── health.rs       # Health check endpoint
 │   ├── ui/                 # Embedded Admin Dashboard
 │   │   ├── mod.rs          # rust-embed handler
-│   │   └── static/         # HTML5 + Tailwind SPA Dashboard
+│   │   └── static/         # Quasar SPA build output (di-embed ke binary)
 │   └── cli/                # Command Line Interface
 │       └── commands.rs     # Clap commands (serve, admin create, version)
 ```
@@ -95,13 +99,49 @@ Akses di browser:
 - **Admin Dashboard**: [http://127.0.0.1:8085/_padibase/](http://127.0.0.1:8085/_padibase/)
 - **REST API**: [http://127.0.0.1:8085/api/](http://127.0.0.1:8085/api/)
 
-### 2. Membuat Akun Admin via CLI
+### 2. Development Mode & Build Release
+
+#### Mode Development (Backend + Frontend HMR)
+```bash
+# Terminal 1: Backend Rust
+cargo run
+
+# Terminal 2: Frontend Quasar (HMR / live-reload)
+cd ui
+npm install
+npm run dev
+```
+
+#### Build Release Lokal (Single Executable Binary)
+Karena `rust-embed` menyematkan asset dari `src/ui/static/` saat kompilasi Rust, build frontend terlebih dahulu sebelum `cargo build --release`:
+```bash
+cd ui
+npm ci
+npx quasar build
+cd ..
+cargo build --release
+```
+Hasil binary tersedia di `target/release/padiBase` (atau `target/release/padiBase.exe` di Windows).
+
+#### Release Multi-OS Otomatis (Windows, Linux, macOS)
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) otomatis mem-build frontend dan binary Rust untuk:
+- **Windows** (`x86_64-pc-windows-msvc`) — `.zip`
+- **Linux** (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) — `.tar.gz`
+- **macOS** (`x86_64-apple-darwin`, `aarch64-apple-darwin`) — `.tar.gz`
+
+Cukup push tag versi (contoh `v0.1.0`) untuk menerbitkan GitHub Release beserta `SHA256SUMS.txt`:
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+### 3. Membuat Akun Admin via CLI
 
 ```bash
 cargo run -- admin create admin@example.com "password_rahasia_123"
 ```
 
-### 3. Ekspor API Collection untuk REST Client (Padi Rust Style)
+### 4. Ekspor API Collection untuk REST Client (Padi Rust Style)
 
 Sama seperti di **Padi Rust**, Anda dapat mengekspor spesifikasi API Collection dalam format **Postman Collection v2.1.0** yang langsung dapat diimpor ke **Postman**, **Insomnia**, **Thunder Client**, **Bruno**, maupun **VS Code REST Client**:
 
