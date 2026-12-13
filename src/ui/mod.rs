@@ -259,7 +259,8 @@ async fn stream_public_file(
     )
 }
 
-/// Serve a single file from `padi_public` if enabled and present, otherwise fall back to Admin UI favicon.
+/// Serve a favicon from `padi_public` when `PADI_PUBLIC_ENABLED=true` (returning 404 if absent
+/// so public sites never fall back to the Admin UI favicon); otherwise fall back to Admin UI favicon when enabled.
 pub async fn serve_favicon(
     State(state): State<AppState>,
     method: Method,
@@ -267,19 +268,50 @@ pub async fn serve_favicon(
     uri: Uri,
 ) -> Response {
     let name = uri.path().trim_start_matches('/');
-    if Env::padi_public_enabled() && !name.is_empty() && is_safe_public_path(name) {
-        if let Ok(canon_base) = tokio::fs::canonicalize(&state.public_dir).await {
-            if let Ok(canon_file) = tokio::fs::canonicalize(canon_base.join(name)).await {
-                if canon_file.starts_with(&canon_base) {
-                    if let Some(resp) =
-                        stream_public_file(&canon_file, name, &headers, method == Method::HEAD).await
+    if Env::padi_public_enabled() {
+        if method != Method::GET && method != Method::HEAD {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        if !name.is_empty() && is_safe_public_path(name) {
+            if let Ok(canon_base) = tokio::fs::canonicalize(&state.public_dir).await {
+                let single = [name];
+                let candidates: &[&str] = if name == "favicon.ico" {
+                    &["favicon.ico", "favicon.svg", "favicon.png"]
+                } else {
+                    &single
+                };
+                for candidate in candidates {
+                    if let Ok(canon_file) =
+                        tokio::fs::canonicalize(canon_base.join(candidate)).await
                     {
-                        return resp;
+                        if canon_file.starts_with(&canon_base) {
+                            if let Some(resp) = stream_public_file(
+                                &canon_file,
+                                candidate,
+                                &headers,
+                                method == Method::HEAD,
+                            )
+                            .await
+                            {
+                                return resp;
+                            }
+                        }
                     }
                 }
             }
         }
+        return StatusCode::NOT_FOUND.into_response();
     }
+
+    let ui_enabled_str = Env::get_or("ADMIN_UI_ENABLED", "true");
+    let ui_disabled = matches!(
+        ui_enabled_str.trim().to_ascii_lowercase().as_str(),
+        "false" | "0" | "no" | "off"
+    );
+    if ui_disabled {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
     serve_admin_ui(headers, axum::extract::Path(Some("favicon.svg".to_string())))
         .await
         .into_response()

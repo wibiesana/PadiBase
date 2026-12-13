@@ -2995,6 +2995,38 @@ async function exportAll(format = 'postman') {
 .pad-3 { padding: 3px; }
 .gap-4 { gap: 4px; }
 
+.btn-tab-inline {
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: #a5b4fc !important;
+  border-radius: 8px;
+  padding: 4px 10px;
+  transition: all 0.16s ease;
+
+  &:hover {
+    background: rgba(99, 102, 241, 0.24);
+    border-color: rgba(129, 140, 248, 0.65);
+    color: #e0e7ff !important;
+  }
+}
+
+.btn-icon-30 {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  transition: all 0.16s ease;
+
+  &:hover {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.4);
+  }
+}
+
 .no-shrink { flex-shrink: 0; }
 .lh-15 { line-height: 1.5; }
 .lh-14 { line-height: 1.4; }
