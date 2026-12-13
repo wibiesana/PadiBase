@@ -214,6 +214,8 @@ pub struct InitEnvConfig {
     pub app_debug: bool,
     pub app_host: String,
     pub app_port: String,
+    pub padi_public_enabled: bool,
+    pub padi_public_dir: String,
     pub db_driver: InitDbDriver,
     pub db_host: String,
     pub db_port: String,
@@ -230,6 +232,8 @@ impl Default for InitEnvConfig {
             app_debug: true,
             app_host: "127.0.0.1".to_string(),
             app_port: "8085".to_string(),
+            padi_public_enabled: false,
+            padi_public_dir: "./padi_public".to_string(),
             db_driver: InitDbDriver::Sqlite,
             db_host: "127.0.0.1".to_string(),
             db_port: "3306".to_string(),
@@ -539,6 +543,16 @@ impl Env {
         } else {
             cfg.app_port.trim()
         };
+        let padi_public_dir = if cfg.padi_public_dir.trim().is_empty() {
+            "./padi_public"
+        } else {
+            cfg.padi_public_dir.trim()
+        };
+        let padi_public_dir_line = if cfg.padi_public_enabled {
+            format!("PADI_PUBLIC_DIR={}", format_env_value(padi_public_dir))
+        } else {
+            format!("# PADI_PUBLIC_DIR={}", format_env_value(padi_public_dir))
+        };
 
         let sqlite_block = if cfg.db_driver == InitDbDriver::Sqlite {
             let db_path = if cfg.db_database.trim().is_empty() {
@@ -741,8 +755,8 @@ RATE_LIMIT_PER_MINUTE=0
 # ADMIN_UI_ENABLED: Set to false in production to disable /_padibase and /dashboard UI (returns 404).
 ADMIN_UI_ENABLED=true
 # PADI_PUBLIC_ENABLED: Set to true to host a public SPA/static site from PADI_PUBLIC_DIR at /.
-PADI_PUBLIC_ENABLED=false
-# PADI_PUBLIC_DIR=./padi_public
+PADI_PUBLIC_ENABLED={padi_public_enabled}
+{padi_public_dir_line}
 # ADMIN_ALLOWED_IPS: Comma-separated IPs allowed to access /_padibase, /dashboard, and admin APIs
 #   Supports `localhost`, IPv4, IPv6 (e.g. 127.0.0.1,::1,192.168.1.10). Leave commented or `*` to allow all IPs.
 # ADMIN_ALLOWED_IPS=127.0.0.1,::1
@@ -796,6 +810,8 @@ SMTP_FROM_ADDRESS=noreply@example.com
             app_debug = cfg.app_debug,
             app_host = app_host,
             app_port = app_port,
+            padi_public_enabled = cfg.padi_public_enabled,
+            padi_public_dir_line = padi_public_dir_line,
             active_label = active_label,
             sqlite_block = sqlite_block,
             mysql_block = mysql_block,
@@ -891,6 +907,8 @@ mod tests {
             app_debug: false,
             app_host: "0.0.0.0".to_string(),
             app_port: "9090".to_string(),
+            padi_public_enabled: true,
+            padi_public_dir: "./custom_public".to_string(),
             db_driver: InitDbDriver::MySql,
             db_host: "10.0.0.5".to_string(),
             db_port: "3307".to_string(),
@@ -913,6 +931,8 @@ mod tests {
         assert!(contents.contains("DB_DATABASE=prod_db"));
         assert!(contents.contains("DB_USERNAME=padi_user"));
         assert!(contents.contains("DB_PASSWORD=\"secret #1\""));
+        assert!(contents.contains("PADI_PUBLIC_ENABLED=true"));
+        assert!(contents.contains("PADI_PUBLIC_DIR=./custom_public"));
         assert!(contents.contains("# DB_DRIVER=sqlite"));
         assert!(contents.contains("# DB_DRIVER=postgres"));
 

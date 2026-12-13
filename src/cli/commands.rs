@@ -447,6 +447,7 @@ pub async fn run_cli() -> Result<()> {
             let app_env = Env::get_or("APP_ENV", "development");
             let app_debug = Env::is_debug();
             let resp_fmt = Env::get_or("RESPONSE_FORMAT", "full");
+            let public_dir_display = state.public_dir.to_string_lossy().to_string();
             // Start background cron scheduler daemon
             crate::core::cron::start_cron_scheduler(state.db.clone());
             let app = create_router(state);
@@ -459,11 +460,22 @@ pub async fn run_cli() -> Result<()> {
 
             let addr: SocketAddr = bind_str.parse()?;
             info!(
-                "🌾 padiBase running at http://{} [env: {}, debug: {}, db: {}, format: {}]",
-                addr, app_env, app_debug, db_driver, resp_fmt
+                "🌾 padiBase running at http://{} [env: {}, debug: {}, db: {}, format: {}, public: {}]",
+                addr,
+                app_env,
+                app_debug,
+                db_driver,
+                resp_fmt,
+                if Env::padi_public_enabled() { "on" } else { "off" }
             );
             info!("👉 Admin Dashboard available at http://{}/_padibase/", addr);
             info!("👉 REST API endpoints available at http://{}/api/", addr);
+            if Env::padi_public_enabled() {
+                info!(
+                    "👉 Public site available at http://{}/ (dir: {})",
+                    addr, public_dir_display
+                );
+            }
 
             use axum::serve::ListenerExt;
             let listener = tokio::net::TcpListener::bind(addr)
@@ -984,6 +996,13 @@ fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
     let app_debug = !matches!(app_env.as_str(), "production" | "prod");
     let app_host = prompt_line("Server Host", Some("127.0.0.1"))?;
     let app_port = prompt_line("Server Port", Some("8085"))?;
+    let padi_public_enabled =
+        prompt_yes_no("Enable Public Static Hosting at / (PADI_PUBLIC_ENABLED)?", false)?;
+    let padi_public_dir = if padi_public_enabled {
+        prompt_line("Public Static Directory (PADI_PUBLIC_DIR)", Some("./padi_public"))?
+    } else {
+        "./padi_public".to_string()
+    };
 
     let db_driver = prompt_db_driver()?;
 
@@ -993,6 +1012,8 @@ fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
         app_debug,
         app_host,
         app_port,
+        padi_public_enabled,
+        padi_public_dir: padi_public_dir.clone(),
         db_driver,
         ..InitEnvConfig::default()
     };
@@ -1020,6 +1041,13 @@ fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
 
     Env::write_configured_file(env_path, &cfg, true)?;
     println!("\n\x1b[32m✓ Created .env configuration file.\x1b[0m");
+    if padi_public_enabled {
+        crate::core::app::ensure_public_dir(Path::new(&padi_public_dir))?;
+        println!(
+            "\x1b[32m✓ Initialized public directory '{}' with default index.html.\x1b[0m",
+            padi_public_dir
+        );
+    }
     Ok(true)
 }
 
