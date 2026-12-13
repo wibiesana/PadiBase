@@ -286,43 +286,44 @@ pub async fn get_settings(
         let mut out = settings;
         if let Some(obj) = out.as_object_mut() {
             obj.remove("smtp");
-            obj.insert(
-                "runtime_env".to_string(),
-                json!({
-                    "app_env": Env::get_or("APP_ENV", "development"),
-                    "app_host": Env::get_or("APP_HOST", "127.0.0.1"),
-                    "app_port": Env::get_or("APP_PORT", "8085"),
-                    "app_debug": Env::is_debug(),
-                    "response_format": Env::get_or("RESPONSE_FORMAT", "full"),
-                    "auto_load_relations": Env::auto_load_relations(),
-                    "db_driver": state.db.driver_name(),
-                    "admin_ui_enabled": is_truthy("ADMIN_UI_ENABLED", true),
-                    "admin_allowed_ips": Env::get_or("ADMIN_ALLOWED_IPS", ""),
-                    "padi_public_enabled": Env::padi_public_enabled(),
-                    "padi_public_dir": state.public_dir.to_string_lossy().to_string(),
-                    "cors_allowed_origins": Env::get_or("CORS_ALLOWED_ORIGINS", "*"),
-                    "security_headers": is_truthy("SECURITY_HEADERS", true),
-                    "rate_limit_per_minute": Env::get_int("RATE_LIMIT_PER_MINUTE", 0),
-                    "trust_proxy_hops": Env::get_int("TRUST_PROXY_HOPS", 1),
-                    "jwt_expiry_days": Env::get_int("JWT_EXPIRY_DAYS", 14),
-                    "jwt_remember_days": Env::get_int("JWT_REMEMBER_DAYS", 30),
-                    "admin_jwt_expiry_days": Env::get_int("ADMIN_JWT_EXPIRY_DAYS", 7),
-                    "realtime_redis_enabled": !Env::get_or("REALTIME_REDIS_URL", "").trim().is_empty(),
-                    "realtime_redis_channel": Env::get_or("REALTIME_REDIS_CHANNEL", "padibase:realtime"),
-                    "storage_driver": Env::get_or("STORAGE_DRIVER", "local"),
-                    "storage_dir": state.storage_dir.to_string_lossy().to_string(),
-                    "max_upload_mb": Env::get_int("MAX_UPLOAD_MB", 50),
-                    "storage_max_total_mb": Env::get_int("STORAGE_MAX_TOTAL_MB", 0),
-                    "s3_configured": s3_active,
-                    "s3_endpoint": Env::get_or("S3_ENDPOINT", ""),
-                    "s3_bucket": Env::get_or("S3_BUCKET", ""),
-                    "s3_region": Env::get_or("S3_REGION", "us-east-1"),
-                    "s3_prefix": Env::get_or("S3_PREFIX", ""),
-                    "s3_force_path_style": is_truthy("S3_FORCE_PATH_STYLE", true),
-                    "cron_enabled": is_truthy("CRON_ENABLED", true),
-                    "cron_distributed_lock": is_truthy("CRON_DISTRIBUTED_LOCK", true),
-                    "schema_cache_ttl_secs": Env::schema_cache_ttl_ms() / 1000,
-                    "smtp": {
+            let mut runtime_env = serde_json::Map::new();
+            for (k, v) in [
+                ("app_env", json!(Env::get_or("APP_ENV", "development"))),
+                ("app_host", json!(Env::get_or("APP_HOST", "127.0.0.1"))),
+                ("app_port", json!(Env::get_or("APP_PORT", "8085"))),
+                ("app_debug", json!(Env::is_debug())),
+                ("response_format", json!(Env::get_or("RESPONSE_FORMAT", "full"))),
+                ("auto_load_relations", json!(Env::auto_load_relations())),
+                ("db_driver", json!(state.db.driver_name())),
+                ("admin_ui_enabled", json!(is_truthy("ADMIN_UI_ENABLED", true))),
+                ("admin_allowed_ips", json!(Env::get_or("ADMIN_ALLOWED_IPS", ""))),
+                ("padi_public_enabled", json!(Env::padi_public_enabled())),
+                ("padi_public_dir", json!(state.public_dir.to_string_lossy().to_string())),
+                ("cors_allowed_origins", json!(Env::get_or("CORS_ALLOWED_ORIGINS", "*"))),
+                ("security_headers", json!(is_truthy("SECURITY_HEADERS", true))),
+                ("rate_limit_per_minute", json!(Env::get_int("RATE_LIMIT_PER_MINUTE", 0))),
+                ("trust_proxy_hops", json!(Env::get_int("TRUST_PROXY_HOPS", 1))),
+                ("jwt_expiry_days", json!(Env::get_int("JWT_EXPIRY_DAYS", 14))),
+                ("jwt_remember_days", json!(Env::get_int("JWT_REMEMBER_DAYS", 30))),
+                ("admin_jwt_expiry_days", json!(Env::get_int("ADMIN_JWT_EXPIRY_DAYS", 7))),
+                ("realtime_redis_enabled", json!(!Env::get_or("REALTIME_REDIS_URL", "").trim().is_empty())),
+                ("realtime_redis_channel", json!(Env::get_or("REALTIME_REDIS_CHANNEL", "padibase:realtime"))),
+                ("storage_driver", json!(Env::get_or("STORAGE_DRIVER", "local"))),
+                ("storage_dir", json!(state.storage_dir.to_string_lossy().to_string())),
+                ("max_upload_mb", json!(Env::get_int("MAX_UPLOAD_MB", 50))),
+                ("storage_max_total_mb", json!(Env::get_int("STORAGE_MAX_TOTAL_MB", 0))),
+                ("s3_configured", json!(s3_active)),
+                ("s3_endpoint", json!(Env::get_or("S3_ENDPOINT", ""))),
+                ("s3_bucket", json!(Env::get_or("S3_BUCKET", ""))),
+                ("s3_region", json!(Env::get_or("S3_REGION", "us-east-1"))),
+                ("s3_prefix", json!(Env::get_or("S3_PREFIX", ""))),
+                ("s3_force_path_style", json!(is_truthy("S3_FORCE_PATH_STYLE", true))),
+                ("cron_enabled", json!(is_truthy("CRON_ENABLED", true))),
+                ("cron_distributed_lock", json!(is_truthy("CRON_DISTRIBUTED_LOCK", true))),
+                ("schema_cache_ttl_secs", json!(Env::schema_cache_ttl_ms() / 1000)),
+                (
+                    "smtp",
+                    json!({
                         "enabled": smtp.enabled,
                         "host": smtp.host,
                         "port": smtp.port,
@@ -333,9 +334,12 @@ pub async fn get_settings(
                         "ehlo_domain": smtp.ehlo_domain,
                         "from_name": smtp.from_name,
                         "from_address": smtp.from_address,
-                    }
-                }),
-            );
+                    }),
+                ),
+            ] {
+                runtime_env.insert(k.to_string(), v);
+            }
+            obj.insert("runtime_env".to_string(), serde_json::Value::Object(runtime_env));
         }
         return Ok(Json(out));
     }
