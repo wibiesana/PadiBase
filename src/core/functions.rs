@@ -1174,12 +1174,14 @@ fn generate_agents_index_md(roles: &[String]) -> String {
 | [js-sdk.md](js-sdk.md) | Client-side usage guide for `padi_js_sdk` (`padibase` npm package) |
 | [roles.md](roles.md) | Active RBAC roles, `config.rule` expressions, and `padiBase role` CLI commands |
 | [security-and-performance.md](security-and-performance.md) | Guardrails for safe, fast, and lightweight PadiBase functions, queries, auth, and `.env` |
+| [reverse-proxy.md](reverse-proxy.md) | Reverse proxy (Nginx, Caddy/FrankenPHP), CDN (`TRUST_PROXY`, `TRUST_PROXY_HOPS`), and SSE troubleshooting |
 
 - TypeScript definitions for `padi_functions/*.js` IDE autocomplete live at `../padi_functions/padibase.d.ts` (use `@param {{import('./padibase').PadiRequest}} req`).
 
 ## Quick Reference
 
 - **Active Roles:** {roles_display}
+- **Runtime Folders (Production):** `padi_data/`, `padi_functions/`, `padi_public/` *(dev-only: `.agents/`, `migrations/`, `api_collection/`)*
 - **CLI Commands:**
   - `padiBase init` — Interactive setup wizard (`.env`, database driver/credentials, super admin)
   - `padiBase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
@@ -1188,7 +1190,7 @@ fn generate_agents_index_md(roles: &[String]) -> String {
   - `padiBase cron list` / `padiBase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
   - `padiBase storage info` / `padiBase storage list [bucket]` / `padiBase storage read <path>` — Inspect storage buckets & read stored files
   - `padiBase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
-  - `padiBase migrate make <name>` — Generate a numbered schema migration in `./padi_migrations/`
+  - `padiBase migrate make <name>` — Generate a numbered schema migration in `./migrations/`
   - `padiBase migrate` — Apply pending schema migrations (development mode only)
   - `padiBase api-collection` — Export Postman v2.1.0 API collection JSON
 
@@ -1207,15 +1209,6 @@ fn generate_agents_index_md(roles: &[String]) -> String {
 | `padiBase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padiBase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padiBase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
-
-## Reverse Proxy, CDN & Client IP Troubleshooting
-
-- **Same-host proxy (`127.0.0.1` / `::1`)**: When Nginx, Caddy, or FrankenPHP runs on the same machine and proxies to `127.0.0.1:<port>`, PadiBase automatically trusts `X-Forwarded-For` / `X-Real-IP` even when `TRUST_PROXY=false`.
-- **Separate container or VPS (non-loopback peer IP, e.g. Docker `172.x.x.x` or another host)**: You **must** set `TRUST_PROXY=true` in `.env`. Otherwise PadiBase ignores forwarding headers and sees every user as the proxy's IP—causing shared `429` rate limits across all users or `403` / allowlist mismatches on `ADMIN_ALLOWED_IPS`.
-- **Proxy + CDN chains (`TRUST_PROXY_HOPS`)**: PadiBase reads `X-Forwarded-For` from the **right**. Use `TRUST_PROXY_HOPS=1` for a single proxy (FrankenPHP/Caddy/Nginx → PadiBase), or `TRUST_PROXY_HOPS=2` when chaining a CDN + proxy (Cloudflare → FrankenPHP/Nginx → PadiBase). Ensure the proxy *appends* (`$proxy_add_x_forwarded_for` in Nginx) rather than overwriting `X-Forwarded-For`.
-- **SSE (`/api/realtime*`) delayed or disconnected**:
-  - **Nginx**: Add a dedicated `location /api/realtime` block with `proxy_buffering off;`, `proxy_cache off;`, `proxy_http_version 1.1;`, `proxy_set_header Connection '';`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, and `proxy_read_timeout 24h;`, then run `sudo nginx -t && sudo systemctl reload nginx`.
-  - **Caddy / FrankenPHP**: Exclude `/api/realtime*` from `encode` compression and set `flush_interval -1` inside `reverse_proxy`.
 "#
     )
 }
@@ -1537,10 +1530,10 @@ fn generate_migrations_md() -> String {
 
 ## Workflow
 
-AI agents can create or update tables declaratively by generating a numbered JSON file in `./padi_migrations/*.json` and running `padiBase migrate`:
+AI agents can create or update tables declaratively by generating a numbered JSON file in `./migrations/*.json` and running `padiBase migrate`:
 
 ```bash
-# 1. Generate a numbered migration file (e.g. ./padi_migrations/001_create_posts.json)
+# 1. Generate a numbered migration file (e.g. ./migrations/001_create_posts.json)
 padiBase migrate make create_posts
 
 #    Optional: override derived table name
@@ -1583,7 +1576,7 @@ padiBase migrate --force
 
 ## Examples
 
-### Example 1: Create a New Table with Relation (`./padi_migrations/001_create_posts.json`)
+### Example 1: Create a New Table with Relation (`./migrations/001_create_posts.json`)
 
 ```json
 {
@@ -1606,7 +1599,7 @@ padiBase migrate --force
 }
 ```
 
-### Example 2: Multi-Table Migration (`./padi_migrations/002_create_orders.json`)
+### Example 2: Multi-Table Migration (`./migrations/002_create_orders.json`)
 
 You can also place an array of collections (or `{ "collections": [...] }`) in a single migration file:
 
@@ -2176,6 +2169,15 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `GET` / `POST` | `/api/backups` | List or create backups (Admin) |
 | `POST` | `/api/backups/{{filename}}/restore` | Restore a backup (Admin) |
 | `GET` / `POST` / `PATCH` | `/api/settings` | Read or update system settings & RBAC roles (Admin) |
+
+---
+
+## 4. Response Envelope (`RESPONSE_FORMAT`) & Query Parameters
+
+- **`RESPONSE_FORMAT=full`** *(default)*: `{{"success": true, "message": "...", "message_code": "...", "item": ... | "items": [...], "meta": {{ "page", "perPage", "totalItems", "totalPages" }}, "debug": ...}}` (note: `debug` is only included when `APP_DEBUG=true`).
+- **`RESPONSE_FORMAT=simple`**: `{{"success": true, "message": "...", "item": ... | "items": [...], "meta": ...}}`.
+- **`RESPONSE_FORMAT=raw`**: Returns the raw JSON record/array directly without an envelope.
+- **Common List Query Params** (`/api/{{table}}` & `/api/collections/{{table}}/records`): `page`, `perPage`, `sort` (e.g. `-created_at`), `filter` (e.g. `status="active"`), and `expand` (comma-separated relation fields).
 "#
     )
 }
@@ -2467,17 +2469,110 @@ fn generate_security_perf_md() -> &'static str {
 - **Upload limits & quota**: single files default to `MAX_UPLOAD_MB=50`. Set `STORAGE_MAX_TOTAL_MB` in `.env` (0 = unlimited) when public registration is enabled so local disk cannot be exhausted.
 - **Active content sandbox**: `.html`, `.svg`, `.xml`, and `.js` uploads are served as `attachment` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`.
 - **Cron reliability**: slow jobs will not overlap on the same node; keep `CRON_DISTRIBUTED_LOCK=true` in multi-node setups. HTTP cron previews are capped at 8 KiB.
+  ```bash
+  # Scheduled SQL cleanup
+  padiBase cron add cleanup_logs -s "0 3 * * *" -t sql --target "DELETE FROM logs WHERE created_at < datetime('now', '-30 days')"
+  # Scheduled JS function (padi_functions/daily_digest.js)
+  padiBase cron add daily_digest -s "0 8 * * *" -t function --target daily_digest
+  # Scheduled HTTP webhook
+  padiBase cron add ping_health -s "*/5 * * * *" -t http --target "/api/health" --method GET
+  ```
 
 ## 4. Production `.env` Checklist
 - `APP_ENV=production` and `APP_DEBUG=false` (never expose SQL profiler blocks publicly).
 - `JWT_SECRET` ≥ 32 random characters (startup fails in production if weak).
 - Restrict `CORS_ALLOWED_ORIGINS` (avoid `*`), enable `RATE_LIMIT_PER_MINUTE`, and keep `AUTH_RATE_LIMIT_PER_MINUTE` tight (e.g. `15`).
 - Restrict Studio/admin access via `ADMIN_UI_ENABLED=false` or `ADMIN_ALLOWED_IPS=...`.
+- If hosting a frontend at `/`, set `PADI_PUBLIC_ENABLED=true` and place built static/SPA assets in `PADI_PUBLIC_DIR` (`./padi_public`); keep `PADI_PUBLIC_ENABLED=false` for API-only servers.
 - Behind reverse proxies (e.g. Cloudflare → Nginx), ensure Nginx appends `$proxy_add_x_forwarded_for` and set `TRUST_PROXY=true` + `TRUST_PROXY_HOPS=<proxy_count>` (PadiBase reads `X-Forwarded-For` from the **right**).
 "#
 }
 
+fn generate_reverse_proxy_md() -> &'static str {
+    r#"# PadiBase Reverse Proxy, CDN & Client IP Guide
+
+> **Auto-generated by PadiBase.** Read this when diagnosing reverse proxy, CDN, client IP (`429` / `403`), or Realtime SSE (`/api/realtime`) issues.
+
+---
+
+## 1. Client IP Resolution (`TRUST_PROXY` & `TRUST_PROXY_HOPS`)
+PadiBase's `resolve_client_ip` only trusts `X-Forwarded-For` / `X-Real-IP` when **`TRUST_PROXY=true`** OR the TCP peer IP is loopback (`127.0.0.1` / `::1`).
+
+- **Same-host proxy (`127.0.0.1` / `::1`)**: When Nginx, Caddy, or FrankenPHP runs on the same machine and proxies to `127.0.0.1:<port>`, `X-Forwarded-For` is trusted automatically even with `TRUST_PROXY=false`.
+- **Separate container or VPS (non-loopback peer IP, e.g. Docker `172.x.x.x` or another host)**: You **must** set `TRUST_PROXY=true` in `.env`. Otherwise PadiBase ignores forwarding headers and sees every user as the proxy's IP—causing shared `429 Too Many Requests` rate limits across all users or `403` / allowlist mismatches on `ADMIN_ALLOWED_IPS`.
+- **Proxy + CDN chains (`TRUST_PROXY_HOPS`)**: PadiBase reads `X-Forwarded-For` from the **right** so clients cannot spoof their IP:
+  - Single proxy (`User -> FrankenPHP/Caddy/Nginx -> PadiBase`): `TRUST_PROXY_HOPS=1`
+  - CDN + proxy (`User -> Cloudflare -> FrankenPHP/Nginx -> PadiBase`): `TRUST_PROXY_HOPS=2`
+  - Always ensure the proxy **appends** to `X-Forwarded-For` rather than overwriting it.
+
+## 2. Nginx Configuration (`/api/realtime` SSE & IP Forwarding)
+If Realtime SSE events are delayed/stalled or client IPs are overwritten, check the Nginx virtual host (`/etc/nginx/sites-available/*.conf` on Ubuntu/Debian or `/etc/nginx/conf.d/*.conf` on RHEL/CentOS):
+
+```nginx
+server {
+    listen 80;
+    server_name api.yourdomain.com;
+
+    client_max_body_size 64M;
+
+    # Dedicated SSE block: must disable buffering & caching
+    location /api/realtime {
+        proxy_pass http://127.0.0.1:8085;
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 24h;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8085;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+Validate and reload Nginx after editing:
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+## 3. Caddy / FrankenPHP Configuration
+Exclude `/api/realtime*` from compression and set `flush_interval -1`:
+```caddyfile
+api.yourdomain.com {
+    @not_sse {
+        not path /api/realtime*
+    }
+    encode @not_sse zstd gzip
+
+    reverse_proxy 127.0.0.1:8085 {
+        flush_interval -1
+    }
+}
+```
+
+## 4. Public Static & SPA Hosting (`padi_public`)
+- **Env flags**: Set `PADI_PUBLIC_ENABLED=true` and `PADI_PUBLIC_DIR=./padi_public` in `.env` to serve a built SPA or static site at `/`. If `index.html` is missing when enabled, PadiBase creates a lightweight *"Under Development"* `index.html` without overwriting existing files.
+- **Static / SPA export only (no Node.js SSR)**: Frameworks like Next.js (`output: 'export'`), Nuxt (`ssr: false` / `nuxi generate`), Quasar SPA, Vite, or React must be built as static files (`base: '/'`).
+- **Reserved prefixes**: Client-side routes must not start with `/api/*`, `/_padibase/*`, or `/dashboard/*`. Missing non-HTML asset extensions (e.g. `.js`, `.css`, `.png`) return `404` instead of falling back to `index.html`.
+- **Caching & Favicons**: Static assets under `assets/`, `_app/`, and `.woff`/`.woff2` are served with `Cache-Control: public, max-age=31536000, immutable` and `ETag`. When `PADI_PUBLIC_ENABLED=true`, `/favicon.ico` and `/favicon.svg` only serve from `PADI_PUBLIC_DIR` (returning `404` if absent, never falling back to the Admin UI favicon).
+"#
+}
+
 pub async fn sync_ai_context(pool: &DbPool, functions_dir: &Path) -> Result<()> {
+    // Only generate `.agents/` and `padibase.d.ts` in development mode.
+    if !crate::core::env::Env::is_development() {
+        return Ok(());
+    }
     if !functions_dir.exists() {
         std::fs::create_dir_all(functions_dir)?;
     }
@@ -2531,6 +2626,10 @@ pub async fn sync_ai_context(pool: &DbPool, functions_dir: &Path) -> Result<()> 
     std::fs::write(
         agents_dir.join("security-and-performance.md"),
         generate_security_perf_md(),
+    )?;
+    std::fs::write(
+        agents_dir.join("reverse-proxy.md"),
+        generate_reverse_proxy_md(),
     )?;
     Ok(())
 }

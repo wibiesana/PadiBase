@@ -112,13 +112,13 @@ pub enum Commands {
         #[arg(short, long)]
         force: bool,
     },
-    /// Run local schema migrations from ./padi_migrations/*.json (development mode only)
+    /// Run local schema migrations from ./migrations/*.json (development mode only)
     Migrate {
         #[command(subcommand)]
         action: Option<MigrateCommands>,
 
         /// Directory containing migration JSON files
-        #[arg(short, long, default_value = "./padi_migrations", global = true)]
+        #[arg(short, long, default_value = "./migrations", global = true)]
         path: PathBuf,
 
         /// Re-apply already recorded migrations
@@ -985,6 +985,9 @@ fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
     }
 
     let app_name = prompt_line("App Name", Some("PadiBase Studio"))?;
+    println!("\nSelect App Environment:");
+    println!("  - development : For local/dev work (enables migrate, seed/mock, api-collection, .agents/ docs, APP_DEBUG=true)");
+    println!("  - production  : For live servers (blocks migrate, seed/mock, api-collection, init --force; skips .agents/ docs, APP_DEBUG=false)");
     let app_env = loop {
         let val = prompt_line("App Environment (development/production)", Some("development"))?;
         let lower = val.to_ascii_lowercase();

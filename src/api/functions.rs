@@ -292,6 +292,13 @@ pub async fn sync_types(
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     require_admin(&state, &headers).await?;
 
+    if !crate::core::env::Env::is_development() {
+        return Ok(Json(json!({
+            "code": 200,
+            "message": "AI context generation (padibase.d.ts & .agents/) is skipped when APP_ENV is not development."
+        })));
+    }
+
     sync_ai_context(&state.db, &state.functions_dir)
         .await
         .map_err(|e| {
