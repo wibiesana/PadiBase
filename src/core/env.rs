@@ -93,6 +93,7 @@ static FAST_RESPONSE_FORMAT: AtomicU8 = AtomicU8::new(ResponseFormat::Full as u8
 static FAST_TRUST_PROXY: AtomicBool = AtomicBool::new(false);
 static FAST_AUTH_RATE_LIMIT: AtomicU32 = AtomicU32::new(60);
 static FAST_SCHEMA_CACHE_TTL_MS: AtomicU64 = AtomicU64::new(0);
+static FAST_PADI_PUBLIC_ENABLED: AtomicBool = AtomicBool::new(false);
 
 fn parse_bool_str(v: &str) -> bool {
     let s = v.trim();
@@ -137,6 +138,9 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
     let schema_cache_ttl_secs = map_get_non_empty(cache, "SCHEMA_CACHE_TTL_SECS")
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(0);
+    let padi_public_enabled = map_get_non_empty(cache, "PADI_PUBLIC_ENABLED")
+        .map(parse_bool_str)
+        .unwrap_or(false);
 
     let resp_fmt = match map_get_non_empty(cache, "RESPONSE_FORMAT") {
         Some(f) if f.trim().eq_ignore_ascii_case("simple") => ResponseFormat::Simple,
@@ -154,6 +158,7 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
     FAST_TRUST_PROXY.store(trust_proxy, Ordering::Release);
     FAST_AUTH_RATE_LIMIT.store(auth_rate_limit, Ordering::Release);
     FAST_SCHEMA_CACHE_TTL_MS.store(schema_cache_ttl_secs.saturating_mul(1000), Ordering::Release);
+    FAST_PADI_PUBLIC_ENABLED.store(padi_public_enabled, Ordering::Release);
 
     let app_name = map_get_non_empty(cache, "APP_NAME")
         .unwrap_or("PadiBase Studio")
@@ -460,6 +465,13 @@ impl Env {
         FAST_AUTH_RATE_LIMIT.load(Ordering::Relaxed) as u64
     }
 
+    /// Lock-free O(1) check: True when `PADI_PUBLIC_ENABLED=true` (default false).
+    #[inline]
+    pub fn padi_public_enabled() -> bool {
+        Self::ensure_loaded();
+        FAST_PADI_PUBLIC_ENABLED.load(Ordering::Relaxed)
+    }
+
     /// Get the cached `AppConfig` snapshot.
     #[inline]
     pub fn config() -> AppConfig {
@@ -722,6 +734,9 @@ SECURITY_HEADERS=true
 RATE_LIMIT_PER_MINUTE=0
 # ADMIN_UI_ENABLED: Set to false in production to disable /_padibase and /dashboard UI (returns 404).
 ADMIN_UI_ENABLED=true
+# PADI_PUBLIC_ENABLED: Set to true to host a public SPA/static site from PADI_PUBLIC_DIR at /.
+PADI_PUBLIC_ENABLED=false
+# PADI_PUBLIC_DIR=./padi_public
 # ADMIN_ALLOWED_IPS: Comma-separated IPs allowed to access /_padibase, /dashboard, and admin APIs
 #   Supports `localhost`, IPv4, IPv6 (e.g. 127.0.0.1,::1,192.168.1.10). Leave commented or `*` to allow all IPs.
 # ADMIN_ALLOWED_IPS=127.0.0.1,::1

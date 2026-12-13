@@ -1,9 +1,14 @@
 use axum::{
     body::Body,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::State,
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
 use rust_embed::Embed;
+use tokio_util::io::ReaderStream;
+
+use crate::core::app::AppState;
+use crate::core::env::Env;
 
 #[derive(Embed)]
 #[folder = "src/ui/static/"]
@@ -137,6 +142,201 @@ pub async fn serve_admin_ui(
     // Fallback to embedded index.html
     if let Some(content) = Asset::get("index.html") {
         return build_embedded_response("index.html", content, &headers);
+    }
+
+    StatusCode::NOT_FOUND.into_response()
+}
+
+fn is_safe_public_path(trimmed: &str) -> bool {
+    if trimmed.contains("..") || trimmed.contains('\\') || trimmed.contains('\0') {
+        return false;
+    }
+    for segment in trimmed.split('/') {
+        if segment.starts_with('.') && segment != ".well-known" {
+            return false;
+        }
+    }
+    true
+}
+
+fn public_cache_control(rel_path: &str) -> &'static str {
+    if rel_path.ends_with(".html") || rel_path.ends_with(".htm") {
+        "public, max-age=0, must-revalidate"
+    } else if rel_path.starts_with("assets/")
+        || rel_path.starts_with("_app/")
+        || rel_path.ends_with(".woff2")
+        || rel_path.ends_with(".woff")
+    {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=86400"
+    }
+}
+
+async fn stream_public_file(
+    canon_file: &std::path::Path,
+    rel_hint: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let meta = tokio::fs::metadata(canon_file).await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+
+    let len = meta.len();
+    let mtime_nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let etag = format!("\"{}-{}\"", len, mtime_nanos);
+    let cache_control = public_cache_control(rel_hint);
+
+    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+        if inm.trim() == etag {
+            return Some(
+                Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header(
+                        header::ETAG,
+                        HeaderValue::from_str(&etag).unwrap_or(HeaderValue::from_static("")),
+                    )
+                    .header(header::CACHE_CONTROL, HeaderValue::from_static(cache_control))
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| StatusCode::NOT_MODIFIED.into_response()),
+            );
+        }
+    }
+
+    let file = tokio::fs::File::open(canon_file).await.ok()?;
+    let stream = ReaderStream::new(file);
+    let mime = mime_guess::from_path(canon_file).first_or_octet_stream();
+
+    let mut builder = Response::builder()
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(mime.as_ref())
+                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        )
+        .header(header::CONTENT_LENGTH, len)
+        .header(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+
+    if let Ok(etag_val) = HeaderValue::from_str(&etag) {
+        builder = builder.header(header::ETAG, etag_val);
+    }
+
+    Some(
+        builder
+            .body(Body::from_stream(stream))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+    )
+}
+
+/// Serve a single file from `padi_public` if enabled and present, otherwise fall back to Admin UI favicon.
+pub async fn serve_favicon(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let name = uri.path().trim_start_matches('/');
+    if Env::padi_public_enabled() && !name.is_empty() && is_safe_public_path(name) {
+        if let Ok(canon_base) = tokio::fs::canonicalize(&state.public_dir).await {
+            if let Ok(canon_file) = tokio::fs::canonicalize(canon_base.join(name)).await {
+                if canon_file.starts_with(&canon_base) {
+                    if let Some(resp) = stream_public_file(&canon_file, name, &headers).await {
+                        return resp;
+                    }
+                }
+            }
+        }
+    }
+    serve_admin_ui(headers, axum::extract::Path(Some("favicon.svg".to_string())))
+        .await
+        .into_response()
+}
+
+/// Serve static files and SPA fallback (`index.html`) from `PADI_PUBLIC_DIR` when `PADI_PUBLIC_ENABLED=true`.
+pub async fn serve_padi_public(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !Env::padi_public_enabled() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let trimmed = uri.path().trim_start_matches('/');
+    if trimmed == "api"
+        || trimmed.starts_with("api/")
+        || trimmed == "_padibase"
+        || trimmed.starts_with("_padibase/")
+        || trimmed == "dashboard"
+        || trimmed.starts_with("dashboard/")
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    if !is_safe_public_path(trimmed) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let Ok(canon_base) = tokio::fs::canonicalize(&state.public_dir).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let rel_target = if trimmed.is_empty() {
+        "index.html"
+    } else {
+        trimmed
+    };
+
+    let candidate = canon_base.join(rel_target);
+    if let Ok(canon_target) = tokio::fs::canonicalize(&candidate).await {
+        if canon_target.starts_with(&canon_base) {
+            let resolved = if tokio::fs::metadata(&canon_target)
+                .await
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+            {
+                let dir_index = canon_target.join("index.html");
+                tokio::fs::canonicalize(&dir_index).await.ok()
+            } else {
+                Some(canon_target)
+            };
+
+            if let Some(canon_file) = resolved {
+                if canon_file.starts_with(&canon_base) {
+                    let hint = if canon_file.ends_with("index.html") {
+                        "index.html"
+                    } else {
+                        rel_target
+                    };
+                    if let Some(resp) = stream_public_file(&canon_file, hint, &headers).await {
+                        return resp;
+                    }
+                }
+            }
+        }
+    }
+
+    // Missing static asset with a non-HTML extension should return 404 instead of index.html
+    let last_segment = rel_target.rsplit('/').next().unwrap_or(rel_target);
+    let is_asset_extension = last_segment.contains('.')
+        && !last_segment.ends_with(".html")
+        && !last_segment.ends_with(".htm");
+    if is_asset_extension {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    // SPA fallback to index.html
+    let index_path = canon_base.join("index.html");
+    if let Ok(canon_index) = tokio::fs::canonicalize(&index_path).await {
+        if canon_index.starts_with(&canon_base) {
+            if let Some(resp) = stream_public_file(&canon_index, "index.html", &headers).await {
+                return resp;
+            }
+        }
     }
 
     StatusCode::NOT_FOUND.into_response()

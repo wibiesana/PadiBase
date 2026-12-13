@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::core::app::AppState;
 use crate::core::response::padi_response_middleware;
-use crate::ui::serve_admin_ui;
+use crate::ui::{serve_admin_ui, serve_favicon, serve_padi_public};
 
 use super::{
     admins, api_collection, auth_records, backups, cron, files, functions, health, realtime,
@@ -26,8 +26,7 @@ use super::{
 };
 
 fn is_admin_ui_route(path: &str) -> bool {
-    path == "/"
-        || path == "/_padibase"
+    path == "/_padibase"
         || path.starts_with("/_padibase/")
         || path == "/dashboard"
         || path.starts_with("/dashboard/")
@@ -727,16 +726,17 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/favicon.ico",
-            get(|h: HeaderMap| async move { serve_admin_ui(h, Path(Some("favicon.svg".to_string()))).await }),
+            get(serve_favicon),
         )
         .route(
             "/favicon.svg",
-            get(|h: HeaderMap| async move { serve_admin_ui(h, Path(Some("favicon.svg".to_string()))).await }),
+            get(serve_favicon),
         )
         .route(
             "/",
-            get(|| async { Redirect::temporary("/_padibase/") }),
+            get(serve_padi_public),
         )
+        .fallback(serve_padi_public)
         .layer(middleware::from_fn(admin_access_guard))
         .layer(middleware::from_fn_with_state(
             state.clone(),

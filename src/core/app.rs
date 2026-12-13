@@ -14,6 +14,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub storage_dir: PathBuf,
     pub functions_dir: PathBuf,
+    pub public_dir: PathBuf,
 }
 
 impl AppState {
@@ -42,6 +43,14 @@ impl AppState {
             std::fs::create_dir_all(&functions_dir)?;
         }
 
+        let public_dir = super::env::Env::get("PADI_PUBLIC_DIR")
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("padi_public"));
+        if super::env::Env::padi_public_enabled() && !public_dir.exists() {
+            std::fs::create_dir_all(&public_dir)?;
+        }
+
         let db = init_db_with_url(&data_dir, db_url).await?;
         let realtime = RealtimeHub::new();
         super::functions::refresh_override_routes(&functions_dir);
@@ -52,6 +61,7 @@ impl AppState {
             data_dir,
             storage_dir,
             functions_dir,
+            public_dir,
         })
     }
 

@@ -293,6 +293,8 @@ pub async fn get_settings(
                     "db_driver": state.db.driver_name(),
                     "admin_ui_enabled": is_truthy("ADMIN_UI_ENABLED", true),
                     "admin_allowed_ips": Env::get_or("ADMIN_ALLOWED_IPS", ""),
+                    "padi_public_enabled": Env::padi_public_enabled(),
+                    "padi_public_dir": state.public_dir.to_string_lossy().to_string(),
                     "cors_allowed_origins": Env::get_or("CORS_ALLOWED_ORIGINS", "*"),
                     "security_headers": is_truthy("SECURITY_HEADERS", true),
                     "rate_limit_per_minute": Env::get_int("RATE_LIMIT_PER_MINUTE", 0),

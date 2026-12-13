@@ -355,6 +355,18 @@ pub async fn padi_response_middleware(
         return res;
     }
 
+    let override_match = super::functions::match_override_function(
+        req.method().as_str(),
+        path,
+    );
+    let is_api_route = path.starts_with("/api") || path.ends_with("/all");
+    if override_match.is_none() && !is_api_route {
+        // Static/SPA requests (e.g. padi_public) bypass API rate-limiter and session checks
+        let mut res = next.run(req).await;
+        apply_security_headers(res.headers_mut(), None);
+        return res;
+    }
+
     let is_api_collection_export = path == "/api/api-collection"
         || path == "/api/api-collection.json"
         || path == "/api/export/api-collection"
@@ -425,17 +437,6 @@ pub async fn padi_response_middleware(
     } else {
         None
     };
-    let override_match = super::functions::match_override_function(
-        req.method().as_str(),
-        req.uri().path(),
-    );
-
-    let is_api_route = path.starts_with("/api") || path.ends_with("/all");
-    if override_match.is_none() && !is_api_route {
-        let mut res = next.run(req).await;
-        apply_security_headers(res.headers_mut(), rate_info);
-        return res;
-    }
 
     let db_driver = state.db.driver_name();
     let exec_req = async move {
