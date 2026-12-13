@@ -35,27 +35,27 @@ export const useAuthStore = defineStore('auth', {
       }
     },
 
-    async login(email, password) {
+    async login(email, password, remember = true) {
       this.loading = true
       try {
         const res = await apiFetch('/api/admins/auth-with-password', {
           method: 'POST',
-          body: { identity: email.trim(), password },
+          body: { identity: email.trim(), password, remember },
           skipAuthRedirect: true,
         })
         const token = res?.token || res?.item?.token || ''
         const admin = res?.admin || res?.item?.admin || { email: email.trim() }
         this.token = token
         this.admin = admin
-        setAdminToken(token)
-        setAdminUser(admin)
+        setAdminToken(token, remember)
+        setAdminUser(admin, remember)
         return true
       } finally {
         this.loading = false
       }
     },
 
-    async setupFirstAdmin(email, password) {
+    async setupFirstAdmin(email, password, remember = true) {
       this.loading = true
       try {
         await apiFetch('/api/admins', {
@@ -64,7 +64,7 @@ export const useAuthStore = defineStore('auth', {
           skipAuthRedirect: true,
         })
         this.needsSetup = false
-        return await this.login(email, password)
+        return await this.login(email, password, remember)
       } finally {
         this.loading = false
       }

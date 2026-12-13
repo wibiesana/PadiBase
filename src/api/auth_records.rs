@@ -29,6 +29,9 @@ pub struct AuthRecordPasswordRequest {
     pub password: String,
     #[serde(default)]
     pub collection: Option<String>,
+    /// `false` = 1-day session, `true` = `JWT_REMEMBER_DAYS` (default 30), omitted = `JWT_EXPIRY_DAYS` (default 14).
+    #[serde(default)]
+    pub remember: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -289,7 +292,7 @@ async fn handle_auth_with_password(
         &email,
         &role,
         Some(col.id.clone()),
-        14,
+        crate::core::auth::user_token_days(payload.remember),
         Some(&token_key),
     )
     .map_err(|e| {
@@ -474,7 +477,7 @@ async fn handle_register(
         &email,
         &role,
         Some(col.id.clone()),
-        14,
+        crate::core::auth::user_token_days(None),
         Some(&initial_token_key),
     )
     .map_err(|e| {
@@ -1011,7 +1014,7 @@ async fn handle_change_password(
         &claims.email,
         &claims.role,
         Some(col.id.clone()),
-        14,
+        crate::core::auth::refreshed_token_days(&claims),
         Some(&rotated_token_key),
     )
     .map_err(|e| {
@@ -1136,7 +1139,7 @@ async fn handle_auth_refresh(
         &email,
         &role,
         Some(col.id.clone()),
-        14,
+        crate::core::auth::refreshed_token_days(&claims),
         claims.tk.as_deref(),
     )
     .map_err(|e| {

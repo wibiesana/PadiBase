@@ -1137,14 +1137,25 @@ pub async fn create(
 
     // Save pending uploaded files to storage
     if !pending_files.is_empty() {
+        crate::api::files::enforce_storage_quota(&state).await?;
         let rec_id = record.id.clone();
         let rec_dir = state.storage_dir.join(&col.name).join(&rec_id);
-        let _ = tokio::fs::create_dir_all(&rec_dir).await;
+        tokio::fs::create_dir_all(&rec_dir).await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Failed to create storage directory: {}", e) })),
+            )
+        })?;
         let mut file_updates = Map::new();
 
         for (field_name, safe_name, data) in pending_files {
             let dest = rec_dir.join(&safe_name);
-            let _ = tokio::fs::write(&dest, &data).await;
+            tokio::fs::write(&dest, &data).await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": format!("Failed to save uploaded file: {}", e) })),
+                )
+            })?;
             file_updates.insert(field_name, Value::String(safe_name));
         }
 
@@ -1225,25 +1236,34 @@ pub async fn update(
     validate_role_if_present(&state.db, auth.as_ref(), &payload).await?;
 
     let safe_id = crate::api::files::is_safe_segment(&id);
+    // Track replaced/cleared files so we only delete them AFTER `update_record` succeeds.
+    let mut stale_files: Vec<String> = Vec::new();
 
     // Save any uploaded files directly to storage for this record
     if !pending_files.is_empty() && safe_id {
+        crate::api::files::enforce_storage_quota(&state).await?;
         let rec_dir = state.storage_dir.join(&col.name).join(&id);
-        let _ = tokio::fs::create_dir_all(&rec_dir).await;
+        tokio::fs::create_dir_all(&rec_dir).await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Failed to create storage directory: {}", e) })),
+            )
+        })?;
 
         for (field_name, safe_name, data) in pending_files {
-            // Delete old file if present in existing record for this field to override cleanly
             if let Some(old_val) = existing.data.get(&field_name).and_then(|v| v.as_str()) {
                 if crate::api::files::is_safe_segment(old_val) && old_val != safe_name {
-                    let old_dest = rec_dir.join(old_val);
-                    if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
-                        let _ = tokio::fs::remove_file(&old_dest).await;
-                    }
+                    stale_files.push(old_val.to_string());
                 }
             }
 
             let dest = rec_dir.join(&safe_name);
-            let _ = tokio::fs::write(&dest, &data).await;
+            tokio::fs::write(&dest, &data).await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": format!("Failed to save uploaded file: {}", e) })),
+                )
+            })?;
             payload.insert(field_name, Value::String(safe_name));
         }
     }
@@ -1256,11 +1276,7 @@ pub async fn update(
                     if new_val.is_null() || new_val.as_str() == Some("") {
                         if let Some(old_val) = existing.data.get(&field.name).and_then(|v| v.as_str()) {
                             if crate::api::files::is_safe_segment(old_val) {
-                                let rec_dir = state.storage_dir.join(&col.name).join(&id);
-                                let old_dest = rec_dir.join(old_val);
-                                if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
-                                    let _ = tokio::fs::remove_file(&old_dest).await;
-                                }
+                                stale_files.push(old_val.to_string());
                             }
                         }
                     }
@@ -1284,6 +1300,16 @@ pub async fn update(
                 Json(json!({ "code": 400, "message": format!("Failed to update record: {}", e) })),
             )
         })?;
+
+    if !stale_files.is_empty() && safe_id {
+        let rec_dir = state.storage_dir.join(&col.name).join(&id);
+        for old_val in stale_files {
+            let old_dest = rec_dir.join(old_val);
+            if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
+                let _ = tokio::fs::remove_file(&old_dest).await;
+            }
+        }
+    }
 
     // Realtime broadcast event (only if enabled on this collection)
     if col.realtime {

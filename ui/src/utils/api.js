@@ -4,10 +4,12 @@ export function getAdminToken() {
   return sessionStorage.getItem('padi_admin_token') || localStorage.getItem('padi_admin_token') || ''
 }
 
-export function setAdminToken(token) {
+export function setAdminToken(token, remember = true) {
   if (token) {
     sessionStorage.setItem('padi_admin_token', token)
-    localStorage.setItem('padi_admin_token', token)
+    // Not remembered: keep the session only for this browser tab/window.
+    if (remember) localStorage.setItem('padi_admin_token', token)
+    else localStorage.removeItem('padi_admin_token')
   } else {
     sessionStorage.removeItem('padi_admin_token')
     localStorage.removeItem('padi_admin_token')
@@ -23,11 +25,12 @@ export function getAdminUser() {
   }
 }
 
-export function setAdminUser(user) {
+export function setAdminUser(user, remember = true) {
   if (user) {
     const str = JSON.stringify(user)
     sessionStorage.setItem('padi_admin_user', str)
-    localStorage.setItem('padi_admin_user', str)
+    if (remember) localStorage.setItem('padi_admin_user', str)
+    else localStorage.removeItem('padi_admin_user')
   } else {
     sessionStorage.removeItem('padi_admin_user')
     localStorage.removeItem('padi_admin_user')

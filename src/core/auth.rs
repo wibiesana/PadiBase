@@ -169,6 +169,35 @@ pub fn generate_token_key() -> String {
     )
 }
 
+/// Session lifetime (days) for end users of auth collections.
+/// `JWT_EXPIRY_DAYS` (default 14) is the standard lifetime; a login sent with
+/// `remember: true` lasts `JWT_REMEMBER_DAYS` (default 30), `remember: false` lasts 1 day.
+pub fn user_token_days(remember: Option<bool>) -> i64 {
+    let base = Env::get_int("JWT_EXPIRY_DAYS", 14).clamp(1, 365);
+    match remember {
+        Some(false) => 1,
+        Some(true) => Env::get_int("JWT_REMEMBER_DAYS", 30).clamp(1, 365).max(base),
+        None => base,
+    }
+}
+
+/// Session lifetime (days) for superusers (`ADMIN_JWT_EXPIRY_DAYS`, default 7).
+/// A login sent with `remember: false` lasts 1 day.
+pub fn admin_token_days(remember: Option<bool>) -> i64 {
+    match remember {
+        Some(false) => 1,
+        _ => Env::get_int("ADMIN_JWT_EXPIRY_DAYS", 7).clamp(1, 365),
+    }
+}
+
+/// Lifetime for a refreshed / re-issued token: keeps the length of the original session
+/// (so a short, non-remembered session never silently becomes a long one).
+pub fn refreshed_token_days(claims: &Claims) -> i64 {
+    let original = ((claims.exp - claims.iat).max(0) + 86_399) / 86_400;
+    let cap = user_token_days(Some(true)).max(user_token_days(None));
+    original.clamp(1, cap)
+}
+
 pub fn create_jwt(
     id: &str,
     email: &str,

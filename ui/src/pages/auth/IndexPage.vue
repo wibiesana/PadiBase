@@ -105,6 +105,11 @@
             />
           </div>
 
+          <label v-if="!auth.needsSetup" class="row items-center q-gutter-x-sm text-caption text-padi-sec cursor-pointer">
+            <input v-model="rememberMe" type="checkbox" />
+            <span>Remember me (stay signed in on this device)</span>
+          </label>
+
           <div class="q-pt-xs">
             <button
               type="submit"
@@ -134,6 +139,7 @@ const $q = useQuasar()
 const email = ref('')
 const password = ref('')
 const confirmPassword = ref('')
+const rememberMe = ref(true)
 const submitting = ref(false)
 const errorMsg = ref('')
 
@@ -153,10 +159,10 @@ async function handleSubmit() {
   submitting.value = true
   try {
     if (auth.needsSetup) {
-      await auth.setupFirstAdmin(email.value, password.value)
+      await auth.setupFirstAdmin(email.value, password.value, true)
       $q.notify({ type: 'positive', message: 'Superuser created successfully!' })
     } else {
-      await auth.login(email.value, password.value)
+      await auth.login(email.value, password.value, rememberMe.value)
       $q.notify({ type: 'positive', message: 'Logged in to PadiBase Studio successfully' })
     }
     router.replace('/')

@@ -728,10 +728,16 @@ AUTO_LOAD_RELATIONS=false
 #   e.g. http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173
 # ============================================================================
 JWT_SECRET={jwt_secret}
+# Session token lifetimes (days)
+# JWT_EXPIRY_DAYS=14
+# JWT_REMEMBER_DAYS=30
+# ADMIN_JWT_EXPIRY_DAYS=7
 CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://localhost:9000,http://127.0.0.1:9000,http://localhost:4200,http://127.0.0.1:4200,http://localhost:4321,http://127.0.0.1:4321
 # CORS_ALLOWED_ORIGINS=*
 SECURITY_HEADERS=true
 RATE_LIMIT_PER_MINUTE=0
+# TRUST_PROXY=false
+# TRUST_PROXY_HOPS=1
 # ADMIN_UI_ENABLED: Set to false in production to disable /_padibase and /dashboard UI (returns 404).
 ADMIN_UI_ENABLED=true
 # PADI_PUBLIC_ENABLED: Set to true to host a public SPA/static site from PADI_PUBLIC_DIR at /.
@@ -754,6 +760,8 @@ CACHE_SEARCH_TTL_SECS=0
 REALTIME_REDIS_CHANNEL=padibase:realtime
 # STORAGE_DIR: Custom shared storage path (e.g. NFS/EFS mount). Defaults to <data_dir>/storage
 # STORAGE_DIR=/mnt/nfs/padibase_storage
+# STORAGE_MAX_TOTAL_MB: Optional total local storage quota in MiB (0 = unlimited)
+# STORAGE_MAX_TOTAL_MB=0
 # STORAGE_DRIVER: local (default) | s3 (S3 / MinIO / Cloudflare R2 / Spaces)
 STORAGE_DRIVER=local
 # S3_ENDPOINT=https://s3.ap-southeast-1.amazonaws.com

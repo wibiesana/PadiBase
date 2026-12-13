@@ -15,6 +15,9 @@ use crate::core::db::{get_system_settings, json_get_i64, json_get_str, save_syst
 pub struct AuthWithPasswordRequest {
     pub identity: String,
     pub password: String,
+    /// `false` = short 1-day session, `true`/omitted = `ADMIN_JWT_EXPIRY_DAYS` (default 7).
+    #[serde(default)]
+    pub remember: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -62,7 +65,7 @@ pub async fn auth_with_password(
         &admin.email,
         "admin",
         None,
-        7,
+        crate::core::auth::admin_token_days(payload.remember),
         Some(&admin.token_key),
     )
     .map_err(|e| {
@@ -244,6 +247,8 @@ pub async fn delete_admin(
             )
         })?;
 
+    crate::core::auth::invalidate_session_cache(&id);
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -298,11 +303,16 @@ pub async fn get_settings(
                     "cors_allowed_origins": Env::get_or("CORS_ALLOWED_ORIGINS", "*"),
                     "security_headers": is_truthy("SECURITY_HEADERS", true),
                     "rate_limit_per_minute": Env::get_int("RATE_LIMIT_PER_MINUTE", 0),
+                    "trust_proxy_hops": Env::get_int("TRUST_PROXY_HOPS", 1),
+                    "jwt_expiry_days": Env::get_int("JWT_EXPIRY_DAYS", 14),
+                    "jwt_remember_days": Env::get_int("JWT_REMEMBER_DAYS", 30),
+                    "admin_jwt_expiry_days": Env::get_int("ADMIN_JWT_EXPIRY_DAYS", 7),
                     "realtime_redis_enabled": !Env::get_or("REALTIME_REDIS_URL", "").trim().is_empty(),
                     "realtime_redis_channel": Env::get_or("REALTIME_REDIS_CHANNEL", "padibase:realtime"),
                     "storage_driver": Env::get_or("STORAGE_DRIVER", "local"),
                     "storage_dir": state.storage_dir.to_string_lossy().to_string(),
                     "max_upload_mb": Env::get_int("MAX_UPLOAD_MB", 50),
+                    "storage_max_total_mb": Env::get_int("STORAGE_MAX_TOTAL_MB", 0),
                     "s3_configured": s3_active,
                     "s3_endpoint": Env::get_or("S3_ENDPOINT", ""),
                     "s3_bucket": Env::get_or("S3_BUCKET", ""),

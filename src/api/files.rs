@@ -186,7 +186,7 @@ fn invalid_path() -> ApiError {
 
 /// Optional total-storage quota for the local driver (`STORAGE_MAX_TOTAL_MB`, 0 = unlimited).
 /// Protects the disk from being filled by (self-registered) authenticated users.
-async fn enforce_storage_quota(state: &AppState) -> Result<(), ApiError> {
+pub(crate) async fn enforce_storage_quota(state: &AppState) -> Result<(), ApiError> {
     let limit_mb = Env::get_int("STORAGE_MAX_TOTAL_MB", 0);
     if limit_mb <= 0 {
         return Ok(());
