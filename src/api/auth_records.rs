@@ -186,14 +186,16 @@ async fn handle_auth_with_password(
         ));
     }
 
-    // Query record dari tabel auth (bisa login dengan email atau username)
+    // Query record dari tabel auth (bisa login dengan email atau username).
+    // An exact email match always wins, so nobody can hijack/lock out an address by
+    // registering it as their `username`.
     let sql = format!(
-        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? LIMIT 1;",
+        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? ORDER BY CASE WHEN `email` = ? THEN 0 ELSE 1 END LIMIT 1;",
         col.name
     );
     let row = match state
         .db
-        .fetch_optional(&sql, &[Val::from(login_id), Val::from(login_id)])
+        .fetch_optional(&sql, &[Val::from(login_id), Val::from(login_id), Val::from(login_id)])
         .await
         .map_err(|e| {
             (
@@ -566,25 +568,32 @@ async fn handle_forgot_password(
     }
 
     let find_sql = format!(
-        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? LIMIT 1;",
+        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? ORDER BY CASE WHEN `email` = ? THEN 0 ELSE 1 END LIMIT 1;",
         col.name
     );
     let row = state
         .db
-        .fetch_optional(&find_sql, &[Val::from(identity), Val::from(identity)])
+        .fetch_optional(&find_sql, &[Val::from(identity), Val::from(identity), Val::from(identity)])
         .await
         .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "code": 500, "message": e.to_string() })),
             )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "code": 404, "message": "Account with that email/identity was not found." })),
-            )
         })?;
+    let Some(row) = row else {
+        // Production: never reveal whether an account exists (user enumeration).
+        if Env::is_production() {
+            burn_dummy_verify(identity);
+            return Ok(Json(json!({
+                "message": "If the account exists, password reset instructions have been sent."
+            })));
+        }
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "code": 404, "message": "Account with that email/identity was not found." })),
+        ));
+    };
 
     let user_id = json_get_str(&row, "id");
     let email = json_get_str(&row, "email");
@@ -649,7 +658,7 @@ async fn handle_forgot_password(
         });
     }
 
-    if Env::is_production() {
+    if !crate::core::auth::dev_secrets_visible() {
         return Ok(Json(json!({
             "message": "If the account exists, password reset instructions have been sent."
         })));
@@ -696,6 +705,15 @@ async fn handle_reset_password(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({ "code": 400, "message": "Reset token is required." })),
+        ));
+    }
+
+    // Reset tokens are generated hex strings. Rejecting anything else also keeps LIKE
+    // wildcards (`%`, `_`) out of the lookup pattern below.
+    if token.len() > 128 || !token.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid or expired password reset token." })),
         ));
     }
 
@@ -1304,25 +1322,32 @@ async fn handle_request_verification(
     }
 
     let find_sql = format!(
-        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? LIMIT 1;",
+        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? ORDER BY CASE WHEN `email` = ? THEN 0 ELSE 1 END LIMIT 1;",
         col.name
     );
     let row = state
         .db
-        .fetch_optional(&find_sql, &[Val::from(identity), Val::from(identity)])
+        .fetch_optional(&find_sql, &[Val::from(identity), Val::from(identity), Val::from(identity)])
         .await
         .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "code": 500, "message": e.to_string() })),
             )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "code": 404, "message": "Account with that email/identity was not found." })),
-            )
         })?;
+    let Some(row) = row else {
+        // Production: never reveal whether an account exists (user enumeration).
+        if Env::is_production() {
+            burn_dummy_verify(identity);
+            return Ok(Json(json!({
+                "message": "If the account exists, password reset instructions have been sent."
+            })));
+        }
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "code": 404, "message": "Account with that email/identity was not found." })),
+        ));
+    };
 
     let user_id = json_get_str(&row, "id");
     let email = json_get_str(&row, "email");
@@ -1390,7 +1415,7 @@ async fn handle_request_verification(
         });
     }
 
-    if Env::is_production() {
+    if !crate::core::auth::dev_secrets_visible() {
         return Ok(Json(json!({
             "message": "If the account exists and is not verified, verification instructions have been sent to your email."
         })));

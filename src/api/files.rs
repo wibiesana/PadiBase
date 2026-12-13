@@ -184,6 +184,44 @@ fn invalid_path() -> ApiError {
     err(StatusCode::BAD_REQUEST, "Invalid file path.")
 }
 
+/// Optional total-storage quota for the local driver (`STORAGE_MAX_TOTAL_MB`, 0 = unlimited).
+/// Protects the disk from being filled by (self-registered) authenticated users.
+async fn enforce_storage_quota(state: &AppState) -> Result<(), ApiError> {
+    let limit_mb = Env::get_int("STORAGE_MAX_TOTAL_MB", 0);
+    if limit_mb <= 0 {
+        return Ok(());
+    }
+    let limit = limit_mb as u64 * 1024 * 1024;
+    let root = state.storage_dir.clone();
+    let used = tokio::task::spawn_blocking(move || {
+        fn walk(dir: &std::path::Path, acc: &mut u64) {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    if let Ok(ft) = e.file_type() {
+                        if ft.is_dir() {
+                            walk(&e.path(), acc);
+                        } else if ft.is_file() {
+                            *acc += e.metadata().map(|m| m.len()).unwrap_or(0);
+                        }
+                    }
+                }
+            }
+        }
+        let mut total = 0u64;
+        walk(&root, &mut total);
+        total
+    })
+    .await
+    .unwrap_or(0);
+    if used >= limit {
+        return Err(err(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Storage quota exceeded.",
+        ));
+    }
+    Ok(())
+}
+
 /// Generate a safe, unique filename preventing directory traversal
 pub fn sanitize_filename(original: &str) -> String {
     let clean_name = std::path::Path::new(original)
@@ -505,6 +543,7 @@ pub async fn upload_file(
     let s3_client = S3Client::from_env();
     let rec_dir = state.storage_dir.join(&col.name).join(&record_id);
     if s3_client.is_none() {
+        enforce_storage_quota(&state).await?;
         tokio::fs::create_dir_all(&rec_dir)
             .await
             .map_err(|e| internal("Failed to create storage directory", e))?;
@@ -513,6 +552,8 @@ pub async fn upload_file(
     let max_bytes = max_file_bytes();
     let mut uploaded_files = Vec::new();
     let mut update_payload = serde_json::Map::new();
+    // Old files are removed only AFTER the record points to the new ones.
+    let mut stale_files: Vec<String> = Vec::new();
 
     while let Some(mut field) = multipart
         .next_field()
@@ -544,7 +585,7 @@ pub async fn upload_file(
                     .map_err(|e| internal("Failed to upload file to S3", e))?;
                 if let Some(old_val) = record.data.get(&field_name).and_then(|v| v.as_str()) {
                     if is_safe_segment(old_val) && old_val != safe_name {
-                        let _ = s3.delete_object(&format!("{}/{}/{}", col.name, record_id, old_val)).await;
+                        stale_files.push(old_val.to_string());
                     }
                 }
                 sz
@@ -552,13 +593,9 @@ pub async fn upload_file(
                 let dest = rec_dir.join(&safe_name);
                 let sz = stream_field_to_file(&mut field, &dest, max_bytes).await?;
 
-                // If updating, delete the previous file from storage to avoid orphaned files
                 if let Some(old_val) = record.data.get(&field_name).and_then(|v| v.as_str()) {
                     if is_safe_segment(old_val) && old_val != safe_name {
-                        let old_dest = rec_dir.join(old_val);
-                        if tokio::fs::try_exists(&old_dest).await.unwrap_or(false) {
-                            let _ = tokio::fs::remove_file(&old_dest).await;
-                        }
+                        stale_files.push(old_val.to_string());
                     }
                 }
                 sz
@@ -609,6 +646,17 @@ pub async fn upload_file(
     } else {
         record
     };
+
+    // The record now references the new files: safe to drop the replaced ones.
+    for old in stale_files {
+        if let Some(ref s3) = s3_client {
+            let _ = s3
+                .delete_object(&format!("{}/{}/{}", col.name, record_id, old))
+                .await;
+        } else {
+            let _ = tokio::fs::remove_file(rec_dir.join(&old)).await;
+        }
+    }
 
     Ok((
         StatusCode::OK,
@@ -722,6 +770,7 @@ pub async fn upload_to_bucket(
     let s3_client = S3Client::from_env();
     let bucket_dir = state.storage_dir.join(&bucket);
     if s3_client.is_none() {
+        enforce_storage_quota(&state).await?;
         tokio::fs::create_dir_all(&bucket_dir)
             .await
             .map_err(|e| internal("Failed to create storage bucket directory", e))?;

@@ -316,9 +316,12 @@ pub async fn get_cron_jobs(pool: &DbPool) -> Result<Vec<CronJob>> {
 
     if let Some(r) = row {
         let val_str = json_get_str(&r, "value");
-        if let Ok(jobs) = serde_json::from_str::<Vec<CronJob>>(&val_str) {
-            return Ok(jobs);
+        if val_str.trim().is_empty() {
+            return Ok(vec![]);
         }
+        // Never treat corrupt JSON as "no jobs": the next save would silently wipe every job.
+        return serde_json::from_str::<Vec<CronJob>>(&val_str)
+            .map_err(|e| anyhow!("Stored cron_jobs setting is corrupt: {}", e));
     }
 
     Ok(vec![])
@@ -387,6 +390,66 @@ static CRON_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyL
         .unwrap_or_else(|_| reqwest::Client::new())
 });
 
+/// Split a multi-statement SQL script on `;` while ignoring semicolons inside quotes.
+fn split_sql_statements(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for c in sql.chars() {
+        match quote {
+            Some(q) => {
+                cur.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' | '`' => {
+                    quote = Some(c);
+                    cur.push(c);
+                }
+                ';' => {
+                    let t = cur.trim();
+                    if !t.is_empty() {
+                        out.push(t.to_string());
+                    }
+                    cur.clear();
+                }
+                _ => cur.push(c),
+            },
+        }
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        out.push(t.to_string());
+    }
+    out
+}
+
+/// Jobs currently executing on this node: a slow job must not be started again every minute.
+static RUNNING_JOBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+struct RunningJobGuard(String);
+
+impl RunningJobGuard {
+    fn try_acquire(job_id: &str) -> Option<Self> {
+        let mut set = RUNNING_JOBS.lock().unwrap_or_else(|p| p.into_inner());
+        if set.insert(job_id.to_string()) {
+            Some(Self(job_id.to_string()))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for RunningJobGuard {
+    fn drop(&mut self) {
+        let mut set = RUNNING_JOBS.lock().unwrap_or_else(|p| p.into_inner());
+        set.remove(&self.0);
+    }
+}
+
 /// Execute a cron job immediately (either SQL query or HTTP API call).
 pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecutionResult> {
     let jobs = get_cron_jobs(pool).await?;
@@ -408,18 +471,14 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
                 status = "failed".to_string();
                 error_msg = Some("SQL query is empty".to_string());
             } else {
-                // Split multi-statement SQL by semicolon while ignoring comments
-                let statements: Vec<&str> = query
-                    .split(';')
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .collect();
+                // Split multi-statement SQL by semicolon (quote-aware)
+                let statements: Vec<String> = split_sql_statements(query);
 
                 let mut total_affected: u64 = 0;
                 let mut exec_err: Option<String> = None;
 
                 for stmt in &statements {
-                    match pool.execute(stmt, &[]).await {
+                    match pool.execute(stmt.as_str(), &[]).await {
                         Ok((affected, _)) => {
                             total_affected += affected;
                         }
@@ -715,6 +774,11 @@ pub fn start_cron_scheduler(pool: DbPool) {
                         let j_name = job.name.clone();
 
                         tokio::spawn(async move {
+                            // Skip this tick if the previous run of the same job is still going.
+                            let Some(_running) = RunningJobGuard::try_acquire(&j_id) else {
+                                warn!("Cron job '{}' skipped: previous run still in progress", j_name);
+                                return;
+                            };
                             if use_dist_lock
                                 && !try_acquire_cron_lock(&pool_clone, &j_id, current_minute).await
                             {

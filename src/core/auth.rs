@@ -213,6 +213,22 @@ pub fn verify_jwt(token: &str) -> Result<Claims> {
     Ok(token_data.claims)
 }
 
+/// Single-purpose tokens (e.g. the e-mailed verification link) must never double as a login session.
+fn is_session_role(claims: &Claims) -> bool {
+    claims.role != "verification"
+}
+
+/// True only for local development: not production AND the server listens on loopback.
+/// Used to decide whether one-time secrets (reset / verification tokens) may be echoed in API
+/// responses. On any public bind they are delivered by e-mail only.
+pub fn dev_secrets_visible() -> bool {
+    if Env::is_production() {
+        return false;
+    }
+    let host = Env::get_or("APP_HOST", "127.0.0.1");
+    host.starts_with("127.") || host == "localhost" || host == "::1"
+}
+
 pub fn extract_token_from_headers(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(axum::http::header::AUTHORIZATION)
@@ -239,8 +255,8 @@ pub fn authenticate_headers(
             return Ok(None);
         }
         match verify_jwt(token) {
-            Ok(claims) => Ok(Some(claims)),
-            Err(_) => Err((
+            Ok(claims) if is_session_role(&claims) => Ok(Some(claims)),
+            _ => Err((
                 StatusCode::UNAUTHORIZED,
                 Json(json!({
                     "code": 401,
@@ -320,8 +336,10 @@ pub async fn authenticate_with_query_token(
         return Ok(Some(claims));
     }
     if let Some(t) = query_token.map(str::trim).filter(|t| !t.is_empty()) {
-        let claims =
-            verify_jwt(t).map_err(|_| unauthorized("Invalid or expired authentication token."))?;
+        let claims = verify_jwt(t)
+            .ok()
+            .filter(is_session_role)
+            .ok_or_else(|| unauthorized("Invalid or expired authentication token."))?;
         check_claims_session(state, &claims).await?;
         return Ok(Some(claims));
     }

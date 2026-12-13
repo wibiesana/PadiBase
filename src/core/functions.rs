@@ -3453,7 +3453,20 @@ fn init_worker_context(
                                 resp_headers.insert(k.as_str().to_string(), Value::String(s.to_string()));
                             }
                         }
-                        let text = resp.text().await.unwrap_or_default();
+                        // Cap the response body so a huge download cannot exhaust host RAM.
+                        const MAX_HTTP_BODY: usize = 5 * 1024 * 1024;
+                        if resp.content_length().map(|l| l as usize > MAX_HTTP_BODY).unwrap_or(false) {
+                            return Err(anyhow!("Response body too large (max {} bytes).", MAX_HTTP_BODY));
+                        }
+                        let mut resp = resp;
+                        let mut buf: Vec<u8> = Vec::new();
+                        while let Some(chunk) = resp.chunk().await? {
+                            if buf.len() + chunk.len() > MAX_HTTP_BODY {
+                                return Err(anyhow!("Response body too large (max {} bytes).", MAX_HTTP_BODY));
+                            }
+                            buf.extend_from_slice(&chunk);
+                        }
+                        let text = String::from_utf8_lossy(&buf).into_owned();
                         let parsed_body = serde_json::from_str::<Value>(&text)
                             .unwrap_or_else(|_| Value::String(text.clone()));
 

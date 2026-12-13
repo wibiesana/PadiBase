@@ -38,7 +38,7 @@ struct RedisRealtimeEnvelope {
 pub struct RealtimeHub {
     sender: broadcast::Sender<RealtimeMessage>,
     node_id: String,
-    redis_pub_tx: Option<mpsc::UnboundedSender<String>>,
+    redis_pub_tx: Option<mpsc::Sender<String>>,
 }
 
 impl RealtimeHub {
@@ -54,7 +54,7 @@ impl RealtimeHub {
                     return None;
                 }
                 let channel = Env::get_or("REALTIME_REDIS_CHANNEL", "padibase:realtime");
-                let (tx, rx) = mpsc::unbounded_channel::<String>();
+                let (tx, rx) = mpsc::channel::<String>(10_000);
 
                 tokio::spawn(redis_publisher_loop(redis_url.clone(), channel.clone(), rx));
                 tokio::spawn(redis_subscriber_loop(
@@ -86,7 +86,8 @@ impl RealtimeHub {
                 message,
             };
             if let Ok(json_str) = serde_json::to_string(&env) {
-                let _ = tx.send(json_str);
+                // Bounded queue: drop the event if Redis is slow/down instead of growing memory.
+                let _ = tx.try_send(json_str);
             }
         }
     }
@@ -225,7 +226,7 @@ pub(crate) async fn connect_redis(url: &str) -> Result<BufReader<TcpStream>> {
 async fn redis_publisher_loop(
     redis_url: String,
     channel: String,
-    mut rx: mpsc::UnboundedReceiver<String>,
+    mut rx: mpsc::Receiver<String>,
 ) {
     let mut conn: Option<BufReader<TcpStream>> = None;
 

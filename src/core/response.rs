@@ -12,7 +12,7 @@ use axum::{
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,34 +33,45 @@ static RATE_LIMITER: LazyLock<Mutex<HashMap<String, RateBucket>>> =
     LazyLock::new(|| Mutex::new(HashMap::with_capacity(256)));
 const MAX_RATE_BUCKETS: usize = 16_384;
 
-fn extract_client_ip(req: &Request) -> String {
+/// Resolve the real client IP.
+///
+/// Forwarding headers are only honoured when the TCP peer is a trusted proxy
+/// (`TRUST_PROXY=true` or a loopback peer). `X-Forwarded-For` is read from the
+/// RIGHT: the left-most entries are client-controlled and trivially spoofable,
+/// while the right-most ones are appended by our own proxies.
+/// `TRUST_PROXY_HOPS` (default 1) = number of trusted proxies in front of the app.
+/// Returns `None` when the IP cannot be determined (callers must fail closed).
+pub fn resolve_client_ip(req: &Request) -> Option<IpAddr> {
     let peer_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
-    let trust_proxy = Env::trust_proxy()
-        || peer_ip.map(|ip| ip.is_loopback()).unwrap_or(false);
+    let trusted = Env::trust_proxy() || peer_ip.map(|ip| ip.is_loopback()).unwrap_or(false);
 
-    if trust_proxy {
+    if trusted {
         let headers = req.headers();
         if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = xff.split(',').next() {
-                let trimmed = first.trim();
-                if !trimmed.is_empty() && trimmed.len() <= 64 {
-                    return trimmed.to_string();
+            let hops = Env::get_int("TRUST_PROXY_HOPS", 1).clamp(1, 10) as usize;
+            let parts: Vec<&str> = xff.split(',').collect();
+            if parts.len() >= hops {
+                if let Ok(ip) = parts[parts.len() - hops].trim().parse::<IpAddr>() {
+                    return Some(ip);
                 }
             }
         }
         if let Some(xri) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
-            let trimmed = xri.trim();
-            if !trimmed.is_empty() && trimmed.len() <= 64 {
-                return trimmed.to_string();
+            if let Ok(ip) = xri.trim().parse::<IpAddr>() {
+                return Some(ip);
             }
         }
     }
     peer_ip
+}
+
+fn extract_client_ip(req: &Request) -> String {
+    resolve_client_ip(req)
         .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "127.0.0.1".to_string())
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 fn is_auth_sensitive_path(path: &str) -> bool {

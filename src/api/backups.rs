@@ -264,7 +264,13 @@ pub async fn create_backup(
         }
     } else {
         // Streamed logical JSON snapshot for MySQL / MariaDB / PostgreSQL (bounded RAM)
-        let collections = list_collections(&state.db).await.unwrap_or_default();
+        // Never swallow errors here: an empty list would silently produce a "successful" empty backup.
+        let collections = list_collections(&state.db).await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Database dump failed: {}", e) })),
+            )
+        })?;
         let file = File::create(&temp_json_path).await.map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -334,7 +340,18 @@ pub async fn create_backup(
                     cols_sql, col.name, order_sql
                 );
                 let binds = [Val::Int(CHUNK_SIZE as i64), Val::Int(offset as i64)];
-                let rows = state.db.fetch_all(&sql, &binds).await.unwrap_or_default();
+                // A failed chunk must abort the backup instead of silently truncating it.
+                let rows = match state.db.fetch_all(&sql, &binds).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        drop(writer);
+                        let _ = tokio::fs::remove_file(&temp_json_path).await;
+                        return Err((
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "code": 500, "message": format!("Database dump failed on table '{}': {}", col.name, e) })),
+                        ));
+                    }
+                };
                 let fetched = rows.len();
                 if fetched == 0 {
                     break;

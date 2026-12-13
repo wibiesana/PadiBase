@@ -1,13 +1,13 @@
 use axum::{
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, Request},
+    extract::{DefaultBodyLimit, Path, Request},
     http::{header, HeaderMap, Response, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Redirect},
     routing::{any, delete, get, patch, post, put},
     Json, Router,
 };
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::{
     predicate::{NotForContentType, Predicate, SizeAbove},
@@ -41,28 +41,15 @@ fn is_admin_api_route(path: &str) -> bool {
         || path.starts_with("/api/backups")
         || path.starts_with("/api/cron")
         || path == "/api/sql"
+        || path.starts_with("/api/sql/")
         || path.starts_with("/api/api-collection")
         || path.starts_with("/api/export/api-collection")
+        || path.ends_with("/api-collection")
+        || path.ends_with("/export-api-collection")
 }
 
 fn parse_client_ip(req: &Request) -> Option<IpAddr> {
-    let socket_ip = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip());
-    if let Some(ip) = socket_ip {
-        if ip.is_loopback() {
-            if let Some(xff) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-                if let Some(first) = xff.split(',').next().and_then(|s| s.trim().parse::<IpAddr>().ok()) {
-                    return Some(first);
-                }
-            }
-            if let Some(xri) = req.headers().get("x-real-ip").and_then(|v| v.to_str().ok()) {
-                if let Ok(parsed) = xri.trim().parse::<IpAddr>() {
-                    return Some(parsed);
-                }
-            }
-        }
-        return Some(ip);
-    }
-    None
+    crate::core::response::resolve_client_ip(req)
 }
 
 fn is_ip_in_allowlist(ip: IpAddr, allowlist: &str) -> bool {
@@ -116,13 +103,25 @@ async fn admin_access_guard(req: Request, next: Next) -> Response<Body> {
         let allowlist = crate::core::env::Env::get_or("ADMIN_ALLOWED_IPS", "");
         let trimmed = allowlist.trim();
         if !trimmed.is_empty() && trimmed != "*" {
-            if let Some(client_ip) = parse_client_ip(&req) {
-                if !is_ip_in_allowlist(client_ip, trimmed) {
+            // Fail closed: an undeterminable IP must never bypass the allowlist.
+            match parse_client_ip(&req) {
+                Some(client_ip) if is_ip_in_allowlist(client_ip, trimmed) => {}
+                Some(client_ip) => {
                     return (
                         StatusCode::FORBIDDEN,
                         Json(serde_json::json!({
                             "code": 403,
                             "message": format!("Access denied: IP '{}' is not in ADMIN_ALLOWED_IPS.", client_ip)
+                        })),
+                    )
+                        .into_response();
+                }
+                None => {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({
+                            "code": 403,
+                            "message": "Access denied: client IP could not be determined."
                         })),
                     )
                         .into_response();
