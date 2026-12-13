@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
 use rust_embed::Embed;
@@ -173,10 +173,22 @@ fn public_cache_control(rel_path: &str) -> &'static str {
     }
 }
 
+fn etag_matches(if_none_match: &str, etag: &str) -> bool {
+    if if_none_match.trim() == "*" {
+        return true;
+    }
+    if_none_match.split(',').any(|part| {
+        let candidate = part.trim();
+        let normalized = candidate.strip_prefix("W/").unwrap_or(candidate).trim();
+        normalized == etag
+    })
+}
+
 async fn stream_public_file(
     canon_file: &std::path::Path,
     rel_hint: &str,
     headers: &HeaderMap,
+    is_head: bool,
 ) -> Option<Response> {
     let meta = tokio::fs::metadata(canon_file).await.ok()?;
     if !meta.is_file() {
@@ -194,7 +206,7 @@ async fn stream_public_file(
     let cache_control = public_cache_control(rel_hint);
 
     if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
-        if inm.trim() == etag {
+        if etag_matches(inm, &etag) {
             return Some(
                 Response::builder()
                     .status(StatusCode::NOT_MODIFIED)
@@ -209,14 +221,17 @@ async fn stream_public_file(
         }
     }
 
-    let file = tokio::fs::File::open(canon_file).await.ok()?;
-    let stream = ReaderStream::new(file);
     let mime = mime_guess::from_path(canon_file).first_or_octet_stream();
+    let content_type = if mime.type_() == "text" && mime.subtype() == "html" {
+        "text/html; charset=utf-8".to_string()
+    } else {
+        mime.to_string()
+    };
 
     let mut builder = Response::builder()
         .header(
             header::CONTENT_TYPE,
-            HeaderValue::from_str(mime.as_ref())
+            HeaderValue::from_str(&content_type)
                 .unwrap_or(HeaderValue::from_static("application/octet-stream")),
         )
         .header(header::CONTENT_LENGTH, len)
@@ -225,6 +240,17 @@ async fn stream_public_file(
     if let Ok(etag_val) = HeaderValue::from_str(&etag) {
         builder = builder.header(header::ETAG, etag_val);
     }
+
+    if is_head {
+        return Some(
+            builder
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        );
+    }
+
+    let file = tokio::fs::File::open(canon_file).await.ok()?;
+    let stream = ReaderStream::new(file);
 
     Some(
         builder
@@ -236,6 +262,7 @@ async fn stream_public_file(
 /// Serve a single file from `padi_public` if enabled and present, otherwise fall back to Admin UI favicon.
 pub async fn serve_favicon(
     State(state): State<AppState>,
+    method: Method,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
@@ -244,7 +271,9 @@ pub async fn serve_favicon(
         if let Ok(canon_base) = tokio::fs::canonicalize(&state.public_dir).await {
             if let Ok(canon_file) = tokio::fs::canonicalize(canon_base.join(name)).await {
                 if canon_file.starts_with(&canon_base) {
-                    if let Some(resp) = stream_public_file(&canon_file, name, &headers).await {
+                    if let Some(resp) =
+                        stream_public_file(&canon_file, name, &headers, method == Method::HEAD).await
+                    {
                         return resp;
                     }
                 }
@@ -259,13 +288,18 @@ pub async fn serve_favicon(
 /// Serve static files and SPA fallback (`index.html`) from `PADI_PUBLIC_DIR` when `PADI_PUBLIC_ENABLED=true`.
 pub async fn serve_padi_public(
     State(state): State<AppState>,
+    method: Method,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    if method != Method::GET && method != Method::HEAD {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     if !Env::padi_public_enabled() {
         return StatusCode::NOT_FOUND.into_response();
     }
 
+    let is_head = method == Method::HEAD;
     let trimmed = uri.path().trim_start_matches('/');
     if trimmed == "api"
         || trimmed.starts_with("api/")
@@ -312,7 +346,9 @@ pub async fn serve_padi_public(
                     } else {
                         rel_target
                     };
-                    if let Some(resp) = stream_public_file(&canon_file, hint, &headers).await {
+                    if let Some(resp) =
+                        stream_public_file(&canon_file, hint, &headers, is_head).await
+                    {
                         return resp;
                     }
                 }
@@ -333,7 +369,9 @@ pub async fn serve_padi_public(
     let index_path = canon_base.join("index.html");
     if let Ok(canon_index) = tokio::fs::canonicalize(&index_path).await {
         if canon_index.starts_with(&canon_base) {
-            if let Some(resp) = stream_public_file(&canon_index, "index.html", &headers).await {
+            if let Some(resp) =
+                stream_public_file(&canon_index, "index.html", &headers, is_head).await
+            {
                 return resp;
             }
         }

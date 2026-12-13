@@ -4,6 +4,7 @@
 !.env.example
 /padi_data
 /padi_functions
+/padi_public
 /.agents
 /api_collection
 /src/ui/static/*

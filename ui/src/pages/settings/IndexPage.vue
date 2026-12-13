@@ -265,12 +265,23 @@
                 <tr>
                   <th>SUPERUSER EMAIL</th>
                   <th>CREATED AT</th>
+                  <th class="text-right">ACTIONS</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="adm in admins" :key="adm.id || adm.email">
                   <td class="text-emerald font-mono">{{ adm.email }}</td>
                   <td>{{ adm.created_at || '-' }}</td>
+                  <td class="text-right">
+                    <button
+                      type="button"
+                      class="padi-btn-outline rounded-borders"
+                      @click="openChangePasswordDialog(adm.email)"
+                    >
+                      <i class="fa-solid fa-key text-caption-10"></i>
+                      <span>Change Password</span>
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -690,6 +701,64 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+
+    <!-- Change Superuser Password Dialog -->
+    <q-dialog v-model="showChangePasswordDialog">
+      <q-card class="padi-bg-card padi-border" style="min-width: 400px; max-width: 92vw;">
+        <q-card-section class="row items-center justify-between padi-border-b q-pb-sm">
+          <div class="text-subtitle2 text-weight-bolder text-padi-main">Change Superuser Password</div>
+          <button type="button" class="padi-btn-outline rounded-borders" @click="showChangePasswordDialog = false">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </q-card-section>
+        <q-card-section class="q-gutter-y-sm">
+          <div>
+            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Superuser Email</label>
+            <input
+              :value="changePasswordForm.email"
+              type="email"
+              readonly
+              class="padi-input font-mono full-width rounded-borders opacity-70"
+            />
+          </div>
+          <div>
+            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">New Password</label>
+            <input
+              v-model="changePasswordForm.password"
+              type="password"
+              placeholder="Min 8 characters"
+              class="padi-input full-width rounded-borders"
+            />
+          </div>
+          <div>
+            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Confirm New Password</label>
+            <input
+              v-model="changePasswordForm.confirmPassword"
+              type="password"
+              placeholder="Repeat new password"
+              class="padi-input full-width rounded-borders"
+              @keyup.enter="submitChangePassword"
+            />
+          </div>
+          <div class="text-caption text-padi-muted text-caption-11">
+            Updating a password rotates the account token key and signs out active sessions for that superuser.
+          </div>
+        </q-card-section>
+        <q-card-actions align="right" class="padi-border-t q-pt-sm q-px-md q-pb-md">
+          <button type="button" class="padi-btn-outline rounded-borders" @click="showChangePasswordDialog = false">
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="padi-btn-emerald rounded-borders"
+            :disabled="changingPassword"
+            @click="submitChangePassword"
+          >
+            {{ changingPassword ? 'Updating...' : 'Update Password' }}
+          </button>
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </div>
 </template>
 
@@ -752,6 +821,13 @@ const newRole = ref('')
 const admins = ref([])
 const newAdminEmail = ref('')
 const newAdminPassword = ref('')
+const showChangePasswordDialog = ref(false)
+const changingPassword = ref(false)
+const changePasswordForm = ref({
+  email: '',
+  password: '',
+  confirmPassword: '',
+})
 
 const backups = ref([])
 const loadingBackups = ref(false)
@@ -899,6 +975,49 @@ async function createAdmin() {
     $q.notify({ type: 'positive', message: 'New superuser added successfully' })
   } catch (e) {
     $q.notify({ type: 'negative', message: e.message })
+  }
+}
+
+function openChangePasswordDialog(email) {
+  changePasswordForm.value = {
+    email,
+    password: '',
+    confirmPassword: '',
+  }
+  showChangePasswordDialog.value = true
+}
+
+async function submitChangePassword() {
+  const email = changePasswordForm.value.email.trim()
+  const password = changePasswordForm.value.password
+  const confirm = changePasswordForm.value.confirmPassword
+  if (!email) return
+  if (password.length < 8) {
+    $q.notify({ type: 'warning', message: 'Password must be at least 8 characters long' })
+    return
+  }
+  if (password !== confirm) {
+    $q.notify({ type: 'warning', message: 'Passwords do not match' })
+    return
+  }
+
+  changingPassword.value = true
+  try {
+    await apiFetch('/api/admins', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    })
+    showChangePasswordDialog.value = false
+    changePasswordForm.value = { email: '', password: '', confirmPassword: '' }
+    await loadAdmins()
+    $q.notify({
+      type: 'positive',
+      message: 'Superuser password updated. Sign in again if you updated your own account.',
+    })
+  } catch (e) {
+    $q.notify({ type: 'negative', message: e.message || 'Failed to update password' })
+  } finally {
+    changingPassword.value = false
   }
 }
 
