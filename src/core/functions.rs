@@ -1207,6 +1207,15 @@ fn generate_agents_index_md(roles: &[String]) -> String {
 | `padiBase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padiBase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padiBase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
+
+## Reverse Proxy, CDN & Client IP Troubleshooting
+
+- **Same-host proxy (`127.0.0.1` / `::1`)**: When Nginx, Caddy, or FrankenPHP runs on the same machine and proxies to `127.0.0.1:<port>`, PadiBase automatically trusts `X-Forwarded-For` / `X-Real-IP` even when `TRUST_PROXY=false`.
+- **Separate container or VPS (non-loopback peer IP, e.g. Docker `172.x.x.x` or another host)**: You **must** set `TRUST_PROXY=true` in `.env`. Otherwise PadiBase ignores forwarding headers and sees every user as the proxy's IP—causing shared `429` rate limits across all users or `403` / allowlist mismatches on `ADMIN_ALLOWED_IPS`.
+- **Proxy + CDN chains (`TRUST_PROXY_HOPS`)**: PadiBase reads `X-Forwarded-For` from the **right**. Use `TRUST_PROXY_HOPS=1` for a single proxy (FrankenPHP/Caddy/Nginx → PadiBase), or `TRUST_PROXY_HOPS=2` when chaining a CDN + proxy (Cloudflare → FrankenPHP/Nginx → PadiBase). Ensure the proxy *appends* (`$proxy_add_x_forwarded_for` in Nginx) rather than overwriting `X-Forwarded-For`.
+- **SSE (`/api/realtime*`) delayed or disconnected**:
+  - **Nginx**: Add a dedicated `location /api/realtime` block with `proxy_buffering off;`, `proxy_cache off;`, `proxy_http_version 1.1;`, `proxy_set_header Connection '';`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, and `proxy_read_timeout 24h;`, then run `sudo nginx -t && sudo systemctl reload nginx`.
+  - **Caddy / FrankenPHP**: Exclude `/api/realtime*` from `encode` compression and set `flush_interval -1` inside `reverse_proxy`.
 "#
     )
 }
