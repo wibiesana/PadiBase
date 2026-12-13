@@ -9,11 +9,11 @@
 - **🚀 Multi-Database Engine (SQLite, MySQL, MariaDB, PostgreSQL)**:
   Supports embedded SQLite (WAL Mode) out of the box with zero setup, as well as direct connections to **MySQL**, **MariaDB**, and **PostgreSQL** via `DATABASE_URL` / `.env` / `--db-url` CLI flag.
 - **🔐 Protected Admin Gateway**:
-  Requires admin authentication before accessing Settings or Collections. Includes a first-time Superuser creation wizard on initial startup.
+  Requires admin authentication before accessing Settings or Tables. Includes a first-time Superuser creation wizard on initial startup.
 - **🛡️ Modern Security & Cryptography**:
   Uses **Argon2id** (gold-standard password hashing) and **JWT (JSON Web Token)** for secure stateless authentication.
-- **📦 Dynamic Schema & Collections**:
-  Create and manage collections (Base Collection & Auth Collection) at runtime. SQLite database schemas are automatically synchronized (`CREATE TABLE` and `ALTER TABLE`).
+- **📦 Dynamic Schema & Tables**:
+  Create and manage tables (Base Table & Auth Table) at runtime. SQLite database schemas are automatically synchronized (`CREATE TABLE` and `ALTER TABLE`).
 - **⚡ Real-time SSE (Server-Sent Events)**:
   Every data mutation (`create`, `update`, `delete`) is broadcast in real time to subscribed clients via SSE `/api/realtime`.
 - **💾 Full System Backup & Restore**:
@@ -29,7 +29,7 @@
 - **💎 Custom Confirmation Modal & Ergonomic Table Experience**:
   Replaces native browser dialogs with modern interactive confirmation modals (Danger, Warning, Info, Primary), keyboard shortcut support (<kbd>Esc</kbd> / <kbd>Enter</kbd>), and safe table interactions (edit drawer only opens via the Edit button).
 - **📑 API Collection Exporter (Postman & REST Client)**:
-  Export all collections or a single collection into standard **Postman Collection v2.1.0** format ready to import into **Postman**, **Insomnia**, **Thunder Client**, **Bruno**, or **VS Code REST Client**, complete with environment variables (`base_url`, `auth_token`, id variables), automatic sample request bodies, and post-response test scripts.
+  Export all tables or a single table into standard **Postman Collection v2.1.0** format ready to import into **Postman**, **Insomnia**, **Thunder Client**, **Bruno**, or **VS Code REST Client**, complete with environment variables (`base_url`, `auth_token`, id variables), automatic sample request bodies, and post-response test scripts.
 
 ---
 
@@ -50,7 +50,7 @@ PadiBase/
 │   │   ├── auth.rs         # Argon2id hashing & JWT token generator
 │   │   ├── db.rs           # SQLite pool & dynamic schema migrations
 │   │   ├── record.rs       # Dynamic record CRUD & pagination
-│   │   ├── schema.rs       # Collection & Schema field definitions
+│   │   ├── schema.rs       # Table & Schema field definitions
 │   │   └── realtime.rs     # Pub/Sub hub tokio broadcast channel
 │   ├── api/                # Axum REST & SSE Handlers
 │   │   ├── router.rs       # Routing & CORS middlewares
@@ -146,10 +146,10 @@ cargo run -- admin create admin@example.com "secret_password_123"
 Just like in **Padi Rust**, you can export API Collection specifications in **Postman Collection v2.1.0** format ready to import into **Postman**, **Insomnia**, **Thunder Client**, **Bruno**, or **VS Code REST Client**:
 
 ```bash
-# Export all collections & full system API collection to ./api_collection
+# Export all tables & full system API collection to ./api_collection
 cargo run -- api-collection --force
 
-# Export a specific collection only (e.g., users)
+# Export a specific table only (e.g., users)
 cargo run -- api-collection --collection users --force
 
 # Customize output directory & base URL
@@ -157,8 +157,8 @@ cargo run -- api-collection --output ./my_collections --base-url "http://127.0.0
 ```
 
 Generated files in `./api_collection/`:
-- `padi_base_api_collection.json` : Complete master collection covering all system endpoints, admin gateway, schema management, backups, and all per-collection folders.
-- `<collection>_collection.json` : Modular collection for each table (full CRUD, Padi Rust-style `/:collection/all` endpoints, realtime SSE, export, import, plus auto-save token/id via test scripts).
+- `padi_base_api_collection.json` : Complete master collection covering all system endpoints, admin gateway, schema management, backups, and all per-table folders.
+- `<table>_collection.json` : Modular collection for each table (full CRUD, Padi Rust-style `/:table/all` endpoints, realtime SSE, export, import, plus auto-save token/id via test scripts).
 
 ---
 
@@ -168,7 +168,7 @@ Generated files in `./api_collection/`:
    - The system checks whether an admin exists on the backend (`/api/admins/has-admins`).
    - If no admin exists yet, the **"Create First Superuser"** screen is shown.
    - If an admin already exists, the **"Admin Authentication"** login screen is shown.
-2. **Collections Data**, **Records**, and **Settings** pages are fully protected and can only be accessed after successful login.
+2. **Tables Data**, **Records**, and **Settings** pages are fully protected and can only be accessed after successful login.
 3. The token is stored securely in the browser session and can be logged out at any time.
 
 ---
@@ -179,8 +179,8 @@ Generated files in `./api_collection/`:
 - `GET /api/health`
 
 ### 📑 REST Client API Collection Export
-- `GET /api/api-collection` (or `?download=true`) : Export the complete master Postman Collection v2.1.0 for all system endpoints and all collections.
-- `GET /api/collections/:collection/api-collection` (or `?download=true`) : Export a Postman Collection v2.1.0 for a single collection.
+- `GET /api/api-collection` (or `?download=true`) : Export the complete master Postman Collection v2.1.0 for all system endpoints and all tables.
+- `GET /api/tables/:table/api-collection` (or `?download=true`) : Export a Postman Collection v2.1.0 for a single table.
 - Direct download buttons are also available in the **Admin Dashboard UI** (`/dashboard/`) via the JSON dropdown menu and inside the **API Explorer** (`Endpoints`) modal.
 
 ### Admin Endpoints
@@ -188,30 +188,30 @@ Generated files in `./api_collection/`:
 - `POST /api/admins` : Create a new admin account
 - `POST /api/admins/auth-with-password` : Admin login (`identity`, `password`)
 
-### Collections Management
-- `GET /api/collections` : List all collections
-- `POST /api/collections` : Create a new collection (automatically creates the SQL table)
-- `GET /api/collections/:name_or_id` : Get collection schema details
-- `PATCH /api/collections/:name_or_id` : Update collection schema
-- `DELETE /api/collections/:name_or_id` : Delete collection & drop table
+### Tables Management
+- `GET /api/tables` : List all tables
+- `POST /api/tables` : Create a new table (automatically creates the SQL table)
+- `GET /api/tables/:name_or_id` : Get table schema details
+- `PATCH /api/tables/:name_or_id` : Update table schema
+- `DELETE /api/tables/:name_or_id` : Delete table & drop SQL table
 
 ### Dynamic Records CRUD & All Records (Padi Rust)
-- `GET /api/collections/:collection/records?page=1&perPage=30&sort=-created` : List paginated records (or `?all=true` / `?perPage=-1` for all records)
-- `GET /api/collections/:collection/records/all` : Fetch **all records** (List All) without pagination, just like Padi Rust
-- `GET /api/collections/:collection/all` : Shortcut endpoint for List All
-- `GET /api/:collection/all` (or `/:collection/all`) : Padi Rust-style route to fetch all records (`?sort_by=id&order=desc&search=...`)
-- `POST /api/collections/:collection/records` : Insert a new record (requires logged-in user by default)
-- `GET /api/collections/:collection/records/:id` : Fetch a single record
-- `PATCH /api/collections/:collection/records/:id` : Update a record (requires logged-in user by default)
-- `DELETE /api/collections/:collection/records/:id` : Delete a record (requires logged-in user by default)
+- `GET /api/tables/:table/records?page=1&perPage=30&sort=-created` : List paginated records (or `?all=true` / `?perPage=-1` for all records)
+- `GET /api/tables/:table/records/all` : Fetch **all records** (List All) without pagination, just like Padi Rust
+- `GET /api/tables/:table/all` : Shortcut endpoint for List All
+- `GET /api/:table/all` (or `/:table/all`) : Padi Rust-style route to fetch all records (`?sort_by=id&order=desc&search=...`)
+- `POST /api/tables/:table/records` : Insert a new record (requires logged-in user by default)
+- `GET /api/tables/:table/records/:id` : Fetch a single record
+- `PATCH /api/tables/:table/records/:id` : Update a record (requires logged-in user by default)
+- `DELETE /api/tables/:table/records/:id` : Delete a record (requires logged-in user by default)
 
 ### 🔐 Auth Endpoints (Login, Register, Forgot & Reset Password, Profile)
-- `POST /api/auth/register` (or `POST /api/collections/:collection/register`) : Register a new user and immediately return a JWT `token` along with the user `record`.
-- `POST /api/auth/login` (or `POST /api/collections/:collection/auth-with-password`) : Login using `identity` / `email` / `username` and `password`.
-- `POST /api/auth/forgot-password` (or `POST /api/collections/:collection/forgot-password`) : Generate a password reset token (`reset_token`) based on email/username.
-- `POST /api/auth/reset-password` (or `POST /api/collections/:collection/reset-password`) : Reset password using a one-time `token` and a new `password`.
-- `POST /api/auth/change-password` (or `POST /api/collections/:collection/change-password`) : Change password for the currently logged-in user (`oldPassword`, `newPassword`).
-- `GET /api/auth/me` & `POST /api/auth/refresh` (or `GET /api/collections/:collection/me`) : Fetch the currently logged-in user's profile and refresh the JWT token.
+- `POST /api/auth/register` (or `POST /api/tables/:table/register`) : Register a new user and immediately return a JWT `token` along with the user `record`.
+- `POST /api/auth/login` (or `POST /api/tables/:table/auth-with-password`) : Login using `identity` / `email` / `username` and `password`.
+- `POST /api/auth/forgot-password` (or `POST /api/tables/:table/forgot-password`) : Generate a password reset token (`reset_token`) based on email/username.
+- `POST /api/auth/reset-password` (or `POST /api/tables/:table/reset-password`) : Reset password using a one-time `token` and a new `password`.
+- `POST /api/auth/change-password` (or `POST /api/tables/:table/change-password`) : Change password for the currently logged-in user (`oldPassword`, `newPassword`).
+- `GET /api/auth/me` & `POST /api/auth/refresh` (or `GET /api/tables/:table/me`) : Fetch the currently logged-in user's profile and refresh the JWT token.
 
 ### 🔄 Atomic Database Transactions, Batch & Custom SQL
 - `POST /api/transactions` (or `POST /api/batch`) : Execute multiple operations (`create`, `update`, `delete`, or `sql`) within **a single atomic database transaction (`BEGIN` ... `COMMIT` / `ROLLBACK`)**. If any step fails, all preceding operations are automatically rolled back.
@@ -224,11 +224,11 @@ Generated files in `./api_collection/`:
 
 By default, **PadiBase enforces authentication and RBAC-based security**:
 1. **Default Create, Update, and Delete**:
-   - `create`, `update`, and `delete` operations **require an authenticated user by default** (`@request.auth.id != ""`, either via an admin token or a user token from an auth collection).
+   - `create`, `update`, and `delete` operations **require an authenticated user by default** (`@request.auth.id != ""`, either via an admin token or a user token from an auth table).
    - Anonymous / public requests without an `Authorization: Bearer <token>` header are rejected with **`401 Unauthorized`**.
 2. **Independent Access Control for `list` vs `all`**:
-   - **`list_rule`**: Controls access for paginated reads (`GET /api/:collection?page=1&perPage=30`).
-   - **`all_rule`**: Controls access specifically for **unpaginated bulk reads** (`GET /api/:collection/all` and data exports). This gives you the flexibility to keep paginated lists `public` while restricting bulk `all` reads to authenticated users or `admin`.
+   - **`list_rule`**: Controls access for paginated reads (`GET /api/:table?page=1&perPage=30`).
+   - **`all_rule`**: Controls access specifically for **unpaginated bulk reads** (`GET /api/:table/all` and data exports). This gives you the flexibility to keep paginated lists `public` while restricting bulk `all` reads to authenticated users or `admin`.
 3. **Role-Based Authorization (`users.role` / RBAC)**:
    - Supports restricting specific actions based on the logged-in user's role (concise defaults: `admin` and `user`, plus custom roles created in Settings).
    - Roles are automatically read from the `role` column in the `users` table upon login and embedded into JWT Claims.
@@ -248,9 +248,9 @@ By default, **PadiBase enforces authentication and RBAC-based security**:
 
 5. **API Resource & Field Projections (Padi/Laravel-style Resource Transformer)**:
    - Integrated directly inside the **API Endpoints & Rules** modal. Developers can select which columns are exposed to clients for each read endpoint:
-     - `GET /api/:collection` (Paginated list)
-     - `GET /api/:collection/all` (Unpaginated all records)
-     - `GET /api/:collection/:id` (Single record detail)
+     - `GET /api/:table` (Paginated list)
+     - `GET /api/:table/all` (Unpaginated all records)
+     - `GET /api/:table/:id` (Single record detail)
    - **Server-Side Protection**: Columns not selected by the admin are never sent to the client, even if the client explicitly requests them via `?fields=...`. Clients can only narrow columns within the admin-allowed projection.
 
 6. **2-Level Relations System**:
@@ -322,7 +322,7 @@ Add multiple calculations directly into your query with custom aliases:
      - **Info (Teal)**: Send user verification emails, toggle account verification.
    - **Keyboard Navigation**: Supports <kbd>Esc</kbd> to cancel and <kbd>Enter</kbd> to confirm.
 2. **Global Custom Prompt & Rename Modal (`#padiPromptModal`)**:
-   - Replaces native `prompt(...)` dialogs (previously used when renaming tables/collections) with a matching interactive modal:
+   - Replaces native `prompt(...)` dialogs (previously used when renaming tables) with a matching interactive modal:
      - Includes an icon badge, input label with icon prefix, and helper hint text.
      - **Real-Time Input Validation**: Automatically checks for empty names, illegal characters (spaces/symbols other than underscore), or conflicting/existing table names before sending the request.
      - **Keyboard Shortcuts**: Input is auto-focused and selected on open; press <kbd>Enter</kbd> to save and <kbd>Esc</kbd> to cancel.
@@ -459,34 +459,34 @@ PadiBase provides high-performance file and media attachment handling with stric
 
 #### 1. Storage & Database Structure
 * **Physical Directory Structure**:
-  Each file is stored in an isolated storage directory structured per collection and per unique record, with an 8-character random hash prefix to prevent filename collisions:
+  Each file is stored in an isolated storage directory structured per table and per unique record, with an 8-character random hash prefix to prevent filename collisions:
   ```text
-  padi_data/storage/{collection_name}/{record_id}/{unique_prefix}_{original_filename}
+  padi_data/storage/{table_name}/{record_id}/{unique_prefix}_{original_filename}
   ```
 * **Lean Database**: Columns of type `file` store only the filename string, not binary blobs, keeping the database compact and queries fast.
 
 #### 2. Strict Security & Protection
-* **Directory Traversal Protection**: Path segments (collection, record ID, filename) are validated with strict character rules (`is_safe_segment`) and canonical path resolution (`canonicalize()`), rejecting `..`, slashes, NUL bytes, or external absolute paths.
+* **Directory Traversal Protection**: Path segments (table, record ID, filename) are validated with strict character rules (`is_safe_segment`) and canonical path resolution (`canonicalize()`), rejecting `..`, slashes, NUL bytes, or external absolute paths.
 * **Sanitization & Unique Prefixes**: Filenames are sanitized and prefixed with a random UUID v4 segment so identical filenames from different users never collide.
 * **Upload Size Limit (`MAX_UPLOAD_MB`)**: Capped at **50 MB** by default; configurable in `.env` (`MAX_UPLOAD_MB=100`).
 * **Active Content / XSS Protection**: Browser-executable files (such as `.html`, `.svg`, `.xml`, `.js`) are forced to download (`Content-Disposition: attachment; filename="..."`) and served with strict isolation headers:
   - `Content-Security-Policy: default-src 'none'; sandbox`
   - `X-Content-Type-Options: nosniff`
 * **Field Whitelist Verification**: Only schema columns registered as type `file` can accept file uploads, preventing tampering with sensitive columns (`role`, `status`, etc.).
-* **Authentication & Authorization**: File access respects the collection's `view_rule` and supports passing the token via query parameter (`?token=...`) for easy integration with HTML `<img>` tags or direct download links.
+* **Authentication & Authorization**: File access respects the table's `view_rule` and supports passing the token via query parameter (`?token=...`) for easy integration with HTML `<img>` tags or direct download links.
 
 #### 3. Automatic Cleanup & File Lifecycle (No Orphan Files)
 * **Cleanup on File Override**: When updating a record with a new file (via `PATCH /records/:id` or `POST /files/...`), the previous file is **automatically deleted from disk**.
 * **Full Cleanup on Record Deletion**: When a record is deleted (`DELETE /records/:id`), the record's storage directory and all physical files inside it are **automatically removed** (`remove_dir_all`).
 * **Standalone File Delete Endpoint**:
-  - `DELETE /api/files/:collection/:record_id/:filename`
+  - `DELETE /api/files/:table/:record_id/:filename`
   - Deletes the physical file from disk and sets the corresponding column value on the record to `NULL`.
 
 #### 4. "Storage" Dashboard Menu (Supabase-Style Storage Explorer)
 In the Admin Dashboard (`/dashboard/`), the **Storage** menu (`railStorageBtn`) provides an interface inspired by **Supabase Storage**:
-* **Buckets / Collections Explorer**: Sub-sidebar listing all buckets/collections with file counts and total disk usage (`KB / MB / GB`).
+* **Buckets / Tables Explorer**: Sub-sidebar listing all buckets/tables with file counts and total disk usage (`KB / MB / GB`).
 * **Dual View Modes (Table vs Grid Cards)**: View file assets in a detailed table or a visual grid with live image thumbnails.
-* **Quick Filter & Search**: Search by filename, collection name, or record ID, and filter instantly by file type (*All, Images, Documents/PDF, Video/Audio, Other*).
+* **Quick Filter & Search**: Search by filename, table name, or record ID, and filter instantly by file type (*All, Images, Documents/PDF, Video/Audio, Other*).
 * **1-Click Actions**:
   - 👁️ **Preview**: Open images in a high-resolution Lightbox or a new tab.
   - 🔗 **Copy URL**: Copy the full file URL to your clipboard instantly.
@@ -502,8 +502,8 @@ In the Admin Dashboard (`/dashboard/`), the **Storage** menu (`railStorageBtn`) 
 Send `multipart/form-data` directly to the record endpoint. PadiBase automatically saves the physical file and populates the corresponding database column (e.g., `avatar`):
 
 * **Endpoints**:
-  * Create Record + File: `POST /api/collections/:collection/records`
-  * Update Record + Replace File: `PATCH /api/collections/:collection/records/:id`
+  * Create Record + File: `POST /api/tables/:table/records`
+  * Update Record + Replace File: `PATCH /api/tables/:table/records/:id`
 
 * **JavaScript Example (Web / React / Vue)**:
   ```javascript
@@ -512,10 +512,10 @@ Send `multipart/form-data` directly to the record endpoint. PadiBase automatical
   formData.append('subject', 'Mathematics');
   formData.append('avatar', fileInput.files[0]); // File column
 
-  const res = await fetch('http://127.0.0.1:8085/api/collections/teachers/records', {
+  const res = await fetch('http://127.0.0.1:8085/api/tables/teachers/records', {
     method: 'POST',
     headers: {
-      'Authorization': 'Bearer ' + token // if collection requires login
+      'Authorization': 'Bearer ' + token // if table requires login
     },
     body: formData
   });
@@ -526,7 +526,7 @@ Send `multipart/form-data` directly to the record endpoint. PadiBase automatical
 ##### B. Dedicated File Upload API (`/api/files/...`)
 When a record already exists and you want to upload or replace a specific file:
 
-* **Endpoint**: `POST /api/files/:collection/:record_id`
+* **Endpoint**: `POST /api/files/:table/:record_id`
 * **cURL Example**:
   ```bash
   curl -X POST "http://127.0.0.1:8085/api/files/teachers/rec_001" \
@@ -558,7 +558,7 @@ When a record already exists and you want to upload or replace a specific file:
 ##### C. Displaying & Downloading Files on the Frontend:
 Use the URL format:
 ```text
-http://127.0.0.1:8085/api/files/{collection}/{record_id}/{filename}
+http://127.0.0.1:8085/api/files/{table}/{record_id}/{filename}
 ```
 
 1. **Display Images / Media (Inline):**
@@ -574,7 +574,7 @@ http://127.0.0.1:8085/api/files/{collection}/{record_id}/{filename}
    </a>
    ```
 3. **Authenticate Protected Files via Query Token:**
-   If the collection is protected by `view_rule`, include the JWT token:
+   If the table is protected by `view_rule`, include the JWT token:
    ```html
    <img src="http://127.0.0.1:8085/api/files/teachers/rec_001/photo.png?token=YOUR_JWT_TOKEN">
    ```
@@ -594,8 +594,8 @@ PadiBase uses **Server-Side JS Functions** (`./padi_functions/*.js`) as its cust
 
 ### Key JS Functions Features
 - **File-Based & Hot-Reload**: Every `.js` file in `./padi_functions/` is automatically exposed at `/api/fn/<name>` with `mtime` caching and a pre-compiled worker pool (`rquickjs` / QuickJS-NG).
-- **Route Overrides (`config.route` & `req.params`)**: Set `route: "/api/orders/:id"` or `route: "/api/collections/orders/records"` to handle custom paths or override built-in routes; path parameters are automatically available in `req.params`.
-- **Active Record + Auto-Realtime SSE (`ctx.collection`)**: Supports `.list()`, `.getOne()`, `.first()`, `.create()`, `.update()`, `.save()`, `.delete()`, and **automatically emits Realtime SSE events** when `realtime` is enabled on the collection (or after `ctx.db.transaction` commits).
+- **Route Overrides (`config.route` & `req.params`)**: Set `route: "/api/orders/:id"` or `route: "/api/tables/orders/records"` to handle custom paths or override built-in routes; path parameters are automatically available in `req.params`.
+- **Active Record + Auto-Realtime SSE (`ctx.collection`)**: Supports `.list()`, `.getOne()`, `.first()`, `.create()`, `.update()`, `.save()`, `.delete()`, and **automatically emits Realtime SSE events** when `realtime` is enabled on the table (or after `ctx.db.transaction` commits).
 - **Paginated SQL (`ctx.db.paginate`)**: Executes `SELECT`/`WITH` queries with automatic `totalItems` & `totalPages` calculation (`{ page, perPage, totalItems, totalPages, items }`).
 - **Atomic Transactions (`ctx.db.transaction`)**: Synchronous `BEGIN ... COMMIT` for `tx.collection()`, `tx.query()`, `tx.paginate()`, and `tx.execute()` with automatic rollback on `throw`.
 - **External Integrations & Cron**: Provides `ctx.http`, `ctx.crypto` (`hmacSha256`, `sha256`, `uuid`), `ctx.env`, and can be scheduled directly as a **Cron Job (`Job Type: JS Function`)**.
