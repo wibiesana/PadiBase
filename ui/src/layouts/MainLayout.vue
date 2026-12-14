@@ -332,13 +332,6 @@ const navItems = [
     badge: 'SQL',
   },
   {
-    path: '/realtime',
-    label: 'Realtime Monitor',
-    icon: 'fa-solid fa-wave-square',
-    iconColor: 'text-cyan',
-    badge: 'SSE Live',
-  },
-  {
     path: '/settings',
     label: 'Setting',
     icon: 'fa-solid fa-sliders',
@@ -352,9 +345,6 @@ function isRouteActive(path) {
     path === '/tables' &&
     (route.path === '/' || route.path.startsWith('/tables') || route.path.startsWith('/collections'))
   ) {
-    return true
-  }
-  if (path === '/realtime' && (route.path.startsWith('/realtime') || route.path.startsWith('/logs'))) {
     return true
   }
   return route.path.startsWith(path)

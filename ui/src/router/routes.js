@@ -14,8 +14,6 @@ const routes = [
       { path: 'endpoints/fn/:fnName(.*)+', component: () => import('../pages/endpoints/IndexPage.vue') },
       { path: 'functions', redirect: { path: '/endpoints', query: { type: 'fn' } } },
       { path: 'sqlbuilder', component: () => import('../pages/queryBuilder/IndexPage.vue') },
-      { path: 'realtime', component: () => import('../pages/realtime/IndexPage.vue') },
-      { path: 'logs', component: () => import('../pages/realtime/IndexPage.vue') },
       { path: 'settings', component: () => import('../pages/settings/IndexPage.vue') },
       { path: 'settings/:tab', component: () => import('../pages/settings/IndexPage.vue') },
     ],
