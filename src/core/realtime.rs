@@ -1,5 +1,7 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::ops::Deref;
+use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc};
@@ -28,22 +30,54 @@ impl RealtimeMessage {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RealtimeEvent {
+    pub message: RealtimeMessage,
+    /// Pre-serialized JSON payload shared across all SSE subscribers.
+    pub serialized_json: Arc<str>,
+}
+
+impl RealtimeEvent {
+    pub fn from_message(message: RealtimeMessage) -> Self {
+        let json = serde_json::to_string(&message).unwrap_or_default();
+        Self {
+            message,
+            serialized_json: Arc::from(json),
+        }
+    }
+}
+
+impl Deref for RealtimeEvent {
+    type Target = RealtimeMessage;
+
+    fn deref(&self) -> &Self::Target {
+        &self.message
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct RedisRealtimeEnvelope {
     node_id: String,
     message: RealtimeMessage,
 }
 
+#[derive(Serialize)]
+struct RedisRealtimeEnvelopeRef<'a> {
+    node_id: &'a str,
+    message: &'a RealtimeMessage,
+}
+
 #[derive(Clone)]
 pub struct RealtimeHub {
-    sender: broadcast::Sender<RealtimeMessage>,
+    sender: broadcast::Sender<Arc<RealtimeEvent>>,
     node_id: String,
     redis_pub_tx: Option<mpsc::Sender<String>>,
 }
 
 impl RealtimeHub {
     pub fn new() -> Self {
-        let (sender, _) = broadcast::channel(1024);
+        let capacity = Env::get_int("REALTIME_CHANNEL_CAPACITY", 4096).clamp(256, 65_536) as usize;
+        let (sender, _) = broadcast::channel(capacity);
         let node_id = uuid::Uuid::new_v4().to_string();
 
         let redis_pub_tx = Env::get("REALTIME_REDIS_URL")
@@ -74,21 +108,31 @@ impl RealtimeHub {
         }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<RealtimeMessage> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<RealtimeEvent>> {
         self.sender.subscribe()
     }
 
     pub fn broadcast(&self, message: RealtimeMessage) {
-        let _ = self.sender.send(message.clone());
+        let has_local = self.sender.receiver_count() > 0;
+        let has_redis = self.redis_pub_tx.is_some();
+        if !has_local && !has_redis {
+            return;
+        }
+
         if let Some(ref tx) = self.redis_pub_tx {
-            let env = RedisRealtimeEnvelope {
-                node_id: self.node_id.clone(),
-                message,
+            let env = RedisRealtimeEnvelopeRef {
+                node_id: &self.node_id,
+                message: &message,
             };
             if let Ok(json_str) = serde_json::to_string(&env) {
                 // Bounded queue: drop the event if Redis is slow/down instead of growing memory.
                 let _ = tx.try_send(json_str);
             }
+        }
+
+        if has_local {
+            let event = Arc::new(RealtimeEvent::from_message(message));
+            let _ = self.sender.send(event);
         }
     }
 }
@@ -229,8 +273,18 @@ async fn redis_publisher_loop(
     mut rx: mpsc::Receiver<String>,
 ) {
     let mut conn: Option<BufReader<TcpStream>> = None;
+    let mut batch: Vec<String> = Vec::with_capacity(64);
 
-    while let Some(payload) = rx.recv().await {
+    while let Some(first) = rx.recv().await {
+        batch.clear();
+        batch.push(first);
+        while batch.len() < 64 {
+            match rx.try_recv() {
+                Ok(next) => batch.push(next),
+                Err(_) => break,
+            }
+        }
+
         if conn.is_none() {
             match connect_redis(&redis_url).await {
                 Ok(c) => conn = Some(c),
@@ -242,11 +296,17 @@ async fn redis_publisher_loop(
         }
 
         if let Some(ref mut reader) = conn {
-            let cmd = encode_resp_cmd(&["PUBLISH", &channel, &payload]);
+            let mut pipeline_buf = Vec::with_capacity(batch.len() * 256);
+            for payload in &batch {
+                pipeline_buf.extend_from_slice(&encode_resp_cmd(&["PUBLISH", &channel, payload]));
+            }
+            let count = batch.len();
             let res = async {
-                reader.get_mut().write_all(&cmd).await?;
+                reader.get_mut().write_all(&pipeline_buf).await?;
                 reader.get_mut().flush().await?;
-                let _ = read_resp_value(reader).await?;
+                for _ in 0..count {
+                    let _ = read_resp_value(reader).await?;
+                }
                 Ok::<(), anyhow::Error>(())
             }
             .await;
@@ -263,8 +323,9 @@ async fn redis_subscriber_loop(
     redis_url: String,
     channel: String,
     self_node_id: String,
-    sender: broadcast::Sender<RealtimeMessage>,
+    sender: broadcast::Sender<Arc<RealtimeEvent>>,
 ) {
+    let mut backoff_ms: u64 = 500;
     loop {
         match connect_redis(&redis_url).await {
             Ok(mut reader) => {
@@ -274,10 +335,12 @@ async fn redis_subscriber_loop(
                     .await
                 {
                     warn!("RealtimeHub Redis SUBSCRIBE write failed: {}", e);
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+                    backoff_ms = (backoff_ms * 2).min(3000);
                     continue;
                 }
                 let _ = reader.get_mut().flush().await;
+                backoff_ms = 500;
 
                 loop {
                     match read_resp_value(&mut reader).await {
@@ -286,13 +349,14 @@ async fn redis_subscriber_loop(
                                 &items[0],
                                 RespValue::Bulk(Some(b)) if b.as_slice() == b"message"
                             );
-                            if is_msg {
+                            if is_msg && sender.receiver_count() > 0 {
                                 if let RespValue::Bulk(Some(payload_bytes)) = &items[2] {
                                     if let Ok(env) =
                                         serde_json::from_slice::<RedisRealtimeEnvelope>(payload_bytes)
                                     {
                                         if env.node_id != self_node_id {
-                                            let _ = sender.send(env.message);
+                                            let event = Arc::new(RealtimeEvent::from_message(env.message));
+                                            let _ = sender.send(event);
                                         }
                                     }
                                 }
@@ -310,6 +374,7 @@ async fn redis_subscriber_loop(
                 warn!("RealtimeHub Redis subscriber connect error: {}", e);
             }
         }
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+        backoff_ms = (backoff_ms * 2).min(3000);
     }
 }

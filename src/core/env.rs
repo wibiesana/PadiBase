@@ -772,6 +772,8 @@ CACHE_SEARCH_TTL_SECS=0
 # REALTIME_REDIS_URL: Enable cross-node Realtime SSE via Redis Pub/Sub (leave empty for single-node in-memory)
 # REALTIME_REDIS_URL=redis://127.0.0.1:6379
 REALTIME_REDIS_CHANNEL=padibase:realtime
+# REALTIME_CHANNEL_CAPACITY=4096
+# REALTIME_MAX_CONNECTIONS=1000
 # STORAGE_DIR: Custom shared storage path (e.g. NFS/EFS mount). Defaults to <data_dir>/storage
 # STORAGE_DIR=/mnt/nfs/padibase_storage
 # STORAGE_MAX_TOTAL_MB: Optional total local storage quota in MiB (0 = unlimited)

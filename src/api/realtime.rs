@@ -1,12 +1,13 @@
 use axum::{
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::sse::{Event, KeepAlive, Sse},
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::{convert::Infallible, time::Duration};
@@ -22,6 +23,33 @@ use crate::core::env::Env;
 pub struct RealtimeQuery {
     /// `EventSource` cannot set headers, so a token may be passed as `?token=`.
     pub token: Option<String>,
+    /// Optional comma-separated list of table names to subscribe to (e.g. `?tables=orders,messages`).
+    pub tables: Option<String>,
+    /// Optional single table name alias (e.g. `?table=orders`).
+    pub table: Option<String>,
+}
+
+fn parse_table_filter(query: &RealtimeQuery) -> Option<Arc<HashSet<String>>> {
+    let mut set = HashSet::new();
+    if let Some(ref raw) = query.tables {
+        for part in raw.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                set.insert(trimmed.to_string());
+            }
+        }
+    }
+    if let Some(ref single) = query.table {
+        let trimmed = single.trim();
+        if !trimmed.is_empty() {
+            set.insert(trimmed.to_string());
+        }
+    }
+    if set.is_empty() {
+        None
+    } else {
+        Some(Arc::new(set))
+    }
 }
 
 static ACTIVE_STREAMS: AtomicUsize = AtomicUsize::new(0);
@@ -63,25 +91,44 @@ pub async fn realtime_sse(
     let slot = Arc::new(StreamSlot);
 
     let rx = state.realtime.subscribe();
+    let table_filter = parse_table_filter(&query);
     let auth: Option<Arc<Claims>> = auth.map(Arc::new);
+    let is_admin = auth.as_deref().map(|c| c.is_admin()).unwrap_or(false);
+    let db = state.db.clone();
+
     let stream = BroadcastStream::new(rx).then(move |msg| {
-        let state = state.clone();
+        let db = db.clone();
         let auth = auth.clone();
+        let table_filter = table_filter.clone();
         let _slot = slot.clone();
         async move {
             match msg {
-                Ok(m) => {
-                    let allowed = match get_collection_by_name_or_id(&state.db, &m.table).await {
-                        Ok(Some(col)) => {
-                            check_permission(RecordAction::List, &col, auth.as_deref(), m.record.as_object()).is_ok()
+                Ok(event) => {
+                    if let Some(ref filter) = table_filter {
+                        if !filter.contains(&event.table) {
+                            return None;
                         }
-                        _ => false,
-                    };
-                    if !allowed {
-                        return None;
                     }
-                    let json_str = serde_json::to_string(&m).unwrap_or_default();
-                    Some(Ok::<Event, Infallible>(Event::default().data(json_str)))
+
+                    if !is_admin {
+                        let col_opt = match db.get_cached_collection(&event.table) {
+                            Some(col) => Some(col),
+                            None => get_collection_by_name_or_id(&db, &event.table).await.ok().flatten(),
+                        };
+                        let allowed = match col_opt {
+                            Some(col) => {
+                                check_permission(RecordAction::List, &col, auth.as_deref(), event.record.as_object()).is_ok()
+                            }
+                            None => false,
+                        };
+                        if !allowed {
+                            return None;
+                        }
+                    }
+
+                    Some(Ok::<Event, Infallible>(
+                        Event::default().data(event.serialized_json.as_ref()),
+                    ))
                 }
                 // Slow consumer: tell the client it missed events so it can resync.
                 Err(_) => Some(Ok(Event::default().event("lagged").data("resync"))),
@@ -90,11 +137,22 @@ pub async fn realtime_sse(
     });
     let stream = stream.filter_map(|e| e);
 
-    Sse::new(stream)
+    let mut res = Sse::new(stream)
         .keep_alive(
             KeepAlive::new()
                 .interval(Duration::from_secs(15))
                 .text("keep-alive-ping"),
         )
-        .into_response()
+        .into_response();
+
+    let headers_mut = res.headers_mut();
+    headers_mut.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    headers_mut.insert(
+        HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    res
 }

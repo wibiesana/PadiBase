@@ -599,4 +599,4 @@ PadiBase uses **Server-Side JS Functions** (`./padi_functions/*.js`) as its cust
 - **Paginated SQL (`ctx.db.paginate`)**: Executes `SELECT`/`WITH` queries with automatic `totalItems` & `totalPages` calculation (`{ page, perPage, totalItems, totalPages, items }`).
 - **Atomic Transactions (`ctx.db.transaction`)**: Synchronous `BEGIN ... COMMIT` for `tx.collection()`, `tx.query()`, `tx.paginate()`, and `tx.execute()` with automatic rollback on `throw`.
 - **External Integrations & Cron**: Provides `ctx.http`, `ctx.crypto` (`hmacSha256`, `sha256`, `uuid`), `ctx.env`, and can be scheduled directly as a **Cron Job (`Job Type: JS Function`)**.
-- **AI-Ready (`padibase.d.ts` & `AGENTS.md`)**: Auto-generates TypeScript definitions for active tables + **Copy AI Prompt** button and 1-click **Create JS Function** conversion from the Visual SQL Query Builder.
+- **AI-Ready (`padibase.d.ts` & `.agents/skills/padibase/SKILL.md`)**: Auto-generates TypeScript definitions for active tables and Agent Skill context docs + **Copy AI Prompt** button and 1-click **Create JS Function** conversion from the Visual SQL Query Builder.
