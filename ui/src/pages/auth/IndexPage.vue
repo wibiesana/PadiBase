@@ -13,7 +13,7 @@
             Manage Databases &amp; APIs with Ease
           </h1>
           <p class="text-caption text-emerald-light">
-            PocketBase &amp; Supabase simplicity. High-performance Backend-as-a-Service powered by Rust &amp; Axum.
+            High-performance Backend-as-a-Service powered by Rust &amp; Axum.
           </p>
         </div>
 
