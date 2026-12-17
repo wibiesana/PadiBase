@@ -1690,6 +1690,98 @@ export default function handler(req, ctx) {
 
 ---
 
+## Active Record (`ctx.table()`) Quick Reference
+
+Use `ctx.table(name)` (or `tx.table(name)` inside `ctx.db.transaction`) for fluent, synchronous queries and mutations:
+
+| Method | Purpose | Example |
+|---|---|---|
+| `.where(filter)` | Filter rows (PadiBase filter syntax) | `.where('status = "paid" && total >= 100')` |
+| `.sort(expr)` / `.orderBy(expr)` | Sort (`-col` = DESC, `col` = ASC) | `.sort("-created_at,name")` |
+| `.fields(cols)` / `.select(cols)` | Return only specific primary columns | `.fields("id,name,status")` |
+| `.expand(rel)` / `.with(rel)` | Embed Many-to-One FK relations (`{}` / `null`, No N+1) | `.expand("user,category")` |
+| `.page(n)` / `.perPage(n)` / `.limit(n)` | Pagination or row cap | `.page(1).perPage(20)` |
+| `.skipTotal(true)` | Skip `COUNT(*)` for faster large lists | `.skipTotal(true).list()` |
+| `.list(opts?)` / `.get(opts?)` | Return `PaginatedRecords` (`{ page, perPage, totalItems, totalPages, item }`) | `.list()` |
+| `.first(filterOrOpts?)` | Return first matching record or `null` | `.where('email = "a@b.com"').first()` |
+| `.getOne(id, opts?)` / `.findById(id, opts?)` | Fetch single record by ID (`{ expand, fields }`) | `.getOne(req.params.id, { expand: "user" })` |
+| `.count(filter?)` | Return total matching rows as `number` | `.where('status = "active"').count()` |
+| `.create(data, opts?)` | Insert record (auto ID, defaults, timestamps, SSE) | `.create({ title: "Hi" })` |
+| `.update(id, data, opts?)` | Partial update by ID | `.update(id, { status: "done" })` |
+| `.save(data, opts?)` | Upsert (updates if `data.id` exists, otherwise creates) | `.save({ id, name: "Updated" })` |
+| `.delete(id, opts?)` / `.remove(id, opts?)` | Delete by ID, returns `{ deleted, id }` | `.delete(id)` |
+| `.raw(true)` | Return plain raw rows without resource masking | `.raw(true).list()` |
+| `.realtime(false)` | Override table Realtime SSE broadcast per call | `.realtime(false).create(data)` |
+
+### Active Record Common Patterns
+
+#### 1. Count & Existence Check
+```js
+const orders = ctx.table("orders");
+const totalAll = orders.count();
+const totalPaid = orders.where('status = "paid"').count();
+const latest = orders.where(`user_id = "${ctx.auth.id}"`).sort("-created_at").first();
+```
+
+#### 2. Many-to-One Relations (`.expand()` / `.with()`) & Field Projection
+```js
+// List with embedded relation objects (No N+1) + selected primary fields
+const res = ctx.table("orders")
+  .where('status = "paid"')
+  .expand("customer,cashier")
+  .fields("id,invoice_number,grand_total,customer_id")
+  .sort("-id")
+  .page(Number(req.query.page || 1))
+  .perPage(Number(req.query.perPage || 30))
+  .list();
+
+// Single record by ID with expand + fields
+const order = ctx.table("orders").getOne(req.params.id, {
+  expand: "customer",
+  fields: "id,invoice_number,grand_total,customer_id",
+});
+```
+
+#### 3. One-to-Many Nested Array `[]` with Selected Relation Fields (2-Query Batch, No N+1)
+When the foreign key lives on the child table (e.g. `question.question_bank_id -> question_bank.id`), combine `ctx.table(...)` for the parent page with one `ctx.db.query("... WHERE fk IN (...)")` batch query:
+```js
+const res = ctx.table("question_bank")
+  .fields("id,name,status")
+  .sort("-id")
+  .page(Number(req.query.page || 1))
+  .perPage(Number(req.query.perPage || 30))
+  .list();
+
+const ids = (res.item || []).map((r) => r.id).filter((v) => v != null);
+if (ids.length > 0) {
+  const ph = ids.map(() => "?").join(",");
+  const rows = ctx.db.query(
+    `SELECT id, type, question_bank_id FROM question WHERE question_bank_id IN (${ph})`,
+    ids
+  );
+  const grouped = {};
+  for (const row of rows) {
+    if (!grouped[row.question_bank_id]) grouped[row.question_bank_id] = [];
+    grouped[row.question_bank_id].push({ id: row.id, type: row.type });
+  }
+  for (const item of res.item) {
+    item.question = grouped[item.id] || [];
+  }
+}
+return res;
+```
+
+#### 4. Upsert (`save`), Raw Mode, & Per-Call Realtime Control
+```js
+// Upsert: updates if id exists, creates otherwise; disable SSE for bulk/internal sync
+const saved = ctx.table("settings").realtime(false).save({ id: "site_cfg", theme: "dark" });
+
+// Raw rows (bypasses resource field masking)
+const rawRows = ctx.table("users").raw(true).where('role = "admin"').list();
+```
+
+---
+
 ## Examples
 
 > **CRITICAL (Built-in API First vs JS Function):** **DO NOT** create a JS function in `padi_functions/` if the operation can be handled by PadiBase's built-in REST API (`/api/<table>`, `/api/<table>/:id`, `/api/auth/*`, `/api/storage/*`, `/api/realtime`) or the `padibase` JS SDK. Built-in endpoints require zero custom code, enforce collection access rules & field projections natively, and automatically broadcast Realtime SSE. **ONLY** write `padi_functions/*.js` for operations that the built-in API cannot do — such as multi-table atomic transactions (`ctx.db.transaction`), dashboard aggregations/reports (`GROUP BY`, `SUM`, `JOIN`), webhooks, third-party HTTP calls, or custom validation/side effects. The CRUD patterns below (`Pattern 0`, `0B`, `0C`) are **reference examples only** for when you must wrap or customize CRUD inside custom business logic.
