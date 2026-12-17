@@ -673,14 +673,6 @@ pub fn create_router(state: AppState) -> Router {
             "/api/files/{bucket}",
             post(files::upload_to_bucket),
         )
-        .route(
-            "/api/files/{collection}/{record_id}",
-            post(files::upload_file),
-        )
-        .route(
-            "/api/files/{collection}/{record_id}/{filename}",
-            get(files::get_file).delete(files::delete_file),
-        )
         // System Backups
         .route("/api/backups", get(backups::list_backups).post(backups::create_backup))
         .route(
