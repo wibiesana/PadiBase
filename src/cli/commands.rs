@@ -125,6 +125,16 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
+    /// Check for updates on GitHub (wibiesana/PadiBase), back up current binary, and install the latest release
+    Update {
+        /// Only check if a newer version is available without downloading or replacing
+        #[arg(long)]
+        check: bool,
+
+        /// Force re-download and replace even if already on the latest version
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Print padiBase version
     Version,
 }
@@ -569,6 +579,9 @@ pub async fn run_cli() -> Result<()> {
                 tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
             }
             export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force).await?;
+        }
+        Commands::Update { check, force } => {
+            crate::cli::updater::run_self_update(check, force).await?;
         }
         Commands::Version => {
             println!("padiBase v{}", env!("CARGO_PKG_VERSION"));
