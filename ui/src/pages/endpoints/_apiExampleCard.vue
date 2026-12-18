@@ -1,26 +1,26 @@
 <template>
-  <div class="q-pa-md padi-bg-card padi-border rounded-borders q-gutter-y-sm min-width-0 overflow-hidden">
+  <div class="p-4 padi-bg-card padi-border rounded-borders is-gap-1 min-width-0 is-clipped">
     <!-- Header Row -->
-    <div class="row items-center justify-between q-gutter-sm">
-      <div class="row items-center q-gutter-x-sm">
-        <i class="fa-solid fa-link text-emerald"></i>
-        <span class="text-caption text-weight-bolder text-padi-main">API Address &amp; Example Params</span>
+    <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+        <i class="fa-solid fa-link has-text-primary"></i>
+        <span class="is-size-7 has-text-weight-bold">API Address &amp; Example Params</span>
         <span
           v-if="badgeText"
-          class="font-mono rounded-borders q-px-xs text-caption-10"
-          :class="badgeTone === 'amber' ? 'padi-badge-amber' : 'padi-badge-emerald'"
+          class="is-family-monospace rounded-borders px-1 text-caption-10"
+          :class="badgeTone === 'amber' ? 'tag is-warning is-light' : 'tag is-primary is-light'"
         >
           {{ badgeText }}
         </span>
 
         <!-- Method switcher when multiple methods are allowed -->
-        <div v-if="normalizedMethods.length > 1" class="row items-center q-gutter-x-xs q-ml-xs">
+        <div v-if="normalizedMethods.length > 1" class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 ml-1">
           <button
             v-for="m in normalizedMethods"
             :key="m"
             type="button"
-            class="rounded-borders font-mono text-caption-10"
-            :class="activeMethod === m ? 'padi-btn-emerald' : 'padi-btn-outline'"
+            class="rounded-borders is-family-monospace text-caption-10"
+            :class="activeMethod === m ? 'button is-primary is-small' : 'button is-dark is-outlined is-small'"
             style="padding: 2px 7px"
             @click="activeMethod = m"
           >
@@ -30,13 +30,13 @@
       </div>
 
       <!-- Tabs: Address / cURL / fetch / SDK -->
-      <div class="row items-center q-gutter-x-xs">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
         <button
           v-for="tab in availableTabs"
           :key="tab.id"
           type="button"
-          class="rounded-borders font-mono text-caption-10"
-          :class="activeTab === tab.id ? 'padi-btn-emerald' : 'padi-btn-outline'"
+          class="rounded-borders is-family-monospace text-caption-10"
+          :class="activeTab === tab.id ? 'button is-primary is-small' : 'button is-dark is-outlined is-small'"
           style="padding: 2px 8px"
           @click="activeTab = tab.id"
         >
@@ -46,132 +46,132 @@
     </div>
 
     <!-- Always-visible Full Example Address Bar -->
-    <div class="row items-center justify-between no-wrap min-width-0 q-px-md q-py-sm padi-bg-code padi-border font-mono rounded-borders text-caption q-gutter-x-sm">
-      <div class="row items-center no-wrap q-gutter-x-sm col min-width-0">
+    <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap min-width-0 px-4 py-2 padi-bg-code padi-border is-family-monospace rounded-borders is-size-7 is-gap-1">
+      <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-grow-1 min-width-0">
         <span
-          class="rounded-borders q-px-xs text-caption-10 text-weight-bold shrink-0"
+          class="rounded-borders px-1 text-caption-10 has-text-weight-bold is-flex-shrink-0"
           :class="methodBadgeClass(activeMethod)"
         >
           {{ activeMethod }}
         </span>
-        <span class="text-emerald text-weight-bold ellipsis" :title="resolvedUrl">
+        <span class="has-text-primary has-text-weight-bold ellipsis" :title="resolvedUrl">
           {{ resolvedUrl }}
         </span>
       </div>
-      <div class="row items-center q-gutter-x-xs no-wrap shrink-0">
+      <div class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap is-flex-shrink-0">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders q-px-sm q-py-xs text-caption-10"
+          class="button is-dark is-outlined is-small rounded-borders px-2 py-1 text-caption-10"
           @click="copyAddress"
         >
-          <i class="fa-regular fa-copy text-emerald q-mr-xs"></i>
+          <i class="fa-regular fa-copy has-text-primary mr-1"></i>
           <span>Copy URL</span>
         </button>
         <a
           v-if="activeMethod === 'GET' && !resolvedUrl.includes('[')"
           :href="resolvedUrl"
           target="_blank"
-          class="padi-btn-outline inline-flex items-center no-wrap text-decoration-none rounded-borders q-px-sm q-py-xs text-caption-10"
+          class="button is-dark is-outlined is-small inline-flex is-align-items-center is-flex-wrap-nowrap text-decoration-none rounded-borders px-2 py-1 text-caption-10"
           title="Open example URL in new tab"
         >
-          <i class="fa-solid fa-arrow-up-right-from-square q-mr-xs"></i>
+          <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>
           <span>Open</span>
         </a>
       </div>
     </div>
 
     <!-- Tab 1: Overview (Headers, Query Params, Body Params) -->
-    <div v-if="activeTab === 'overview'" class="q-gutter-y-sm q-pt-xs">
+    <div v-if="activeTab === 'overview'" class="is-gap-1 pt-1">
       <!-- Auth / Headers Row -->
-      <div class="row items-center q-gutter-x-sm q-gutter-y-xs text-caption-11">
-        <span class="text-padi-muted font-mono text-weight-bold">Headers:</span>
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 text-caption-11">
+        <span class="has-text-grey-light is-family-monospace has-text-weight-bold">Headers:</span>
         <span
           v-if="requiresAuth"
-          class="padi-badge-amber font-mono rounded-borders q-px-xs text-caption-10"
+          class="tag is-warning is-light is-family-monospace rounded-borders px-1 text-caption-10"
         >
           Authorization: Bearer &lt;YOUR_TOKEN&gt;
         </span>
         <span
           v-else
-          class="padi-badge-emerald font-mono rounded-borders q-px-xs text-caption-10"
+          class="tag is-primary is-light is-family-monospace rounded-borders px-1 text-caption-10"
         >
           Public &mdash; No Auth Header Required
         </span>
         <span
           v-if="hasBody"
-          class="padi-badge-cyan font-mono rounded-borders q-px-xs text-caption-10"
+          class="tag is-info is-light is-family-monospace rounded-borders px-1 text-caption-10"
         >
           Content-Type: application/json
         </span>
       </div>
 
       <!-- Path Params -->
-      <div v-if="pathParamEntries.length > 0" class="row items-center q-gutter-x-xs q-gutter-y-xs">
-        <span class="text-padi-muted font-mono text-caption-11 text-weight-bold">Path Params:</span>
+      <div v-if="pathParamEntries.length > 0" class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+        <span class="has-text-grey-light is-family-monospace text-caption-11 has-text-weight-bold">Path Params:</span>
         <span
           v-for="[k, v] in pathParamEntries"
           :key="'path-' + k"
-          class="padi-bg-code padi-border font-mono text-caption-10 rounded-borders q-px-xs q-py-none text-amber"
+          class="padi-bg-code padi-border is-family-monospace is-size-7 rounded-borders px-1 py-0 has-text-warning"
         >
           :{{ k }} = {{ formatParamVal(v) }}
         </span>
       </div>
 
       <!-- Query Params -->
-      <div v-if="queryParamEntries.length > 0" class="row items-center q-gutter-x-xs q-gutter-y-xs">
-        <span class="text-padi-muted font-mono text-caption-11 text-weight-bold">Query Params:</span>
+      <div v-if="queryParamEntries.length > 0" class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+        <span class="has-text-grey-light is-family-monospace text-caption-11 has-text-weight-bold">Query Params:</span>
         <span
           v-for="[k, v] in queryParamEntries"
           :key="'query-' + k"
-          class="padi-bg-code padi-border font-mono text-caption-10 rounded-borders q-px-xs q-py-none text-cyan"
+          class="padi-bg-code padi-border is-family-monospace is-size-7 rounded-borders px-1 py-0 has-text-info"
         >
           {{ k }}={{ formatParamVal(v) }}
         </span>
       </div>
 
       <!-- Body Params JSON -->
-      <div v-if="hasBody" class="q-gutter-y-xs">
-        <div class="row items-center justify-between">
-          <span class="text-padi-muted font-mono text-caption-11 text-weight-bold">Body Params (JSON):</span>
+      <div v-if="hasBody" class="is-gap-1">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between">
+          <span class="has-text-grey-light is-family-monospace text-caption-11 has-text-weight-bold">Body Params (JSON):</span>
           <button
             type="button"
-            class="padi-btn-outline rounded-borders text-caption-10"
+            class="button is-dark is-outlined is-small rounded-borders text-caption-10"
             style="padding: 1px 7px"
             @click="copyBodyJson"
           >
-            <i class="fa-regular fa-copy text-emerald q-mr-xs"></i>
+            <i class="fa-regular fa-copy has-text-primary mr-1"></i>
             <span>Copy JSON</span>
           </button>
         </div>
         <pre
-          class="q-pa-sm padi-bg-code padi-border font-mono text-cyan text-caption-11 rounded-borders overflow-auto q-my-none"
+          class="p-2 padi-bg-code padi-border is-family-monospace has-text-info text-caption-11 rounded-borders overflow-auto my-0"
           style="max-height: 160px; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere"
         >{{ formattedBody }}</pre>
       </div>
 
       <div
         v-if="pathParamEntries.length === 0 && queryParamEntries.length === 0 && !hasBody"
-        class="text-caption-11 text-padi-dim font-mono"
+        class="text-caption-11 has-text-grey is-family-monospace"
       >
         No query or body parameters detected for {{ activeMethod }}.
       </div>
     </div>
 
     <!-- Tab 2/3/4: Code Snippets (cURL / fetch / SDK) -->
-    <div v-else class="relative-position q-pt-xs">
-      <div class="row justify-end q-mb-xs">
+    <div v-else class="is-relative pt-1">
+      <div class="is-flex is-flex-justify-content-flex-end mb-1">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders text-caption-10"
+          class="button is-dark is-outlined is-small rounded-borders text-caption-10"
           style="padding: 2px 8px"
           @click="copyActiveSnippet"
         >
-          <i class="fa-regular fa-copy text-emerald q-mr-xs"></i>
+          <i class="fa-regular fa-copy has-text-primary mr-1"></i>
           <span>Copy {{ activeTabLabel }}</span>
         </button>
       </div>
       <pre
-        class="q-pa-md padi-bg-code padi-border font-mono text-emerald text-caption-11 rounded-borders overflow-auto q-my-none"
+        class="p-4 padi-bg-code padi-border is-family-monospace has-text-primary text-caption-11 rounded-borders overflow-auto my-0"
         style="max-height: 220px; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere"
       >{{ activeSnippet }}</pre>
     </div>
@@ -180,7 +180,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useQuasar, copyToClipboard } from 'quasar'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 
 const props = defineProps({
   baseUrl: { type: String, required: true },
@@ -194,7 +194,7 @@ const props = defineProps({
   sdkFnName: { type: String, default: '' },
 })
 
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const normalizedMethods = computed(() => {
   const list = Array.isArray(props.methods)
@@ -357,16 +357,16 @@ function formatParamVal(v) {
 
 async function copyAddress() {
   await copyToClipboard(resolvedUrl.value)
-  $q.notify({ type: 'positive', message: 'Example API URL copied to clipboard!' })
+  ui.notify({ type: 'positive', message: 'Example API URL copied to clipboard!' })
 }
 
 async function copyActiveSnippet() {
   await copyToClipboard(activeSnippet.value)
-  $q.notify({ type: 'positive', message: `${activeTabLabel.value} snippet copied to clipboard!` })
+  ui.notify({ type: 'positive', message: `${activeTabLabel.value} snippet copied to clipboard!` })
 }
 
 async function copyBodyJson() {
   await copyToClipboard(formattedBody.value)
-  $q.notify({ type: 'positive', message: 'Body JSON copied to clipboard!' })
+  ui.notify({ type: 'positive', message: 'Body JSON copied to clipboard!' })
 }
 </script>

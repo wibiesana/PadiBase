@@ -1,71 +1,64 @@
 <template>
-  <div class="col min-width-0 row no-wrap overflow-hidden relative padi-bg-surface">
+  <div class="is-flex-grow-1 min-width-0 is-flex is-flex-wrap-nowrap is-clipped is-relative padi-bg-surface">
     <div v-if="mobileSidebarOpen" class="padi-drawer-backdrop" @click="mobileSidebarOpen = false"></div>
 
     <!-- ================= LEFT SUB-SIDEBAR: DATABASE TABLES & COLLECTIONS ================= -->
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <!-- Sub-Sidebar Header -->
       <div class="padi-sub-header">
-        <div class="row items-center no-wrap q-gutter-x-sm q-mb-sm">
-          <div class="row items-center justify-center padi-badge-emerald shrink-0 tables-icon-box rounded-borders">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light is-flex-shrink-0 tables-icon-box rounded-borders">
             <i class="fa-solid fa-layer-group text-caption-11"></i>
           </div>
           <div class="ellipsis">
-            <div class="row items-center no-wrap q-gutter-x-xs">
-              <span class="text-weight-bolder text-uppercase text-padi-main tracking-sub text-caption-11">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <span class="has-text-weight-bold is-uppercase tracking-sub text-caption-11">
                 Tables
               </span>
-              <span class="padi-badge-emerald font-mono badge-count rounded-borders text-caption-10">
+              <span class="tag is-primary is-light is-family-monospace badge-count rounded-borders text-caption-10">
                 {{ store.collections.length }}
               </span>
             </div>
-            <div class="text-padi-dim ellipsis text-caption-10">Database &amp; Tables</div>
+            <div class="has-text-grey ellipsis text-caption-10">Database &amp; Tables</div>
           </div>
         </div>
 
-        <div class="row items-center no-wrap q-gutter-x-xs q-mb-sm">
-          <button class="padi-btn-outline shrink-0 btn-icon-pad rounded-borders" type="button" title="Sync Database Tables" @click="handleSyncTables">
-            <i class="fa-solid fa-rotate text-caption-11" :class="{ 'fa-spin': syncing }"></i>
-          </button>
-          <button class="padi-btn-emerald col justify-center items-center no-wrap q-gutter-x-xs btn-new-pad rounded-borders text-caption-11" type="button" title="Create New Table" @click="openNewTableModal">
-            <i class="fa-solid fa-plus text-caption-10"></i>
-            <span>New</span>
-          </button>
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
+          <b-button size="is-small" outlined type="is-light" title="Refresh Tables" icon-left="rotate" :loading="store.loadingRecords" @click="store.fetchCollections()" />
+          <b-button size="is-small" outlined type="is-info" title="Sync from Database" icon-left="database" :loading="syncing" @click="handleSyncTables" />
+          <b-button type="is-primary" size="is-small" expanded icon-left="plus" title="Create New Table" @click="openNewTableModal">
+            New Table
+          </b-button>
         </div>
 
         <!-- Search Filter Collections -->
-        <div class="padi-search-wrap">
-          <i class="fa-solid fa-magnifying-glass search-icon"></i>
-          <input v-model="tableSearch" type="text" placeholder="Filter tables..." class="padi-input" />
-        </div>
+        <b-field class="mb-0">
+          <b-input v-model="tableSearch" size="is-small" icon="magnifying-glass" placeholder="Filter tables..." />
+        </b-field>
       </div>
 
       <!-- Collections List -->
-      <nav class="col overflow-auto q-pa-sm">
+      <nav class="is-flex-grow-1 overflow-auto p-2">
         <div class="padi-sub-item" :class="{ 'padi-sub-item-active': store.activeCollection?.name === col.name }" v-for="col in filteredCollections" :key="col.name" @click="handleSelectCollection(col.name)">
-          <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
             <span class="sub-item-icon">
               <i
-                :class="
-                  isAuthCollection(col)
-                    ? 'fa-solid fa-user-shield text-amber'
-                    : 'fa-solid fa-table text-padi-muted'
-                "
+                :class="isAuthCollection(col) ? 'fa-solid fa-user-shield has-text-warning' : 'fa-solid fa-table has-text-grey'"
               ></i>
             </span>
             <div class="ellipsis">
-              <div class="sub-item-title font-mono ellipsis">{{ col.name }}</div>
-              <div class="sub-item-sub text-padi-dim ellipsis text-caption-10">
+              <div class="sub-item-title is-family-monospace ellipsis">{{ col.name }}</div>
+              <div class="sub-item-sub has-text-grey ellipsis text-caption-10">
                 {{ (col.schema || []).length }} cols &bull; {{ col.description || (isAuthCollection(col) ? 'Auth Table' : 'Base Table') }}
               </div>
             </div>
           </div>
-          <div class="row items-center no-wrap q-gutter-x-xs shrink-0">
-            <span class="padi-badge-emerald font-mono badge-mini-5 rounded-borders text-caption-9" v-if="col.realtime !== false" title="Realtime SSE: ON">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0">
+            <span class="tag is-success is-light is-family-monospace badge-mini-5 rounded-borders text-caption-9" v-if="col.realtime !== false" title="Realtime SSE: ON">
               <i class="fa-solid fa-bolt"></i>
             </span>
-            <span class="padi-badge-slate font-mono badge-mini-5 rounded-borders text-caption-9" v-else title="Realtime SSE: OFF">
-              off
+            <span class="tag is-light is-family-monospace badge-mini-5 rounded-borders text-caption-9" v-else title="Realtime SSE: OFF">
+              <i class="fa-solid fa-power-off has-text-grey"></i>
             </span>
             <span class="sub-item-badge" :class="isAuthCollection(col) ? 'sub-item-badge-auth' : 'sub-item-badge-base'">
               {{ isAuthCollection(col) ? 'auth' : (col.collection_type || col.type || 'base') }}
@@ -73,59 +66,51 @@
           </div>
         </div>
       </nav>
-
-      <!-- Sub-Sidebar Footer -->
-      <div class="q-pa-sm padi-border-t padi-bg-sub">
-        <button class="padi-btn-outline full-width justify-center btn-pad-10 rounded-borders text-caption-11" type="button" @click="handleSyncTables">
-          <i class="fa-solid fa-database text-padi-dim text-caption-11"></i>
-          <span>Sync from Database</span>
-        </button>
-      </div>
     </aside>
 
     <!-- ================= MAIN WORKSPACE: TABLE DATA & SCHEMA ================= -->
-    <main v-if="store.activeCollection" class="col min-width-0 column no-wrap overflow-hidden padi-bg-surface">
+    <main v-if="store.activeCollection" class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped padi-bg-surface">
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders text-caption-11"
+          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-layer-group text-emerald"></i>
+          <i class="fa-solid fa-layer-group has-text-primary"></i>
           <span>Tables ({{ store.collections.length }})</span>
         </button>
-        <span class="font-mono text-caption text-weight-bold text-padi-main ellipsis">
+        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
           {{ store.activeCollection.name }}
         </span>
       </div>
       <!-- 1. Table Top Header Bar -->
       <header
-        class="row items-center justify-between q-px-md q-py-sm padi-border-b padi-bg-surface padi-top-bar"
+        class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2 px-4 py-2 padi-border-b padi-bg-surface padi-top-bar"
       >
-        <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
           <div
-            class="padi-icon-box-34 padi-bg-card padi-border text-padi-sec shrink-0"
+            class="padi-icon-box-34 padi-bg-card padi-border is-flex-shrink-0"
           >
-            <i :class="isAuthCollection(store.activeCollection) ? 'fa-solid fa-user-shield text-amber' : 'fa-solid fa-table text-emerald'" class="text-body2"></i>
+            <i :class="isAuthCollection(store.activeCollection) ? 'fa-solid fa-user-shield has-text-warning' : 'fa-solid fa-table has-text-grey'" class="text-body2"></i>
           </div>
 
           <div class="ellipsis">
-            <div class="row items-center no-wrap q-gutter-x-xs">
-              <span class="text-weight-bolder font-mono text-padi-main ellipsis text-subtitle2">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <span class="has-text-weight-bold is-family-monospace ellipsis is-size-6">
                 {{ store.activeCollection.name }}
               </span>
-              <span class="sub-item-badge font-mono text-uppercase text-caption-9" :class="isAuthCollection(store.activeCollection) ? 'sub-item-badge-auth' : 'sub-item-badge-base'">
+              <span class="sub-item-badge is-family-monospace is-uppercase text-caption-9" :class="isAuthCollection(store.activeCollection) ? 'sub-item-badge-auth' : 'sub-item-badge-base'">
                 {{ isAuthCollection(store.activeCollection) ? 'auth' : (store.activeCollection.collection_type || store.activeCollection.type || 'base') }}
               </span>
             </div>
-            <div class="text-padi-muted ellipsis row items-center no-wrap q-gutter-x-xs text-caption-11">
-              <span v-if="store.activeCollection.description" class="ellipsis text-padi-muted" :title="store.activeCollection.description">
+            <div class="has-text-grey-light ellipsis is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 text-caption-11">
+              <span v-if="store.activeCollection.description" class="ellipsis has-text-grey-light" :title="store.activeCollection.description">
                 {{ store.activeCollection.description }}
               </span>
               <template v-else>
-                <span class="font-mono text-padi-dim">{{ (store.activeCollection.schema || []).length }} columns</span>
+                <span class="is-family-monospace has-text-grey">{{ (store.activeCollection.schema || []).length }} columns</span>
                 <span>&bull;</span>
-                <span class="font-mono text-padi-dim">{{ store.totalRecords ?? store.records.length }} records</span>
+                <span class="is-family-monospace has-text-grey">{{ store.totalRecords ?? store.records.length }} records</span>
                 <span>&bull;</span>
                 <span>{{ isAuthCollection(store.activeCollection) ? 'Auth &amp; User Table' : 'Base SQL Table' }}</span>
               </template>
@@ -134,228 +119,219 @@
         </div>
 
         <!-- Right Action Buttons -->
-        <div class="row items-center q-gutter-x-xs shrink-0">
-          <span class="font-mono row items-center no-wrap q-gutter-x-xs btn-pad-5 rounded-borders text-caption-11" :class="store.activeCollection.realtime !== false ? 'padi-badge-emerald' : 'padi-badge-slate'" title="SSE Realtime Broadcast Status">
-            <span v-if="store.activeCollection.realtime !== false" class="padi-dot-realtime"></span>
-            <span v-else class="padi-dot-offline"></span>
-            <span>
-              Realtime:
-              <strong>{{ store.activeCollection.realtime !== false ? 'ON' : 'OFF' }}</strong>
-            </span>
-          </span>
+        <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-2 min-width-0">
+          <b-tag
+            :type="store.activeCollection.realtime !== false ? 'is-success' : 'is-light'"
+            class="is-family-monospace is-light"
+            title="SSE Realtime Broadcast Status"
+          >
+            <span v-if="store.activeCollection.realtime !== false" class="padi-dot-realtime mr-1"></span>
+            <span v-else class="padi-dot-offline mr-1"></span>
+            Realtime: <strong>{{ store.activeCollection.realtime !== false ? 'ON' : 'OFF' }}</strong>
+          </b-tag>
 
-          <button type="button" class="padi-btn-cyan" @click="openApiDrawer('resources')" title="API Endpoints, RBAC Rules & Settings">
-            <i class="fa-solid fa-shield-halved text-caption-11"></i>
-            <span>API &amp; Rules</span>
-          </button>
+          <b-button size="is-small" type="is-info" outlined icon-left="shield-halved" title="API Endpoints, RBAC Rules & Settings" @click="openApiDrawer('resources')">
+            API &amp; Rules
+          </b-button>
 
-          <button type="button" class="padi-btn-amber" @click="openEditSchemaModal" title="Table Structure & Schema Definition">
-            <i class="fa-solid fa-table-columns text-caption-11"></i>
-            <span>Structure</span>
-          </button>
+          <b-button size="is-small" type="is-warning" outlined icon-left="table-columns" title="Table Structure & Schema Definition" @click="openEditSchemaModal">
+            Structure
+          </b-button>
 
-          <button type="button" class="padi-btn-emerald" @click="openCreateRecordDrawer" title="Insert a new record">
-            <i class="fa-solid fa-plus text-caption-11"></i>
-            <span>New Record</span>
-          </button>
+          <b-button size="is-small" type="is-success" icon-left="plus" title="Insert a new record" @click="openCreateRecordDrawer">
+            New Record
+          </b-button>
         </div>
       </header>
 
       <!-- 2. Search & Visual Query Filter Bar -->
       <div
-        class="row items-center justify-between q-px-md q-py-xs padi-border-b padi-bg-sub padi-sub-bar"
+        class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2 px-4 py-2 padi-border-b padi-bg-sub padi-sub-bar"
       >
         <div
-          class="col row items-center no-wrap q-px-sm padi-bg-card padi-border padi-filter-box"
+          class="is-flex-grow-1 min-width-0 is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 px-2 padi-bg-card padi-border padi-filter-box"
         >
-          <span class="text-emerald font-mono text-weight-bold q-mr-xs text-caption-11">filter:</span>
+          <span class="has-text-grey is-family-monospace has-text-weight-bold mr-1 is-size-7">filter:</span>
           <input
             v-model="store.filterQuery"
             type="text"
             placeholder="Search or enter SQL filter (e.g. status = 'active') — press Enter"
-            class="col font-mono text-padi-main padi-filter-input"
+            class="is-flex-grow-1 is-family-monospace padi-filter-input"
             @keyup.enter="applyFilter"
           />
-          <button
+          <b-button
             v-if="store.filterQuery"
-            type="button"
-            class="text-padi-muted cursor-pointer q-mr-xs padi-btn-reset"
+            size="is-small"
+            type="is-ghost"
+            icon-left="xmark"
             @click="clearFilter"
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-          <button class="padi-badge-slate font-mono cursor-pointer q-px-sm q-py-xs" type="button" @click="applyFilter">
+          />
+          <b-button size="is-small" type="is-dark" class="is-family-monospace" @click="applyFilter">
             Search
-          </button>
+          </b-button>
         </div>
 
-        <div class="row items-center no-wrap q-gutter-x-xs shrink-0 q-ml-sm">
-          <div class="row items-center no-wrap padi-badge-emerald font-mono cursor-pointer btn-sm-8 rounded-borders text-caption-11" v-if="store.sortField" title="Click to reset sorting" @click="store.clearSort()">
-            <i :class="store.sortOrder === 'desc' ? 'fa-solid fa-arrow-down' : 'fa-solid fa-arrow-up'" class="q-mr-xs text-emerald text-caption-10"></i>
-            <span>{{ store.sortOrder === 'desc' ? '-' : '+' }}{{ store.sortField }}</span>
-            <i class="fa-solid fa-xmark q-ml-xs text-rose text-caption-10"></i>
-          </div>
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0">
+          <b-tag
+            v-if="store.sortField"
+            type="is-primary"
+            closable
+            class="is-family-monospace is-clickable"
+            title="Click to reset sorting"
+            @close="store.clearSort()"
+            @click="store.clearSort()"
+          >
+            {{ store.sortOrder === 'desc' ? '-' : '+' }}{{ store.sortField }}
+          </b-tag>
 
-          <button class="padi-btn-outline btn-icon-pad rounded-borders" type="button" title="Reload data" @click="store.fetchRecords()">
-            <i class="fa-solid fa-rotate text-caption-11" :class="{ 'fa-spin': store.loadingRecords }"></i>
-          </button>
-          <button class="padi-btn-outline btn-pad-10 rounded-borders" type="button" title="Export JSON" @click="exportCollectionJson">
-            <i class="fa-solid fa-download text-emerald text-caption-11"></i>
-            <span>Export JSON</span>
-          </button>
+          <b-button size="is-small" outlined type="is-light" icon-left="rotate" :loading="store.loadingRecords" title="Reload data" @click="store.fetchRecords()" />
+          <b-button size="is-small" outlined type="is-light" icon-left="download" title="Export JSON" @click="exportCollectionJson">
+            Export JSON
+          </b-button>
         </div>
       </div>
 
-      <!-- 3. Records Data Grid (Quasar Default Table & Pagination) -->
-      <div class="col overflow-hidden padi-bg-sub">
-        <q-table
-          ref="tableRef"
-          flat
-          dark
-          square
-          class="col full-height padi-quasar-table"
-          :rows="store.records"
-          :columns="qColumns"
-          row-key="id"
-          v-model:pagination="pagination"
+      <!-- 3. Records Data Grid (Buefy Table) -->
+      <div class="is-flex-grow-1 min-height-0 overflow-auto padi-bg-sub p-3">
+        <b-table
+          :data="store.records"
           :loading="store.loadingRecords"
-          :rows-per-page-options="[10, 25, 50, 100, 250]"
-          @request="onTableRequest"
-          binary-state-sort
+          backend-sorting
+          striped
+          hoverable
+          narrowed
+          class="padi-buefy-table"
+          @sort="onBuefySort"
         >
-          <template #header-cell-row_index="props">
-            <q-th :props="props" class="text-center font-mono text-caption-11">
-              <span>#</span>
-            </q-th>
-          </template>
+          <b-table-column field="row_index" label="#" centered width="50" v-slot="props">
+            <span class="is-family-monospace is-size-7 has-text-grey">
+              {{ (pagination.page - 1) * pagination.rowsPerPage + props.index + 1 }}
+            </span>
+          </b-table-column>
 
-          <template #header-cell-actions="props">
-            <q-th :props="props">
-              <span>ACTIONS</span>
-            </q-th>
-          </template>
+          <b-table-column field="actions" label="ACTIONS" width="150" v-slot="props">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <b-button type="is-primary" outlined size="is-small" title="Edit record" @click="openEditRecordDrawer(props.row)">
+                <i class="fa-solid fa-pen-to-square mr-1"></i>
+                Edit
+              </b-button>
+              <b-button type="is-danger" outlined size="is-small" title="Delete record" @click="confirmDeleteRecord(props.row)">
+                <i class="fa-regular fa-trash-can"></i>
+              </b-button>
+            </div>
+          </b-table-column>
 
-          <template #header-cell-id="props">
-            <q-th :props="props">
-              <div class="row items-center no-wrap q-gutter-x-xs">
-                <i class="fa-solid fa-key text-cyan text-caption-10"></i>
-                <span>id</span>
-              </div>
-            </q-th>
-          </template>
+          <b-table-column field="id" label="id" sortable v-slot="props">
+            <span
+              class="tag is-info is-light is-family-monospace is-clickable"
+              title="Click to copy ID"
+              @click="copyId(props.row.id)"
+            >
+              <span>#{{ props.row.id }}</span>
+              <i class="fa-regular fa-copy ml-1"></i>
+            </span>
+          </b-table-column>
 
-          <template #body-cell-row_index="props">
-            <q-td :props="props" class="text-center font-mono text-caption-11 text-padi-dim">
-              {{ (pagination.page - 1) * pagination.rowsPerPage + props.rowIndex + 1 }}
-            </q-td>
-          </template>
+          <b-table-column
+            v-for="col in dynamicDataColumns"
+            :key="col"
+            :field="col"
+            :label="col"
+            sortable
+            v-slot="props"
+          >
+            <span
+              v-if="isColBoolean(col)"
+              class="is-family-monospace is-inline-flex is-align-items-center"
+              :class="isTruthy(props.row[col]) ? 'has-text-primary has-text-weight-bold' : 'has-text-grey'"
+            >
+              <i
+                :class="isTruthy(props.row[col]) ? 'fa-solid fa-check has-text-primary' : 'fa-solid fa-xmark has-text-grey'"
+                class="mr-1 is-size-7"
+              ></i>
+              {{ isTruthy(props.row[col]) ? 'true' : 'false' }}
+            </span>
+            <span
+              v-else-if="typeof props.row[col] === 'object' && props.row[col] !== null"
+              class="tag is-primary is-light is-family-monospace"
+            >
+              {{ JSON.stringify(props.row[col]) }}
+            </span>
+            <span v-else-if="props.row[col] === null || props.row[col] === undefined" class="has-text-grey">
+              NULL
+            </span>
+            <span v-else>{{ formatCell(props.row[col]) }}</span>
+          </b-table-column>
 
-          <template #body-cell-actions="props">
-            <q-td :props="props" class="col-w-150 no-wrap">
-              <div class="row items-center no-wrap q-gutter-x-xs">
-                <button type="button" class="safe-edit-btn" title="Edit record" @click="openEditRecordDrawer(props.row)">
-                  <i class="fa-solid fa-pen-to-square text-caption-10"></i>
-                  <span>Edit</span>
-                </button>
-                <button class="padi-btn-danger btn-row-action rounded-borders text-caption-11" type="button" title="Delete record" @click="confirmDeleteRecord(props.row)">
-                  <i class="fa-regular fa-trash-can text-caption-10"></i>
-                  <span>Delete</span>
-                </button>
-              </div>
-            </q-td>
-          </template>
-
-          <template #body-cell-id="props">
-            <q-td :props="props">
-              <span
-                class="padi-badge-cyan font-mono cursor-pointer row inline items-center no-wrap q-gutter-x-xs"
-                title="Click to copy ID"
-                @click="copyId(props.value)"
-              >
-                <span>#{{ props.value }}</span>
-                <i class="fa-regular fa-copy text-cyan text-caption-9 opacity-85"></i>
-              </span>
-            </q-td>
-          </template>
-
-          <template v-for="col in dynamicDataColumns" :key="col" #[`body-cell-${col}`]="props">
-            <q-td :props="props">
-              <span v-if="isColBoolean(col)" class="font-mono row inline items-center no-wrap" :class="isTruthy(props.value) ? 'text-emerald text-weight-bold' : 'text-padi-dim'">
-                <i :class="isTruthy(props.value) ? 'fa-solid fa-check text-emerald' : 'fa-solid fa-xmark text-padi-dim'" class="text-caption-10 q-mr-xs"></i>
-                {{ isTruthy(props.value) ? 'true' : 'false' }}
-              </span>
-              <span
-                v-else-if="typeof props.value === 'object' && props.value !== null"
-                class="padi-badge-emerald font-mono"
-              >
-                {{ JSON.stringify(props.value) }}
-              </span>
-              <span v-else-if="props.value === null || props.value === undefined" class="text-padi-dim">
-                NULL
-              </span>
-              <span v-else>{{ formatCell(props.value) }}</span>
-            </q-td>
-          </template>
-
-          <template #no-data>
-            <div class="full-width row items-center justify-center q-py-xl text-padi-muted">
+          <template #empty>
+            <div class="is-flex is-align-items-center is-justify-content-center py-6 has-text-grey-light">
               <span>No records found in</span>
-              <code class="text-emerald q-ml-xs">{{ store.activeCollection?.name }}</code>
+              <code class="has-text-primary ml-1">{{ store.activeCollection?.name }}</code>
             </div>
           </template>
+        </b-table>
+      </div>
 
-          <template #pagination="scope">
-            <div class="row items-center q-gutter-x-xs font-mono">
-              <button
-                v-if="scope.pagesNumber > 2"
-                class="padi-btn-outline btn-icon-pad rounded-borders cursor-pointer"
-                type="button"
-                title="First page"
-                :disabled="scope.isFirstPage"
-                @click="scope.firstPage"
-              >
-                <i class="fa-solid fa-angles-left text-caption-11"></i>
-              </button>
+      <!-- 4. Bottom Pagination Bar -->
+      <div class="padi-table-pagination-bar padi-border-t padi-bg-surface px-4 py-2 is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-wrap is-gap-3 is-flex-shrink-0">
+        <b-field horizontal label="Records per page:" class="mb-0 is-align-items-center">
+          <b-select
+            :model-value="pagination.rowsPerPage"
+            size="is-small"
+            aria-label="Records per page"
+            @update:model-value="onPerPageChange"
+          >
+            <option v-for="opt in perPageOptions" :key="opt" :value="opt">{{ opt }}</option>
+          </b-select>
+        </b-field>
 
-              <button
-                class="padi-btn-outline rounded-borders q-px-sm q-py-xs row items-center q-gutter-x-xs text-caption-11 cursor-pointer"
-                type="button"
-                title="Previous page"
-                :disabled="scope.isFirstPage"
-                @click="scope.prevPage"
-              >
-                <i class="fa-solid fa-chevron-left text-caption-10"></i>
-                <span>Prev</span>
-              </button>
+        <div class="is-flex is-align-items-center is-gap-1 is-family-monospace">
+          <b-button
+            v-if="totalPages > 2"
+            size="is-small"
+            outlined type="is-light"
+            icon-left="angles-left"
+            title="First page"
+            :disabled="pagination.page <= 1 || store.loadingRecords"
+            @click="goToPage(1)"
+          />
 
-              <div class="padi-badge-slate q-px-sm q-py-xs rounded-borders text-caption-11 text-weight-bold">
-                {{ scope.pagination.page }} / {{ Math.max(1, scope.pagesNumber || Math.ceil((store.totalRecords || 0) / (store.perPage || 25))) }}
-              </div>
+          <b-button
+            size="is-small"
+            outlined type="is-light"
+            icon-left="chevron-left"
+            title="Previous page"
+            :disabled="pagination.page <= 1 || store.loadingRecords"
+            @click="goToPage(pagination.page - 1)"
+          >
+            Prev
+          </b-button>
 
-              <button
-                class="padi-btn-outline rounded-borders q-px-sm q-py-xs row items-center q-gutter-x-xs text-caption-11 cursor-pointer"
-                type="button"
-                title="Next page"
-                :disabled="scope.pagination.page >= Math.max(1, scope.pagesNumber || Math.ceil((store.totalRecords || 0) / (store.perPage || 25)))"
-                @click="scope.nextPage"
-              >
-                <span>Next</span>
-                <i class="fa-solid fa-chevron-right text-caption-10"></i>
-              </button>
+          <b-tag type="is-light" class="is-family-monospace has-text-weight-bold px-3 padi-page-indicator">
+            {{ pagination.page }} / {{ totalPages }}
+          </b-tag>
 
-              <button
-                v-if="scope.pagesNumber > 2"
-                class="padi-btn-outline btn-icon-pad rounded-borders cursor-pointer"
-                type="button"
-                title="Last page"
-                :disabled="scope.isLastPage"
-                @click="scope.lastPage"
-              >
-                <i class="fa-solid fa-angles-right text-caption-11"></i>
-              </button>
-            </div>
-          </template>
-        </q-table>
+          <b-button
+            size="is-small"
+            outlined type="is-light"
+            icon-right="chevron-right"
+            title="Next page"
+            :disabled="pagination.page >= totalPages || store.loadingRecords"
+            @click="goToPage(pagination.page + 1)"
+          >
+            Next
+          </b-button>
+
+          <b-button
+            v-if="totalPages > 2"
+            size="is-small"
+            outlined type="is-light"
+            icon-left="angles-right"
+            title="Last page"
+            :disabled="pagination.page >= totalPages || store.loadingRecords"
+            @click="goToPage(totalPages)"
+          />
+        </div>
       </div>
     </main>
 
@@ -380,8 +356,8 @@
 <script setup>
 import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuasar, copyToClipboard } from 'quasar'
-import { useCollectionsStore } from '../../stores/collections'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
+import { useCollectionsStore } from '../../stores/table'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 
 const ApiEndpointsDrawer = defineAsyncComponent(() => import('../../components/ApiEndpointsDrawer.vue'))
@@ -391,7 +367,7 @@ const StructureDrawerModal = defineAsyncComponent(() => import('./_structure.vue
 const route = useRoute()
 const router = useRouter()
 const store = useCollectionsStore()
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const mobileSidebarOpen = ref(false)
 
@@ -440,14 +416,14 @@ async function copyId(id) {
       document.execCommand('copy')
       document.body.removeChild(el)
     }
-    $q.notify({
+    ui.notify({
       type: 'positive',
       message: `ID #${text} copied to clipboard!`,
       icon: 'fa-regular fa-copy',
       timeout: 1200,
     })
   } catch (e) {
-    $q.notify({
+    ui.notify({
       type: 'warning',
       message: `Failed to copy ID: ${e.message}`,
       timeout: 2000,
@@ -477,8 +453,6 @@ const filteredCollections = computed(() => {
   if (!q) return store.collections
   return store.collections.filter((c) => c.name.toLowerCase().includes(q))
 })
-
-const tableRef = ref(null)
 
 const pagination = ref({
   sortBy: store.sortField || '',
@@ -514,6 +488,47 @@ async function onTableRequest(props) {
   pagination.value.descending = store.sortOrder === 'desc'
 }
 
+const perPageOptions = [10, 25, 50, 100, 250]
+
+const totalPages = computed(() => {
+  const total = store.totalRecords || 0
+  const perPage = pagination.value.rowsPerPage || store.perPage || 25
+  return Math.max(1, Math.ceil(total / perPage))
+})
+
+async function goToPage(page) {
+  const target = Math.min(Math.max(1, Number(page) || 1), totalPages.value)
+  if (target === pagination.value.page) return
+  await onTableRequest({
+    pagination: {
+      ...pagination.value,
+      page: target,
+    },
+  })
+}
+
+async function onPerPageChange(newPerPage) {
+  const rowsPerPage = Number(newPerPage) || 25
+  await onTableRequest({
+    pagination: {
+      ...pagination.value,
+      page: 1,
+      rowsPerPage,
+    },
+  })
+}
+
+async function onBuefySort(field, order) {
+  await onTableRequest({
+    pagination: {
+      ...pagination.value,
+      page: 1,
+      sortBy: field,
+      descending: order === 'desc',
+    },
+  })
+}
+
 const tableColumns = computed(() => {
   if (!store.activeCollection) return []
   const schemaCols = (store.activeCollection.schema || []).map((f) => f.name)
@@ -526,48 +541,6 @@ const tableColumns = computed(() => {
 
 const dynamicDataColumns = computed(() => {
   return tableColumns.value.filter((col) => col !== 'id')
-})
-
-const qColumns = computed(() => {
-  const cols = [
-    {
-      name: 'row_index',
-      label: '#',
-      field: 'row_index',
-      align: 'center',
-      style: 'width: 50px',
-      headerStyle: 'width: 50px',
-      sortable: false,
-    },
-    {
-      name: 'actions',
-      label: 'ACTIONS',
-      field: 'actions',
-      align: 'left',
-      style: 'width: 150px',
-      headerStyle: 'width: 150px',
-      sortable: false,
-    },
-    {
-      name: 'id',
-      label: 'id',
-      field: 'id',
-      align: 'left',
-      sortable: true,
-    },
-  ]
-
-  dynamicDataColumns.value.forEach((colName) => {
-    cols.push({
-      name: colName,
-      label: colName,
-      field: colName,
-      align: 'left',
-      sortable: true,
-    })
-  })
-
-  return cols
 })
 
 function isAuthCollection(col) {
@@ -609,9 +582,9 @@ async function handleSyncTables() {
   syncing.value = true
   try {
     await store.syncDatabase()
-    $q.notify({ type: 'positive', message: 'Database schema synchronized successfully' })
+    ui.notify({ type: 'positive', message: 'Database schema synchronized successfully' })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   } finally {
     syncing.value = false
   }
@@ -652,7 +625,7 @@ function openEditSchemaModal() {
 }
 
 function confirmDeleteRecord(row) {
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: 'Delete Record',
@@ -667,9 +640,9 @@ function confirmDeleteRecord(row) {
   }).onOk(async () => {
     try {
       await store.deleteRecord(store.activeCollection.name, row.id)
-      $q.notify({ type: 'positive', message: `Record #${row.id} deleted` })
+      ui.notify({ type: 'positive', message: `Record #${row.id} deleted` })
     } catch (e) {
-      $q.notify({ type: 'negative', message: e.message })
+      ui.notify({ type: 'negative', message: e.message })
     }
   })
 }
@@ -685,7 +658,7 @@ function exportCollectionJson() {
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .tables-icon-box {
   width: 28px;
   height: 28px;
@@ -740,8 +713,13 @@ function exportCollectionJson() {
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background-color: #64748b;
+  background-color: var(--bulma-text-weak);
   display: inline-block;
+}
+
+.padi-page-indicator {
+  border: 1px solid var(--bulma-border);
+  min-height: 28px;
 }
 
 .text-caption-11 {

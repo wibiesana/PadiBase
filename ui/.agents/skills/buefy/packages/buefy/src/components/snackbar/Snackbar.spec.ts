@@ -1,0 +1,190 @@
+import { nextTick, transformVNodeArgs } from 'vue'
+import { shallowMount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import BSnackbar from '@components/snackbar/Snackbar.vue'
+import { SnackbarProgrammatic } from '@components/snackbar'
+import config, { setOptions } from '@utils/config'
+
+let wrapper: VueWrapper<InstanceType<typeof BSnackbar>>
+const realInsertAdjacentElement = HTMLElement.prototype.insertAdjacentElement
+
+describe('BSnackbar', () => {
+    HTMLElement.prototype.insertAdjacentElement = vi.fn()
+    beforeEach(() => {
+        wrapper = shallowMount(BSnackbar, {
+            attachTo: document.body,
+            props: {
+                onAction: vi.fn(),
+            },
+        })
+    })
+
+    it('is called', () => {
+        expect(wrapper.vm).toBeTruthy()
+        expect(wrapper.vm.$options.name).toBe('BSnackbar')
+    })
+
+    it('render correctly', () => {
+        expect(wrapper.html()).toMatchSnapshot()
+    })
+
+    it('calls the action listener and close on action', async () => {
+        wrapper.vm.close = vi.fn()
+        wrapper.vm.action()
+        await wrapper.vm.$nextTick()
+        expect(wrapper.vm.onAction).toHaveBeenCalled()
+        expect(wrapper.vm.close).toHaveBeenCalled()
+    })
+
+    describe('programmatically opened', () => {
+        const savedNoticeQueue = config.defaultNoticeQueue
+
+        beforeEach(() => {
+            transformVNodeArgs(undefined)
+            HTMLElement.prototype.insertAdjacentElement = realInsertAdjacentElement
+        })
+
+        afterEach(() => {
+            HTMLElement.prototype.insertAdjacentElement = vi.fn()
+            setOptions(Object.assign(config, { defaultNoticeQueue: savedNoticeQueue }))
+            document.querySelectorAll('.notices').forEach((el) => el.remove())
+        })
+
+        it('should not dismiss existing snackbar when queue is disabled globally', () => {
+            setOptions(Object.assign(config, { defaultNoticeQueue: false }))
+
+            new SnackbarProgrammatic().open({ message: 'first', indefinite: true })
+            const parent = document.querySelector('body > .notices.is-bottom')!
+            expect(parent.childElementCount).toBe(1)
+
+            new SnackbarProgrammatic().open({ message: 'second', indefinite: true })
+            expect(parent.childElementCount).toBe(2)
+        })
+
+        it('should dismiss existing snackbar when queue is enabled', () => {
+            setOptions(Object.assign(config, { defaultNoticeQueue: true }))
+
+            new SnackbarProgrammatic().open({ message: 'first', indefinite: true })
+            const parent = document.querySelector('body > .notices.is-bottom')!
+            expect(parent.childElementCount).toBe(1)
+
+            new SnackbarProgrammatic().open({ message: 'second', indefinite: true })
+            expect(parent.childElementCount).toBe(1)
+        })
+
+        it('explicit queue param should override the global config', () => {
+            setOptions(Object.assign(config, { defaultNoticeQueue: false }))
+
+            new SnackbarProgrammatic().open({ message: 'first', indefinite: true })
+            const parent = document.querySelector('body > .notices.is-bottom')!
+            expect(parent.childElementCount).toBe(1)
+
+            new SnackbarProgrammatic().open({ message: 'second', indefinite: true, queue: true })
+            expect(parent.childElementCount).toBe(1)
+        })
+
+        // Regression for #4404: a displaced indefinite or hovered notice was only
+        // removed from the page, so it never closed and its app never unmounted
+        it.each([
+            ['an indefinite snackbar', { indefinite: true }],
+            ['a hovered pause-on-hover snackbar', { duration: 1000, pauseOnHover: true }],
+        ])('closes %s that a queued one replaces', (_, params) => {
+            vi.useFakeTimers()
+            try {
+                const onClose = vi.fn()
+                new SnackbarProgrammatic().open({
+                    message: 'first',
+                    onClose,
+                    ...params,
+                })
+                const parent = document.querySelector('body > .notices.is-bottom')!
+                parent.firstElementChild!.dispatchEvent(new MouseEvent('mouseenter'))
+
+                new SnackbarProgrammatic().open({
+                    message: 'second',
+                    indefinite: true,
+                    queue: true,
+                })
+                expect(parent.childElementCount).toBe(1)
+                expect(parent.textContent).toContain('second')
+                expect(onClose).toHaveBeenCalledTimes(1)
+
+                vi.advanceTimersByTime(1000)
+                expect(onClose).toHaveBeenCalledTimes(1)
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        // the nested notice mounts at the end of the current flush; this keeps it the
+        // one left on screen however the displacement is ordered
+        it('shows only the notice opened from the onClose of a displaced one', async () => {
+            vi.useFakeTimers()
+            try {
+                new SnackbarProgrammatic().open({
+                    message: 'first',
+                    indefinite: true,
+                    onClose: () => {
+                        new SnackbarProgrammatic().open({
+                            message: 'third',
+                            indefinite: true,
+                            queue: true,
+                        })
+                    },
+                })
+                new SnackbarProgrammatic().open({
+                    message: 'second',
+                    indefinite: true,
+                    queue: true,
+                })
+                await nextTick()
+                const parent = document.querySelector('body > .notices.is-bottom')!
+                expect(parent.childElementCount).toBe(1)
+                expect(parent.textContent).toContain('third')
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        // per-component bundles each carry their own copy of NoticeMixin
+        it('closes a notice from another copy of the module it replaces', async () => {
+            const onClose = vi.fn()
+            new SnackbarProgrammatic().open({ message: 'first', indefinite: true, onClose })
+            vi.resetModules()
+            const { SnackbarProgrammatic: OtherCopy } = await import('@components/snackbar')
+            expect(OtherCopy).not.toBe(SnackbarProgrammatic)
+
+            new OtherCopy().open({ message: 'second', indefinite: true, queue: true })
+            expect(onClose).toHaveBeenCalledTimes(1)
+        })
+
+        // Regression for #4404: the .notices containers stayed in the page
+        it('removes the empty notice containers after the last notice closes', () => {
+            vi.useFakeTimers()
+            try {
+                const first = new SnackbarProgrammatic().open({
+                    message: 'first',
+                    indefinite: true,
+                })
+                const second = new SnackbarProgrammatic().open({
+                    message: 'second',
+                    indefinite: true,
+                    position: 'is-top',
+                    queue: false,
+                })
+                expect(document.querySelectorAll('body > .notices')).toHaveLength(2)
+
+                first.close()
+                vi.advanceTimersByTime(150)
+                expect(document.querySelectorAll('body > .notices')).toHaveLength(2)
+
+                second.close()
+                vi.advanceTimersByTime(150)
+                expect(document.querySelectorAll('body > .notices')).toHaveLength(0)
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+    })
+})

@@ -1,75 +1,75 @@
 <template>
-  <div class="col min-width-0 row no-wrap overflow-hidden relative padi-bg-surface">
+  <div class="is-flex-grow-1 min-width-0 is-flex is-flex-wrap-nowrap is-clipped is-relative padi-bg-surface">
     <div v-if="mobileSidebarOpen" class="padi-drawer-backdrop" @click="mobileSidebarOpen = false"></div>
 
     <!-- ================= LEFT SUB-SIDEBAR: JS FUNCTIONS LIST ================= -->
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <!-- Sub-Sidebar Header -->
       <div class="padi-sub-header">
-        <div class="row items-center no-wrap q-gutter-x-sm q-mb-sm">
-          <div class="row items-center justify-center padi-badge-amber shrink-0 mode-icon-box rounded-borders">
-            <i class="fa-solid fa-bolt text-caption"></i>
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light is-flex-shrink-0 mode-icon-box rounded-borders">
+            <i class="fa-solid fa-bolt is-size-7"></i>
           </div>
           <div class="ellipsis">
-            <div class="row items-center no-wrap q-gutter-x-xs">
-              <span class="text-weight-bolder text-uppercase text-padi-main text-caption">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <span class="has-text-weight-bold is-uppercase is-size-7">
                 API Functions
               </span>
-              <span class="padi-badge-amber font-mono rounded-borders q-px-xs text-caption">
+              <span class="tag is-primary is-light is-family-monospace rounded-borders px-1 is-size-7">
                 {{ jsFunctions.length }}
               </span>
             </div>
-            <div class="text-padi-dim ellipsis text-caption">padi_functions/*.js &amp; Overrides</div>
+            <div class="has-text-grey ellipsis is-size-7">padi_functions/*.js &amp; Overrides</div>
           </div>
         </div>
 
-        <div class="row items-center no-wrap q-gutter-x-xs q-mb-sm">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
           <button
             type="button"
-            class="padi-btn-outline shrink-0 rounded-borders q-px-sm q-py-xs"
+            class="button is-dark is-outlined is-small is-flex-shrink-0 rounded-borders px-2 py-1"
             title="Refresh Functions"
             @click="loadJsFunctions"
           >
-            <i class="fa-solid fa-rotate text-caption" :class="{ 'fa-spin': loading }"></i>
+            <i class="fa-solid fa-rotate is-size-7" :class="{ 'fa-spin': loading }"></i>
           </button>
           <button
             type="button"
-            class="padi-btn-outline shrink-0 rounded-borders q-px-sm q-py-xs"
+            class="button is-dark is-outlined is-small is-flex-shrink-0 rounded-borders px-2 py-1"
             title="Sync AI Context (padibase.d.ts & AGENTS.md)"
             :disabled="syncingTypes"
             @click="syncAiTypes"
           >
-            <i class="fa-solid fa-wand-magic-sparkles text-cyan text-caption" :class="{ 'fa-spin': syncingTypes }"></i>
+            <i class="fa-solid fa-wand-magic-sparkles has-text-info is-size-7" :class="{ 'fa-spin': syncingTypes }"></i>
           </button>
           <button
             type="button"
-            class="padi-btn-emerald col justify-center items-center no-wrap q-gutter-x-xs rounded-borders q-px-sm q-py-xs"
+            class="button is-primary is-small is-flex-grow-1 is-justify-content-center is-align-items-center is-flex-wrap-nowrap is-gap-1 rounded-borders px-2 py-1"
             title="Create New JS Function"
             @click="startNewFunction"
           >
-            <i class="fa-solid fa-plus text-caption"></i>
+            <i class="fa-solid fa-plus is-size-7"></i>
             <span>New Function</span>
           </button>
         </div>
 
         <!-- Search Bar -->
-        <div class="padi-search-wrap q-mb-xs">
+        <div class="padi-search-wrap mb-1">
           <i class="fa-solid fa-magnifying-glass search-icon"></i>
-          <input v-model="search" type="text" placeholder="Search functions or routes..." class="padi-input" />
+          <input v-model="search" type="text" placeholder="Search functions or routes..." class="input is-small" />
           <i
             v-if="search"
-            class="fa-solid fa-xmark cursor-pointer text-padi-muted hover:text-white search-clear-icon"
+            class="fa-solid fa-xmark is-clickable has-text-grey-light search-clear-icon"
             @click="search = ''"
           ></i>
         </div>
 
         <!-- Type Filter (ALL / OVERRIDE) -->
-        <div class="row items-center q-gutter-xs q-pt-xs q-mb-xs">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 pt-1 mb-1">
           <button
             v-for="t in ['ALL', 'OVERRIDE']"
             :key="t"
             type="button"
-            class="filter-chip cursor-pointer font-mono"
+            class="filter-chip is-clickable is-family-monospace"
             :class="{ 'filter-chip--active-emerald': typeFilter === t }"
             @click="typeFilter = t"
           >
@@ -78,12 +78,12 @@
         </div>
 
         <!-- HTTP Method Filter Chips -->
-        <div class="row items-center q-gutter-xs">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
           <button
             v-for="m in ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
             :key="m"
             type="button"
-            class="filter-chip cursor-pointer font-mono"
+            class="filter-chip is-clickable is-family-monospace"
             :class="{ 'filter-chip--active-cyan': methodFilter === m }"
             @click="methodFilter = m"
           >
@@ -93,7 +93,7 @@
       </div>
 
       <!-- JS Functions List -->
-      <nav class="col overflow-auto q-pa-sm">
+      <nav class="is-flex-grow-1 overflow-auto p-2">
         <div
           v-for="fn in filteredFunctions"
           :key="fn.name"
@@ -101,44 +101,44 @@
           :class="{ 'padi-sub-item-active': selectedFunctionName === fn.name }"
           @click="selectFunction(fn)"
         >
-          <div class="row items-center no-wrap q-gutter-x-sm ellipsis col">
-            <span class="method-badge font-mono text-weight-bolder text-uppercase rounded-borders padi-badge-amber">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis is-flex-grow-1">
+            <span class="method-badge is-family-monospace has-text-weight-bold is-uppercase rounded-borders tag is-warning is-light">
               {{ (fn.methods && fn.methods[0]) || 'JS' }}
             </span>
-            <div class="ellipsis col">
-              <div class="sub-item-title font-mono ellipsis row items-center q-gutter-x-xs">
+            <div class="ellipsis is-flex-grow-1">
+              <div class="sub-item-title is-family-monospace ellipsis is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                 <span>{{ fn.name }}.js</span>
-                <span v-if="fn.route" class="badge-override-mini font-mono rounded-borders">
+                <span v-if="fn.route" class="badge-override-mini is-family-monospace rounded-borders">
                   OVERRIDE
                 </span>
               </div>
-              <div class="sub-item-sub font-mono ellipsis">
+              <div class="sub-item-sub is-family-monospace ellipsis">
                 {{ fn.route || fn.endpoint }}
               </div>
             </div>
           </div>
-          <i class="fa-solid fa-chevron-right text-padi-dim opacity-40 text-caption"></i>
+          <i class="fa-solid fa-chevron-right has-text-grey opacity-40 is-size-7"></i>
         </div>
 
-        <div v-if="filteredFunctions.length === 0" class="column items-center justify-center q-pa-lg text-center">
-          <i class="fa-solid fa-bolt text-h5 text-padi-dim opacity-40 q-mb-sm"></i>
-          <div class="text-caption text-padi-dim">No JS functions found</div>
+        <div v-if="filteredFunctions.length === 0" class="is-flex is-flex-direction-column is-align-items-center is-justify-content-center p-5 has-text-centered">
+          <i class="fa-solid fa-bolt is-size-4 has-text-grey opacity-40 mb-2"></i>
+          <div class="is-size-7 has-text-grey">No JS functions found</div>
         </div>
       </nav>
     </aside>
 
     <!-- ================= MAIN WORKSPACE: JS FUNCTION EDITOR ================= -->
-    <div class="col min-width-0 column no-wrap overflow-hidden">
+    <div class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped">
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders text-caption-11"
+          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-bolt text-amber"></i>
+          <i class="fa-solid fa-bolt has-text-warning"></i>
           <span>Functions ({{ jsFunctions.length }})</span>
         </button>
-        <span class="font-mono text-caption text-weight-bold text-padi-main ellipsis">
+        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
           {{ selectedFunctionName ? `${selectedFunctionName}.js` : 'New Function' }}
         </span>
       </div>
@@ -158,12 +158,12 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuasar } from 'quasar'
+import { useBuefyUi } from '@/utils/buefyUi'
 import { apiFetch } from '../../utils/api'
-import { useCollectionsStore } from '../../stores/collections'
+import { useCollectionsStore } from '../../stores/table'
 import FunctionEditor from './_functionEditor.vue'
 
-const $q = useQuasar()
+const ui = useBuefyUi()
 const route = useRoute()
 const router = useRouter()
 const collectionsStore = useCollectionsStore()
@@ -218,9 +218,9 @@ async function syncAiTypes() {
   syncingTypes.value = true
   try {
     await apiFetch('/api/functions/sync-types', { method: 'POST' })
-    $q.notify({ type: 'positive', message: 'Synced padibase.d.ts & AGENTS.md for AI & IDE autocomplete' })
+    ui.notify({ type: 'positive', message: 'Synced padibase.d.ts & AGENTS.md for AI & IDE autocomplete' })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to sync AI context' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to sync AI context' })
   } finally {
     syncingTypes.value = false
   }
@@ -368,7 +368,7 @@ onMounted(async () => {
 })
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .mode-icon-box {
   width: 28px;
   height: 28px;
@@ -376,24 +376,24 @@ onMounted(async () => {
 }
 
 .filter-chip {
-  font-size: 9px;
-  padding: 2px 7px;
+  font-size: 10px;
+  padding: 3px 8px;
   border-radius: 6px;
-  border: 1px solid var(--padi-border, #1e293b);
-  background: transparent;
-  color: #94a3b8;
-  font-weight: 500;
+  border: 1px solid var(--padi-border, var(--bulma-border));
+  background: var(--bulma-scheme-main);
+  color: var(--bulma-text-weak);
+  font-weight: 600;
   transition: all 0.15s ease;
   &--active-emerald {
-    border-color: #10b981;
-    background: rgba(16, 185, 129, 0.16);
-    color: #34d399;
+    border-color: var(--bulma-primary);
+    background: hsla(var(--bulma-primary-h), var(--bulma-primary-s), var(--bulma-primary-l), 0.14);
+    color: var(--bulma-primary-on-scheme, var(--bulma-primary));
     font-weight: 700;
   }
   &--active-cyan {
-    border-color: #0891b2;
-    background: rgba(8, 145, 178, 0.2);
-    color: #38bdf8;
+    border-color: var(--bulma-info);
+    background: hsla(var(--bulma-info-h), var(--bulma-info-s), var(--bulma-info-l), 0.14);
+    color: var(--bulma-info-on-scheme, var(--bulma-info));
     font-weight: 700;
   }
 }
@@ -410,9 +410,9 @@ onMounted(async () => {
   font-size: 8px;
   padding: 1px 4px;
   border-radius: 4px;
-  background: rgba(245, 158, 11, 0.15);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: hsla(var(--bulma-warning-h), var(--bulma-warning-s), var(--bulma-warning-l), 0.16);
+  color: var(--bulma-warning-on-scheme, var(--bulma-warning));
+  border: 1px solid hsla(var(--bulma-warning-h), var(--bulma-warning-s), var(--bulma-warning-l), 0.35);
 }
 
 .search-clear-icon {

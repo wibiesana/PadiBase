@@ -1,47 +1,45 @@
 <template>
-  <div class="col min-width-0 row no-wrap overflow-hidden relative padi-bg-surface">
+  <div class="is-flex-grow-1 min-width-0 is-flex is-flex-wrap-nowrap is-clipped is-relative padi-bg-surface">
     <div v-if="mobileSidebarOpen" class="padi-drawer-backdrop" @click="mobileSidebarOpen = false"></div>
 
     <!-- ================= LEFT SUB-SIDEBAR: BUCKETS LIST ================= -->
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <div class="padi-sub-header">
-        <div class="row items-center justify-between q-mb-sm">
-          <div class="row items-center no-wrap q-gutter-x-sm">
-            <div class="storage-icon-box row items-center justify-center padi-badge-emerald rounded-borders">
-              <i class="fa-solid fa-box-archive text-caption-11"></i>
-            </div>
-            <div class="ellipsis">
-              <div class="row items-center no-wrap q-gutter-x-xs">
-                <span class="storage-title text-weight-bolder text-uppercase text-padi-main text-caption-11">
-                  Storage
-                </span>
-                <span class="badge-count padi-badge-emerald font-mono rounded-borders text-caption-10">
-                  {{ storage.buckets.length }}
-                </span>
-              </div>
-              <div class="text-padi-dim ellipsis text-caption-10">Buckets &amp; Media Assets</div>
-            </div>
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
+          <div class="storage-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders is-flex-shrink-0">
+            <i class="fa-solid fa-box-archive text-caption-11"></i>
           </div>
+          <div class="ellipsis">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <span class="storage-title has-text-weight-bold is-uppercase text-caption-11">
+                Storage
+              </span>
+              <span class="badge-count tag is-primary is-light is-family-monospace rounded-borders text-caption-10">
+                {{ storage.buckets.length }}
+              </span>
+            </div>
+            <div class="has-text-grey ellipsis text-caption-10">Buckets &amp; Media Assets</div>
+          </div>
+        </div>
 
-          <div class="row items-center q-gutter-x-xs">
-            <button
-              type="button"
-              class="btn-icon-pad padi-btn-outline rounded-borders"
-              title="Refresh Storage Data"
-              @click="storage.fetchStorage()"
-            >
-              <i class="fa-solid fa-rotate text-caption-11" :class="{ 'fa-spin': storage.loading }"></i>
-            </button>
-            <button
-              type="button"
-              class="btn-new-pad padi-btn-emerald rounded-borders text-caption-11"
-              title="Create New Bucket"
-              @click="createBucketDialog = true"
-            >
-              <i class="fa-solid fa-plus text-caption-10"></i>
-              <span>New</span>
-            </button>
-          </div>
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
+          <button
+            type="button"
+            class="btn-icon-pad button is-dark is-outlined is-small is-flex-shrink-0 rounded-borders px-2 py-1"
+            title="Refresh Storage Data"
+            @click="storage.fetchStorage()"
+          >
+            <i class="fa-solid fa-rotate text-caption-11" :class="{ 'fa-spin': storage.loading }"></i>
+          </button>
+          <button
+            type="button"
+            class="button is-primary is-small is-flex-grow-1 is-justify-content-center is-align-items-center is-flex-wrap-nowrap is-gap-1 rounded-borders px-2 py-1"
+            title="Create New Bucket"
+            @click="createBucketDialog = true"
+          >
+            <i class="fa-solid fa-plus text-caption-10"></i>
+            <span>New Bucket</span>
+          </button>
         </div>
 
         <div class="padi-search-wrap">
@@ -50,24 +48,24 @@
             v-model="storage.bucketSearch"
             type="text"
             placeholder="Search buckets..."
-            class="padi-input rounded-borders"
+            class="input is-small rounded-borders"
           />
         </div>
       </div>
 
-      <nav class="col overflow-auto q-pa-sm">
+      <nav class="is-flex-grow-1 overflow-auto p-2">
         <div
           class="padi-sub-item rounded-borders"
           :class="{ 'padi-sub-item-active': storage.selectedBucket === '__all__' }"
           @click="selectBucket('__all__')"
         >
-          <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
             <span class="sub-item-icon">
-              <i class="fa-solid fa-layer-group text-cyan"></i>
+              <i class="fa-solid fa-layer-group has-text-info"></i>
             </span>
             <div class="ellipsis">
-              <div class="sub-item-title font-mono ellipsis">All Buckets</div>
-              <div class="sub-item-sub text-padi-dim ellipsis text-caption-10">
+              <div class="sub-item-title is-family-monospace ellipsis">All Buckets</div>
+              <div class="sub-item-sub has-text-grey ellipsis text-caption-10">
                 Combined media view
               </div>
             </div>
@@ -75,13 +73,13 @@
           <span class="sub-item-badge rounded-borders">{{ storage.totalFiles }}</span>
         </div>
 
-        <div v-if="storage.filteredBuckets.length === 0" class="text-center q-pa-md text-padi-muted">
-          <div class="text-caption text-padi-muted q-mb-sm text-caption-11">
+        <div v-if="storage.filteredBuckets.length === 0" class="has-text-centered p-4 has-text-grey-light">
+          <div class="is-size-7 has-text-grey-light mb-2 text-caption-11">
             No buckets created yet.
           </div>
           <button
             type="button"
-            class="padi-btn-emerald rounded-borders text-caption-11 btn-new-pad"
+            class="button is-primary is-small rounded-borders text-caption-11 btn-new-pad"
             @click="createBucketDialog = true"
           >
             <i class="fa-solid fa-plus text-caption-9"></i>
@@ -96,25 +94,25 @@
           :class="{ 'padi-sub-item-active': storage.selectedBucket === b.name }"
           @click="selectBucket(b.name)"
         >
-          <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
             <span class="sub-item-icon">
-              <i class="fa-solid fa-folder text-amber"></i>
+              <i class="fa-solid fa-folder has-text-warning"></i>
             </span>
             <div class="ellipsis">
-              <div class="sub-item-title font-mono ellipsis">{{ b.name }}</div>
-              <div class="sub-item-sub text-padi-dim ellipsis text-caption-10">
+              <div class="sub-item-title is-family-monospace ellipsis">{{ b.name }}</div>
+              <div class="sub-item-sub has-text-grey ellipsis text-caption-10">
                 {{ b.file_count || 0 }} files
               </div>
             </div>
           </div>
 
-          <div class="row items-center no-wrap q-gutter-x-xs">
-            <span class="font-mono text-padi-dim text-caption-10">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+            <span class="is-family-monospace has-text-grey text-caption-10">
               {{ formatBytes(b.total_bytes || 0) }}
             </span>
             <button
               type="button"
-              class="bucket-del-btn text-padi-dim hover-rose"
+              class="bucket-del-btn has-text-grey hover-rose"
               title="Delete bucket"
               @click.stop="openDeleteBucketConfirm(b)"
             >
@@ -124,115 +122,117 @@
         </div>
       </nav>
 
-      <div class="padi-sub-header padi-border-t q-gutter-y-xs">
-        <div class="row items-center justify-between text-caption-11">
-          <span class="row items-center no-wrap q-gutter-x-xs text-weight-bold text-padi-sec">
-            <i class="fa-solid fa-hard-drive text-emerald text-caption-10"></i>
+      <div class="padi-sub-header padi-border-t is-gap-1">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between text-caption-11">
+          <span class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 has-text-weight-bold">
+            <i class="fa-solid fa-hard-drive has-text-primary text-caption-10"></i>
             <span>Storage Usage</span>
           </span>
-          <span class="padi-badge-emerald font-mono rounded-borders text-caption-10">
+          <span class="tag is-primary is-light is-family-monospace rounded-borders text-caption-10">
             {{ formatBytes(storage.totalBytes) }}
           </span>
         </div>
-        <div class="row q-col-gutter-xs text-center">
-          <div class="col-6">
-            <div class="q-pa-xs padi-bg-card padi-border rounded-borders">
-              <div class="text-padi-dim text-uppercase text-weight-bold text-caption-9">
+        <div class="columns is-multiline is-variable is-2 has-text-centered">
+          <div class="column is-6">
+            <div class="p-1 padi-bg-card padi-border rounded-borders">
+              <div class="has-text-grey is-uppercase has-text-weight-bold text-caption-9">
                 Total Files
               </div>
-              <div class="text-padi-main text-weight-bolder font-mono text-caption">
+              <div class="has-text-weight-bold is-family-monospace is-size-7">
                 {{ storage.totalFiles }}
               </div>
             </div>
           </div>
-          <div class="col-6">
-            <div class="q-pa-xs padi-bg-card padi-border rounded-borders">
-              <div class="text-padi-dim text-uppercase text-weight-bold text-caption-9">
+          <div class="column is-6">
+            <div class="p-1 padi-bg-card padi-border rounded-borders">
+              <div class="has-text-grey is-uppercase has-text-weight-bold text-caption-9">
                 Buckets
               </div>
-              <div class="text-padi-main text-weight-bolder font-mono text-caption">
+              <div class="has-text-weight-bold is-family-monospace is-size-7">
                 {{ storage.buckets.length }}
               </div>
             </div>
           </div>
         </div>
-        <div class="row items-center justify-between text-padi-dim text-caption-10">
-          <span><i class="fa-solid fa-shield-halved text-emerald q-mr-xs"></i>Traversal Safe</span>
-          <span class="font-mono">Max: 50MB</span>
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between has-text-grey text-caption-10">
+          <span><i class="fa-solid fa-shield-halved has-text-primary mr-1"></i>Traversal Safe</span>
+          <span class="is-family-monospace">Max: 50MB</span>
         </div>
       </div>
     </aside>
 
     <!-- ================= MAIN STORAGE CONTENT AREA ================= -->
-    <main class="col min-width-0 column no-wrap overflow-hidden relative padi-bg-sub">
+    <main class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped is-relative padi-bg-sub">
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders text-caption-11"
+          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-box-archive text-emerald"></i>
+          <i class="fa-solid fa-box-archive has-text-primary"></i>
           <span>Buckets ({{ storage.buckets.length }})</span>
         </button>
-        <span class="font-mono text-caption text-weight-bold text-padi-main ellipsis">
+        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
           {{ storage.selectedBucket === '__all__' ? 'All Buckets' : storage.selectedBucket }}
         </span>
       </div>
       <header
-        class="storage-main-header row items-center justify-between q-px-lg q-py-md padi-border-b padi-bg-surface"
+        class="storage-main-header is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-3 px-4 py-3 padi-border-b padi-bg-surface"
       >
-        <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
-          <div class="storage-header-icon row items-center justify-center text-white shrink-0 rounded-borders">
-            <i class="fa-solid fa-folder-open text-subtitle2"></i>
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
+          <div class="storage-header-icon is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-flex-shrink-0 rounded-borders">
+            <i class="fa-solid fa-folder-open is-size-6"></i>
           </div>
 
           <div class="ellipsis">
-            <div class="row items-center no-wrap q-gutter-x-xs">
-              <span class="text-weight-bolder text-padi-main font-mono text-subtitle2">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <span class="has-text-weight-bold is-family-monospace is-size-6">
                 {{ storage.selectedBucket === '__all__' ? 'All Buckets' : storage.selectedBucket }}
               </span>
-              <span class="padi-badge-slate font-mono rounded-borders">
+              <span class="tag is-light is-family-monospace rounded-borders">
                 {{ storage.filteredFiles.length }} files
               </span>
               <button
                 v-if="storage.selectedBucket !== '__all__'"
                 type="button"
-                class="btn-del-bucket padi-btn-danger rounded-borders text-caption-11"
+                class="btn-del-bucket button is-danger is-small rounded-borders text-caption-11"
                 @click="openDeleteBucketConfirm({ name: storage.selectedBucket })"
               >
                 <i class="fa-solid fa-trash-can text-caption-10"></i>
                 <span>Delete Bucket</span>
               </button>
             </div>
-            <div class="text-padi-muted ellipsis text-caption-11">
+            <div class="has-text-grey-light ellipsis text-caption-11">
               Browse, preview, download, and manage storage assets.
             </div>
           </div>
         </div>
 
-        <div class="row items-center no-wrap q-gutter-x-xs shrink-0">
+        <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-2 min-width-0">
           <div class="search-width-210 padi-search-wrap">
             <i class="fa-solid fa-magnifying-glass search-icon"></i>
             <input
               v-model="storage.fileSearch"
               type="text"
-              placeholder="Search files or record ID..."
-              class="padi-input rounded-borders"
+              placeholder="Search files or bucket..."
+              class="input is-small rounded-borders"
             />
           </div>
 
-          <select v-model="storage.typeFilter" class="padi-select rounded-borders">
-            <option value="all">All File Types</option>
-            <option value="image">Images</option>
-            <option value="pdf">Documents / PDF</option>
-            <option value="media">Video / Audio</option>
-            <option value="other">Other Assets</option>
-          </select>
+          <div class="select is-small">
+            <select v-model="storage.typeFilter" class="rounded-borders">
+              <option value="all">All File Types</option>
+              <option value="image">Images</option>
+              <option value="pdf">Documents / PDF</option>
+              <option value="media">Video / Audio</option>
+              <option value="other">Other Assets</option>
+            </select>
+          </div>
 
-          <div class="view-mode-group row items-center padi-bg-card padi-border rounded-borders">
+          <div class="view-mode-group is-flex is-flex-wrap-wrap is-align-items-center padi-bg-card padi-border rounded-borders">
             <button
               type="button"
-              class="view-mode-btn cursor-pointer rounded-borders"
+              class="view-mode-btn is-clickable rounded-borders"
               :class="{ 'view-mode-btn--active': storage.viewMode === 'table' }"
               title="Table list view"
               @click="storage.viewMode = 'table'"
@@ -241,7 +241,7 @@
             </button>
             <button
               type="button"
-              class="view-mode-btn cursor-pointer rounded-borders"
+              class="view-mode-btn is-clickable rounded-borders"
               :class="{ 'view-mode-btn--active': storage.viewMode === 'grid' }"
               title="Grid cards view"
               @click="storage.viewMode = 'grid'"
@@ -252,7 +252,7 @@
 
           <button
             type="button"
-            class="padi-btn-cyan rounded-borders"
+            class="button is-info is-small rounded-borders"
             title="View Storage API & URL Examples (JS SDK, JS Fetch, cURL)"
             @click="openApiPreview(null, 'get_file')"
           >
@@ -260,25 +260,25 @@
             <span>API Preview</span>
           </button>
 
-          <button type="button" class="padi-btn-emerald rounded-borders" @click="uploadDialogOpen = true">
+          <button type="button" class="button is-primary is-small rounded-borders" @click="uploadDialogOpen = true">
             <i class="fa-solid fa-cloud-arrow-up text-caption-11"></i>
             <span>Upload File</span>
           </button>
         </div>
       </header>
 
-      <div class="col overflow-auto q-pa-md padi-bg-sub">
+      <div class="is-flex-grow-1 overflow-auto p-4 padi-bg-sub">
         <div
           v-if="storage.filteredFiles.length === 0"
-          class="column items-center justify-center q-py-xl text-center"
+          class="is-flex is-flex-direction-column is-align-items-center is-justify-content-center py-6 has-text-centered"
         >
-          <div class="empty-icon-box row items-center justify-center padi-badge-emerald q-mb-md rounded-borders">
+          <div class="empty-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light mb-4 rounded-borders">
             <i class="fa-regular fa-folder-open"></i>
           </div>
-          <div class="text-subtitle2 text-weight-bold text-padi-main">
+          <div class="is-size-6 has-text-weight-bold">
             {{ storage.buckets.length === 0 ? 'No storage buckets created yet' : 'No files in this bucket' }}
           </div>
-          <div class="max-w-360 text-caption text-padi-muted q-mt-xs q-mb-md">
+          <div class="max-w-360 is-size-7 has-text-grey-light mt-1 mb-4">
             {{
               storage.buckets.length === 0
                 ? 'Create a bucket (e.g. avatar, banners, documents) to start uploading files.'
@@ -287,75 +287,71 @@
           </div>
           <button
             type="button"
-            class="padi-btn-outline rounded-borders"
+            class="button is-dark is-outlined is-small rounded-borders"
             @click="storage.buckets.length === 0 ? (createBucketDialog = true) : (uploadDialogOpen = true)"
           >
-            <i class="fa-solid fa-plus text-emerald text-caption-10"></i>
+            <i class="fa-solid fa-plus has-text-primary text-caption-10"></i>
             <span>{{ storage.buckets.length === 0 ? 'Create First Bucket' : 'Upload First File' }}</span>
           </button>
         </div>
 
         <div
           v-else-if="storage.viewMode === 'table'"
-          class="table-wrapper-card padi-border overflow-hidden rounded-borders"
+          class="table-wrapper-card padi-border is-clipped rounded-borders"
         >
           <table class="padi-spreadsheet-table">
             <thead>
               <tr>
-                <th class="th-preview text-center">PREVIEW</th>
+                <th class="th-preview has-text-centered">PREVIEW</th>
                 <th>FILE NAME</th>
                 <th>BUCKET</th>
-                <th>RECORD ID</th>
                 <th>SIZE</th>
                 <th>MIME TYPE</th>
-                <th class="text-right">ACTIONS</th>
+                <th class="has-text-right">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="file in storage.filteredFiles" :key="file.url">
-                <td class="text-center">
-                  <img v-if="file.is_image" :src="file.url" class="table-thumb rounded-borders" />
-                  <i v-else class="fa-regular fa-file-lines text-padi-muted text-body2"></i>
+                <td class="has-text-centered">
+                  <img v-if="file.is_image" :src="file.url" loading="lazy" decoding="async" class="table-thumb rounded-borders" />
+                  <i v-else class="fa-regular fa-file-lines has-text-grey-light text-body2"></i>
                 </td>
-                <td class="text-weight-bold text-padi-main">{{ file.file_name }}</td>
+                <td class="has-text-weight-bold">{{ file.file_name }}</td>
                 <td>
-                  <span class="padi-badge-emerald font-mono rounded-borders">{{ file.collection }}</span>
-                </td>
-                <td>
-                  <span class="padi-badge-slate font-mono rounded-borders">{{ file.record_id }}</span>
+                  <span class="tag is-primary is-light is-family-monospace rounded-borders">{{ file.collection }}</span>
                 </td>
                 <td>{{ formatBytes(file.size_bytes) }}</td>
-                <td class="text-padi-muted">{{ file.mime_type }}</td>
-                <td class="text-right">
-                  <div class="row items-center justify-end no-wrap q-gutter-x-xs">
+                <td class="has-text-grey-light">{{ file.mime_type }}</td>
+                <td class="has-text-right">
+                  <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
                     <button
                       type="button"
-                      class="btn-row-action padi-btn-outline rounded-borders"
+                      class="btn-row-action button is-dark is-outlined is-small rounded-borders"
                       title="View URL & Code Examples"
                       @click="openApiPreview(file, 'get_file')"
                     >
-                      <i class="fa-solid fa-code text-cyan text-caption-11"></i>
+                      <i class="fa-solid fa-code has-text-info text-caption-11"></i>
                     </button>
                     <button
                       type="button"
-                      class="btn-row-action padi-btn-outline rounded-borders"
+                      class="btn-row-action button is-dark is-outlined is-small rounded-borders"
                       title="Copy File URL"
                       @click="copyFileUrl(file.url)"
                     >
-                      <i class="fa-regular fa-copy text-emerald text-caption-11"></i>
+                      <i class="fa-regular fa-copy has-text-primary text-caption-11"></i>
                     </button>
                     <a
                       :href="file.url"
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="btn-row-action padi-btn-outline rounded-borders text-no-decoration"
+                      class="btn-row-action button is-dark is-outlined is-small rounded-borders text-no-decoration"
                       title="Open in new tab"
                     >
-                      <i class="fa-solid fa-up-right-from-square text-cyan text-caption-10"></i>
+                      <i class="fa-solid fa-up-right-from-square has-text-info text-caption-10"></i>
                     </a>
                     <button
                       type="button"
-                      class="btn-row-action padi-btn-danger rounded-borders"
+                      class="btn-row-action button is-danger is-small rounded-borders"
                       title="Delete File"
                       @click="confirmDeleteFile(file)"
                     >
@@ -368,50 +364,52 @@
           </table>
         </div>
 
-        <div v-else class="row q-col-gutter-md q-row-gutter-md">
+        <div v-else class="columns is-multiline is-variable is-2">
           <div
             v-for="file in storage.filteredFiles"
             :key="file.url"
-            class="col-6 col-sm-4 col-md-3 col-lg-2"
+            class="column is-6 is-4-tablet is-3-tablet is-2-desktop"
           >
-            <div class="grid-file-card padi-bg-surface padi-border overflow-hidden rounded-borders">
-              <div class="grid-thumb-box row items-center justify-center padi-bg-base overflow-hidden">
+            <div class="grid-file-card padi-bg-surface padi-border is-clipped rounded-borders">
+              <div class="grid-thumb-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center padi-bg-base is-clipped">
                 <img
                   v-if="file.is_image"
                   :src="file.url"
-                  class="grid-thumb-img full-width full-height"
+                  loading="lazy"
+                  decoding="async"
+                  class="grid-thumb-img is-fullwidth full-height"
                 />
-                <i v-else class="fa-regular fa-file-lines text-padi-dim icon-32"></i>
+                <i v-else class="fa-regular fa-file-lines has-text-grey icon-32"></i>
               </div>
-              <div class="q-pa-sm">
-                <div class="text-caption text-weight-bold text-padi-main font-mono ellipsis">
+              <div class="p-2">
+                <div class="is-size-7 has-text-weight-bold is-family-monospace ellipsis">
                   {{ file.file_name }}
                 </div>
-                <div class="row items-center justify-between q-mt-xs">
-                  <span class="padi-badge-emerald font-mono rounded-borders text-caption-9">{{ file.collection }}</span>
-                  <span class="text-padi-dim font-mono text-caption-10">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mt-1">
+                  <span class="tag is-primary is-light is-family-monospace rounded-borders text-caption-9">{{ file.collection }}</span>
+                  <span class="has-text-grey is-family-monospace text-caption-10">
                     {{ formatBytes(file.size_bytes) }}
                   </span>
                 </div>
-                <div class="row items-center justify-end q-gutter-x-xs q-mt-sm">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-flex-end is-gap-1 mt-2">
                   <button
                     type="button"
-                    class="btn-mini-pad padi-btn-outline rounded-borders"
+                    class="btn-mini-pad button is-dark is-outlined is-small rounded-borders"
                     title="View URL & Code Examples"
                     @click="openApiPreview(file, 'get_file')"
                   >
-                    <i class="fa-solid fa-code text-cyan text-caption-10"></i>
+                    <i class="fa-solid fa-code has-text-info text-caption-10"></i>
                   </button>
                   <button
                     type="button"
-                    class="btn-mini-pad padi-btn-outline rounded-borders"
+                    class="btn-mini-pad button is-dark is-outlined is-small rounded-borders"
                     @click="copyFileUrl(file.url)"
                   >
-                    <i class="fa-regular fa-copy text-emerald text-caption-10"></i>
+                    <i class="fa-regular fa-copy has-text-primary text-caption-10"></i>
                   </button>
                   <button
                     type="button"
-                    class="btn-mini-pad padi-btn-danger rounded-borders"
+                    class="btn-mini-pad button is-danger is-small rounded-borders"
                     @click="confirmDeleteFile(file)"
                   >
                     <i class="fa-regular fa-trash-can text-caption-10"></i>
@@ -419,6 +417,35 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+        <!-- Server-Side Pagination Bar -->
+        <div
+          v-if="storage.totalPages > 1"
+          class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mt-4 px-3 py-2 padi-bg-card padi-border rounded-borders is-gap-2"
+        >
+          <span class="is-size-7 has-text-grey-light is-family-monospace">
+            Page {{ storage.page }} of {{ storage.totalPages }} &bull; {{ storage.filteredTotal }} files
+          </span>
+          <div class="is-flex is-align-items-center is-gap-1">
+            <button
+              type="button"
+              class="button is-dark is-outlined is-small rounded-borders"
+              :disabled="storage.page <= 1 || storage.loading"
+              @click="storage.setPage(storage.page - 1)"
+            >
+              <i class="fa-solid fa-chevron-left text-caption-10"></i>
+              <span>Prev</span>
+            </button>
+            <button
+              type="button"
+              class="button is-dark is-outlined is-small rounded-borders"
+              :disabled="storage.page >= storage.totalPages || storage.loading"
+              @click="storage.setPage(storage.page + 1)"
+            >
+              <span>Next</span>
+              <i class="fa-solid fa-chevron-right text-caption-10"></i>
+            </button>
           </div>
         </div>
       </div>
@@ -439,7 +466,7 @@
 <script setup>
 import { ref, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuasar, copyToClipboard } from 'quasar'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { useStorageStore } from '../../stores/storage'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import CreateBucketModal from './_createBucket.vue'
@@ -450,7 +477,7 @@ import StorageApiPreviewModal from './_apiPreview.vue'
 const route = useRoute()
 const router = useRouter()
 const storage = useStorageStore()
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const mobileSidebarOpen = ref(false)
 
@@ -486,8 +513,26 @@ function openApiPreview(file = null, tab = 'get_file') {
   apiPreviewOpen.value = true
 }
 
+let searchDebounceTimer = null
+watch(
+  () => [storage.selectedBucket, storage.typeFilter],
+  () => {
+    storage.fetchStorage(true)
+  }
+)
+
+watch(
+  () => storage.fileSearch,
+  () => {
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = setTimeout(() => {
+      storage.fetchStorage(true)
+    }, 250)
+  }
+)
+
 onMounted(() => {
-  storage.fetchStorage()
+  storage.fetchStorage(true)
 })
 
 function formatBytes(bytes) {
@@ -506,11 +551,11 @@ function openDeleteBucketConfirm(bucket) {
 async function copyFileUrl(url) {
   const fullUrl = window.location.origin + url
   await copyToClipboard(fullUrl)
-  $q.notify({ type: 'positive', message: `URL copied: ${url}` })
+  ui.notify({ type: 'positive', message: `URL copied: ${url}` })
 }
 
 function confirmDeleteFile(file) {
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: 'Delete File',
@@ -525,15 +570,15 @@ function confirmDeleteFile(file) {
   }).onOk(async () => {
     try {
       await storage.deleteFile(file)
-      $q.notify({ type: 'positive', message: 'File deleted successfully' })
+      ui.notify({ type: 'positive', message: 'File deleted successfully' })
     } catch (e) {
-      $q.notify({ type: 'negative', message: e.message })
+      ui.notify({ type: 'negative', message: e.message })
     }
   })
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .storage-icon-box {
   width: 28px;
   height: 28px;
@@ -572,7 +617,9 @@ function confirmDeleteFile(file) {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #059669 0%, #10b981 100%);
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fbbf24;
 }
 
 .btn-del-bucket {
@@ -593,12 +640,12 @@ function confirmDeleteFile(file) {
   border-radius: 8px;
   border: none;
   background: transparent;
-  color: #64748b;
+  color: var(--bulma-text-weak);
   transition: all 0.15s ease;
-  &--active {
-    background: #1e293b;
-    color: #ffffff;
-  }
+}
+.view-mode-btn.view-mode-btn--active {
+  background: var(--bulma-border);
+  color: #ffffff;
 }
 
 .empty-icon-box {

@@ -1,0 +1,113 @@
+@use "bulma/sass/utilities/css-variables" as cv;
+
+.codeview {
+    .codeview-title {
+        // background: lighten($primary, 10%);
+        background: cv.getVar("grey");
+        padding-left: 1rem;
+        padding-right: 1rem;
+        line-height: 2;
+        min-height: 0.25rem;
+        color: cv.getVar("scheme-main");
+        font-size: cv.getVar("size-5");
+        border-top-left-radius: cv.getVar("radius");
+        border-top-right-radius: cv.getVar("radius");
+    }
+    .highlight {
+        position: relative;
+        text-align: left !important;
+        height: 3.25rem;
+        overflow: hidden;
+
+        .button-container {
+            position: absolute;
+            display: inline-flex;
+            background: transparent;
+            border-radius: cv.getVar("radius") cv.getVar("radius") 0 0;
+            top: 0.25rem;
+            right: 1.35rem;
+            padding: 0 0 0 8px;
+            vertical-align: top;
+            .button {
+                display: flex;
+                align-items: flex-end;
+                padding: 0;
+                text-decoration: underline;
+                &:not(:last-child) {
+                    margin-right: 0.5rem;
+                }
+                .icon {
+                    margin-left: -2px;
+                }
+                &:hover,
+                &:focus {
+                    color: cv.getVar("link");
+                    background: transparent;
+                }
+            }
+        }
+        pre {
+            padding: 0;
+            code {
+                overflow: hidden;
+                max-height: 600px;
+                &.hljs {
+                    background: inherit;
+                    color: inherit;
+                    padding: 1.25rem 1.5rem;
+                }
+            }
+        }
+        .codeview-showcode,
+        .codeview-hidecode {
+            display: flex;
+            bottom: 0;
+            left: 0;
+            position: absolute;
+            right: 0;
+            top: 0;
+            align-items: center;
+            background-color: hsla(
+                cv.getVar("scheme-h"),
+                cv.getVar("scheme-s"),
+                cv.getVar("scheme-main-l"),
+                0.8
+            );
+            border: none;
+            color: cv.getVar("grey");
+            cursor: pointer;
+            font-size: 0.75rem;
+            justify-content: center;
+            width: 100%;
+            font-weight: cv.getVar("weight-semibold");
+            &:hover {
+                background-color: hsla(
+                    cv.getVar("warning-h"),
+                    cv.getVar("warning-s"),
+                    cv.getVar("warning-light-l"),
+                    0.8
+                );
+            }
+            .icon {
+                margin-right: 0.5rem;
+            }
+        }
+        .codeview-hidecode {
+            position: static;
+            height: 2rem;
+        }
+        &.is-expanded {
+            height: auto;
+            overflow: auto;
+            pre code {
+                overflow: inherit;
+            }
+        }
+        &.is-collapsed {
+            border: 1px solid cv.getVar("warning");
+        }
+    }
+    &:not(:last-child) {
+        margin-bottom: 1.5rem;
+    }
+}

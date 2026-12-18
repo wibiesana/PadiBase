@@ -1,23 +1,23 @@
 <template>
-  <div class="q-gutter-y-md">
+  <div class="is-gap-2">
     <!-- Top Header & Actions -->
-    <div class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-      <div class="row items-center justify-between q-pb-sm padi-border-b q-gutter-sm">
-        <div class="row items-center no-wrap q-gutter-x-sm">
-          <div class="cron-icon-box row items-center justify-center padi-badge-emerald rounded-borders">
+    <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b is-gap-1">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+          <div class="cron-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
             <i class="fa-solid fa-clock text-caption-12"></i>
           </div>
           <div>
-            <div class="text-subtitle2 text-weight-bolder text-padi-main">Cron &amp; Scheduled Tasks</div>
-            <div class="text-caption text-padi-muted text-caption-11">
+            <div class="is-size-6 has-text-weight-bold">Cron &amp; Scheduled Tasks</div>
+            <div class="is-size-7 has-text-grey-light text-caption-11">
               Automate periodic SQL statements, data housekeeping, and HTTP API/webhook triggers.
             </div>
           </div>
         </div>
-        <div class="row items-center q-gutter-x-sm">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
           <button
             type="button"
-            class="padi-btn-outline rounded-borders"
+            class="button is-dark is-outlined is-small rounded-borders"
             :disabled="loadingJobs"
             @click="loadCronJobs"
           >
@@ -26,7 +26,7 @@
           </button>
           <button
             type="button"
-            class="padi-btn-emerald rounded-borders"
+            class="button is-primary is-small rounded-borders"
             @click="openJobModal()"
           >
             <i class="fa-solid fa-plus text-caption-10"></i>
@@ -36,72 +36,72 @@
       </div>
 
       <!-- Quick Stats Bar -->
-      <div class="row q-col-gutter-sm">
-        <div class="col-6 col-sm-3">
-          <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Total Tasks</div>
-            <div class="text-h6 text-weight-bolder text-padi-main font-mono q-mt-xs">{{ jobs.length }}</div>
+      <div class="columns is-multiline is-variable is-2">
+        <div class="column is-6 is-3-tablet">
+          <div class="p-2 padi-bg-surface padi-border rounded-borders">
+            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Total Tasks</div>
+            <div class="is-size-5 has-text-weight-bold is-family-monospace mt-1">{{ jobs.length }}</div>
           </div>
         </div>
-        <div class="col-6 col-sm-3">
-          <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Active Tasks</div>
-            <div class="text-h6 text-weight-bolder text-emerald font-mono q-mt-xs">{{ activeCount }}</div>
+        <div class="column is-6 is-3-tablet">
+          <div class="p-2 padi-bg-surface padi-border rounded-borders">
+            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Active Tasks</div>
+            <div class="is-size-5 has-text-weight-bold has-text-primary is-family-monospace mt-1">{{ activeCount }}</div>
           </div>
         </div>
-        <div class="col-6 col-sm-3">
-          <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Scheduler Engine</div>
-            <div class="row items-center no-wrap q-gutter-x-xs q-mt-sm text-caption text-weight-bold text-padi-main">
+        <div class="column is-6 is-3-tablet">
+          <div class="p-2 padi-bg-surface padi-border rounded-borders">
+            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Scheduler Engine</div>
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mt-2 is-size-7 has-text-weight-bold">
               <span class="pulse-dot"></span>
               <span>15s Loop (Tokio)</span>
             </div>
           </div>
         </div>
-        <div class="col-6 col-sm-3">
-          <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Execution Support</div>
-            <div class="row items-center no-wrap q-gutter-x-xs q-mt-sm">
-              <span class="padi-badge-purple font-mono rounded-borders text-caption-10">SQL</span>
-              <span class="text-padi-dim">&bull;</span>
-              <span class="padi-badge-cyan font-mono rounded-borders text-caption-10">HTTP</span>
-              <span class="text-padi-dim">&bull;</span>
-              <span class="padi-badge-amber font-mono rounded-borders text-caption-10">FN</span>
+        <div class="column is-6 is-3-tablet">
+          <div class="p-2 padi-bg-surface padi-border rounded-borders">
+            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Execution Support</div>
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mt-2">
+              <span class="padi-badge-purple is-family-monospace rounded-borders text-caption-10">SQL</span>
+              <span class="has-text-grey">&bull;</span>
+              <span class="tag is-info is-light is-family-monospace rounded-borders text-caption-10">HTTP</span>
+              <span class="has-text-grey">&bull;</span>
+              <span class="tag is-warning is-light is-family-monospace rounded-borders text-caption-10">FN</span>
             </div>
           </div>
         </div>
       </div>
 
       <!-- Loading State -->
-      <div v-if="loadingJobs && jobs.length === 0" class="row items-center justify-center q-py-xl text-caption text-padi-muted q-gutter-x-sm">
-        <i class="fa-solid fa-circle-notch fa-spin text-emerald"></i>
+      <div v-if="loadingJobs && jobs.length === 0" class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center py-6 is-size-7 has-text-grey-light is-gap-1">
+        <i class="fa-solid fa-circle-notch fa-spin has-text-primary"></i>
         <span>Loading scheduled tasks...</span>
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="jobs.length === 0" class="text-center q-py-xl q-gutter-y-sm">
-        <div class="empty-icon-box row items-center justify-center padi-bg-surface padi-border rounded-borders q-mx-auto">
-          <i class="fa-solid fa-clock-rotate-left text-padi-dim text-h6"></i>
+      <div v-else-if="jobs.length === 0" class="has-text-centered py-6 is-gap-1">
+        <div class="empty-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center padi-bg-surface padi-border rounded-borders mx-auto">
+          <i class="fa-solid fa-clock-rotate-left has-text-grey is-size-5"></i>
         </div>
-        <div class="text-subtitle2 text-weight-bold text-padi-main">No scheduled tasks configured yet</div>
-        <div class="text-caption text-padi-muted text-caption-11 q-mx-auto" style="max-width: 440px">
+        <div class="is-size-6 has-text-weight-bold">No scheduled tasks configured yet</div>
+        <div class="is-size-7 has-text-grey-light text-caption-11 mx-auto" style="max-width: 440px">
           Create background cron jobs to periodically run SQL maintenance queries, clean up old records, or trigger external HTTP API webhooks.
         </div>
-        <div class="row items-center justify-center q-gutter-sm q-pt-sm">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-gap-1 pt-2">
           <button
             type="button"
-            class="padi-btn-outline rounded-borders text-caption-11"
+            class="button is-dark is-outlined is-small rounded-borders text-caption-11"
             @click="openPresetModal('vacuum')"
           >
-            <i class="fa-solid fa-broom text-amber text-caption-10"></i>
+            <i class="fa-solid fa-broom has-text-warning text-caption-10"></i>
             <span>Preset: Daily VACUUM</span>
           </button>
           <button
             type="button"
-            class="padi-btn-outline rounded-borders text-caption-11"
+            class="button is-dark is-outlined is-small rounded-borders text-caption-11"
             @click="openPresetModal('health')"
           >
-            <i class="fa-solid fa-heart-pulse text-cyan text-caption-10"></i>
+            <i class="fa-solid fa-heart-pulse has-text-info text-caption-10"></i>
             <span>Preset: Hourly Health Ping</span>
           </button>
         </div>
@@ -117,43 +117,43 @@
               <th>SCHEDULE</th>
               <th>NEXT RUN</th>
               <th>LAST EXECUTION</th>
-              <th class="text-right">ACTIONS</th>
+              <th class="has-text-right">ACTIONS</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="job in jobs" :key="job.id">
               <td>
-                <q-toggle
+                <b-switch
                   :model-value="job.enabled"
-                  color="emerald"
-                  dense
+                  type="is-primary"
+                  size="is-small"
                   @update:model-value="(val) => toggleEnabled(job, val)"
                 />
               </td>
               <td>
-                <div class="row items-center no-wrap q-gutter-x-xs">
-                  <span class="text-weight-bold text-padi-main">{{ job.name }}</span>
+                <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                  <span class="has-text-weight-bold">{{ job.name }}</span>
                   <span
                     v-if="(job.job_type || 'sql').toLowerCase() === 'sql'"
-                    class="padi-badge-purple font-mono rounded-borders text-caption-10"
+                    class="padi-badge-purple is-family-monospace rounded-borders text-caption-10"
                   >
-                    <i class="fa-solid fa-database q-mr-xs text-caption-9"></i>SQL
+                    <i class="fa-solid fa-database mr-1 text-caption-9"></i>SQL
                   </span>
                   <span
                     v-else-if="(job.job_type || '').toLowerCase() === 'function'"
-                    class="padi-badge-amber font-mono rounded-borders text-caption-10"
+                    class="tag is-warning is-light is-family-monospace rounded-borders text-caption-10"
                   >
-                    <i class="fa-solid fa-bolt q-mr-xs text-caption-9"></i>FN
+                    <i class="fa-solid fa-bolt mr-1 text-caption-9"></i>FN
                   </span>
                   <span
                     v-else
-                    class="padi-badge-cyan font-mono rounded-borders text-caption-10"
+                    class="tag is-info is-light is-family-monospace rounded-borders text-caption-10"
                   >
-                    <i class="fa-solid fa-globe q-mr-xs text-caption-9"></i>HTTP {{ job.http_method || 'GET' }}
+                    <i class="fa-solid fa-globe mr-1 text-caption-9"></i>HTTP {{ job.http_method || 'GET' }}
                   </span>
                 </div>
                 <div
-                  class="font-mono text-padi-dim text-caption-10 ellipsis q-mt-xs"
+                  class="is-family-monospace has-text-grey text-caption-10 ellipsis mt-1"
                   style="max-width: 280px"
                   :title="getDetailSnippet(job)"
                 >
@@ -161,70 +161,70 @@
                 </div>
               </td>
               <td>
-                <div class="font-mono text-weight-bold text-padi-sec">{{ job.schedule }}</div>
-                <div class="text-padi-dim text-caption-10">{{ describeCronSchedule(job.schedule) }}</div>
+                <div class="is-family-monospace has-text-weight-bold">{{ job.schedule }}</div>
+                <div class="has-text-grey text-caption-10">{{ describeCronSchedule(job.schedule) }}</div>
               </td>
-              <td class="font-mono text-caption-11">
-                <span v-if="job.enabled && job.next_run_at" class="text-padi-sec">
+              <td class="is-family-monospace text-caption-11">
+                <span v-if="job.enabled && job.next_run_at">
                   {{ formatDateTime(job.next_run_at) }}
                 </span>
-                <span v-else class="text-padi-dim text-italic">Paused</span>
+                <span v-else class="has-text-grey text-italic">Paused</span>
               </td>
               <td>
                 <div>
                   <span
                     v-if="job.last_status === 'success'"
-                    class="padi-badge-emerald font-mono rounded-borders text-caption-10"
+                    class="tag is-primary is-light is-family-monospace rounded-borders text-caption-10"
                   >
-                    <i class="fa-solid fa-circle-check q-mr-xs"></i>success ({{ job.last_duration_ms ?? 0 }}ms)
+                    <i class="fa-solid fa-circle-check mr-1"></i>success ({{ job.last_duration_ms ?? 0 }}ms)
                   </span>
                   <span
                     v-else-if="job.last_status === 'failed'"
-                    class="padi-badge-rose font-mono rounded-borders text-caption-10"
+                    class="tag is-danger is-light is-family-monospace rounded-borders text-caption-10"
                     :title="job.last_error || ''"
                   >
-                    <i class="fa-solid fa-triangle-exclamation q-mr-xs"></i>failed ({{ job.last_duration_ms ?? 0 }}ms)
+                    <i class="fa-solid fa-triangle-exclamation mr-1"></i>failed ({{ job.last_duration_ms ?? 0 }}ms)
                   </span>
-                  <span v-else class="padi-badge-slate font-mono rounded-borders text-caption-10">
+                  <span v-else class="tag is-light is-family-monospace rounded-borders text-caption-10">
                     Never run
                   </span>
                 </div>
-                <div class="font-mono text-padi-dim text-caption-10 q-mt-xs">
+                <div class="is-family-monospace has-text-grey text-caption-10 mt-1">
                   {{ job.last_run_at ? formatDateTime(job.last_run_at) : '--' }}
                 </div>
               </td>
-              <td class="text-right">
-                <div class="row items-center justify-end no-wrap q-gutter-x-xs">
+              <td class="has-text-right">
+                <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
                   <button
                     type="button"
-                    class="padi-btn-outline rounded-borders text-caption-11"
+                    class="button is-dark is-outlined is-small rounded-borders text-caption-11"
                     title="Trigger manual execution now"
                     :disabled="runningJobId === job.id"
                     @click="runJobNow(job)"
                   >
                     <i
-                      :class="runningJobId === job.id ? 'fa-solid fa-circle-notch fa-spin text-emerald' : 'fa-solid fa-play text-emerald'"
+                      :class="runningJobId === job.id ? 'fa-solid fa-circle-notch fa-spin text-emerald' : fa-play"
                     ></i>
                   </button>
                   <button
                     type="button"
-                    class="padi-btn-outline rounded-borders text-caption-11"
+                    class="button is-dark is-outlined is-small rounded-borders text-caption-11"
                     title="View execution log & output"
                     @click="openResultModal(job)"
                   >
-                    <i class="fa-solid fa-file-lines text-cyan"></i>
+                    <i class="fa-solid fa-file-lines has-text-info"></i>
                   </button>
                   <button
                     type="button"
-                    class="padi-btn-outline rounded-borders text-caption-11"
+                    class="button is-dark is-outlined is-small rounded-borders text-caption-11"
                     title="Edit task"
                     @click="openJobModal(job)"
                   >
-                    <i class="fa-solid fa-pen text-indigo"></i>
+                    <i class="fa-solid fa-pen has-text-link"></i>
                   </button>
                   <button
                     type="button"
-                    class="padi-btn-danger rounded-borders text-caption-11"
+                    class="button is-danger is-small rounded-borders text-caption-11"
                     title="Delete task"
                     @click="confirmDeleteJob(job)"
                   >
@@ -239,55 +239,55 @@
     </div>
 
     <!-- Add / Edit Scheduled Task Drawer -->
-    <q-dialog v-model="showJobModal" position="right" full-height>
-      <q-card class="padi-drawer-card column full-height no-wrap cron-drawer-card">
-        <div class="row items-center justify-between q-px-lg q-py-md padi-border-b padi-bg-surface shrink-0">
-          <div class="row items-center q-gutter-x-sm">
-            <div class="cron-icon-box row items-center justify-center padi-badge-emerald rounded-borders">
+    <b-modal v-model="showJobModal"   has-modal-card :can-cancel="['escape', 'outside']" class="padi-buefy-drawer">
+      <div class="padi-drawer-card is-flex is-flex-direction-column full-height is-flex-wrap-nowrap cron-drawer-card">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b padi-bg-surface is-flex-shrink-0">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <div class="cron-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
               <i class="fa-solid fa-clock text-caption-11"></i>
             </div>
             <div>
-              <div class="text-subtitle2 text-weight-bold text-padi-main">
+              <div class="is-size-6 has-text-weight-bold">
                 {{ form.id ? 'Edit Scheduled Task' : 'Add Scheduled Task' }}
               </div>
-              <div class="text-caption text-padi-muted text-caption-10">
+              <div class="is-size-7 has-text-grey-light text-caption-10">
                 Run database SQL queries or call external API webhooks automatically.
               </div>
             </div>
           </div>
-          <q-btn v-close-popup icon="fa-solid fa-xmark" flat round dense color="grey-5" />
+          <b-button outlined rounded size="is-small" type="is-dark" @click="showJobModal = false"><i class="fa-solid fa-xmark"></i></b-button>
         </div>
 
-        <q-card-section class="col scroll q-gutter-y-md q-pa-lg">
+        <section class="is-flex-grow-1 scroll is-gap-2 p-5">
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-              Task Name <span class="text-rose">*</span>
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">
+              Task Name <span class="has-text-danger">*</span>
             </label>
             <input
               v-model="form.name"
               placeholder="e.g. Daily Database Cleanup or Webhook Sync"
-              class="padi-input full-width rounded-borders"
+              class="input is-small is-fullwidth rounded-borders"
             />
           </div>
 
-          <div class="q-gutter-y-sm">
-            <div class="row items-center justify-between">
-              <label class="text-caption text-weight-bold text-padi-sec">
-                Schedule Builder &amp; Cron Expression <span class="text-rose">*</span>
+          <div class="is-gap-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between">
+              <label class="is-size-7 has-text-weight-bold">
+                Schedule Builder &amp; Cron Expression <span class="has-text-danger">*</span>
               </label>
-              <span class="font-mono text-emerald text-caption-11 text-weight-bold">
+              <span class="is-family-monospace has-text-primary text-caption-11 has-text-weight-bold">
                 {{ describeCronSchedule(form.schedule) }}
               </span>
             </div>
 
             <!-- Mode Selector -->
-            <div class="row items-center q-gutter-xs">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
               <button
                 v-for="m in scheduleModes"
                 :key="m.id"
                 type="button"
                 class="rounded-borders text-caption-10"
-                :class="scheduleMode === m.id ? 'padi-btn-emerald' : 'padi-btn-outline'"
+                :class="scheduleMode === m.id ? 'button is-primary is-small' : 'button is-dark is-outlined is-small'"
                 style="padding: 4px 9px"
                 @click="setScheduleMode(m.id)"
               >
@@ -296,24 +296,24 @@
             </div>
 
             <!-- Visual Builder Controls -->
-            <div v-if="scheduleMode !== 'custom'" class="q-pa-sm padi-bg-surface padi-border rounded-borders q-gutter-y-sm">
+            <div v-if="scheduleMode !== 'custom'" class="p-2 padi-bg-surface padi-border rounded-borders is-gap-1">
               <!-- Interval -->
-              <div v-if="scheduleMode === 'interval'" class="row q-col-gutter-sm items-center">
-                <div class="col-4">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Every</label>
+              <div v-if="scheduleMode === 'interval'" class="columns is-multiline is-variable is-2 is-align-items-center">
+                <div class="column is-4">
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Every</label>
                   <select
                     v-model.number="builder.intervalVal"
-                    class="padi-select full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @change="applyBuilderToSchedule"
                   >
                     <option v-for="v in intervalValueOptions" :key="v" :value="v">{{ v }}</option>
                   </select>
                 </div>
                 <div class="col-8">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Unit</label>
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Unit</label>
                   <select
                     v-model="builder.intervalUnit"
-                    class="padi-select full-width rounded-borders"
+                    class="input is-small is-fullwidth rounded-borders"
                     @change="onIntervalUnitChange"
                   >
                     <option value="m">Minutes</option>
@@ -323,40 +323,40 @@
               </div>
 
               <!-- Daily -->
-              <div v-else-if="scheduleMode === 'daily'" class="row q-col-gutter-sm items-center">
-                <div class="col-6">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Hour (0–23 UTC)</label>
+              <div v-else-if="scheduleMode === 'daily'" class="columns is-multiline is-variable is-2 is-align-items-center">
+                <div class="column is-6">
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Hour (0–23 UTC)</label>
                   <input
                     v-model.number="builder.hour"
                     type="number"
                     min="0"
                     max="23"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
-                <div class="col-6">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Minute (0–59)</label>
+                <div class="column is-6">
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Minute (0–59)</label>
                   <input
                     v-model.number="builder.minute"
                     type="number"
                     min="0"
                     max="59"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
               </div>
 
               <!-- Specific Days (Weekly) -->
-              <div v-else-if="scheduleMode === 'weekly'" class="q-gutter-y-sm">
+              <div v-else-if="scheduleMode === 'weekly'" class="is-gap-1">
                 <div>
-                  <div class="row items-center justify-between q-mb-xs">
-                    <span class="text-caption-10 text-padi-dim">Select Day(s)</span>
-                    <div class="row items-center q-gutter-x-xs">
+                  <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+                    <span class="text-caption-10 has-text-grey">Select Day(s)</span>
+                    <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                       <button
                         type="button"
-                        class="padi-btn-outline rounded-borders text-caption-9"
+                        class="button is-dark is-outlined is-small rounded-borders text-caption-9"
                         style="padding: 2px 6px"
                         @click="setWeekdaySet([1, 2, 3, 4, 5])"
                       >
@@ -364,7 +364,7 @@
                       </button>
                       <button
                         type="button"
-                        class="padi-btn-outline rounded-borders text-caption-9"
+                        class="button is-dark is-outlined is-small rounded-borders text-caption-9"
                         style="padding: 2px 6px"
                         @click="setWeekdaySet([0, 6])"
                       >
@@ -372,13 +372,13 @@
                       </button>
                     </div>
                   </div>
-                  <div class="row items-center q-gutter-xs">
+                  <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                     <button
                       v-for="d in weekdayOptions"
                       :key="d.val"
                       type="button"
-                      class="rounded-borders text-caption-10 font-mono"
-                      :class="builder.weekdays.includes(d.val) ? 'padi-btn-emerald' : 'padi-btn-outline'"
+                      class="rounded-borders text-caption-10 is-family-monospace"
+                      :class="builder.weekdays.includes(d.val) ? 'button is-primary is-small' : 'button is-dark is-outlined is-small'"
                       style="padding: 4px 8px"
                       @click="toggleWeekday(d.val)"
                     >
@@ -386,26 +386,26 @@
                     </button>
                   </div>
                 </div>
-                <div class="row q-col-gutter-sm">
-                  <div class="col-6">
-                    <label class="block text-caption-10 text-padi-dim q-mb-xs">Hour (0–23 UTC)</label>
+                <div class="columns is-multiline is-variable is-2">
+                  <div class="column is-6">
+                    <label class="is-block text-caption-10 has-text-grey mb-1">Hour (0–23 UTC)</label>
                     <input
                       v-model.number="builder.hour"
                       type="number"
                       min="0"
                       max="23"
-                      class="padi-input full-width font-mono rounded-borders"
+                      class="input is-small is-fullwidth is-family-monospace rounded-borders"
                       @input="applyBuilderToSchedule"
                     />
                   </div>
-                  <div class="col-6">
-                    <label class="block text-caption-10 text-padi-dim q-mb-xs">Minute (0–59)</label>
+                  <div class="column is-6">
+                    <label class="is-block text-caption-10 has-text-grey mb-1">Minute (0–59)</label>
                     <input
                       v-model.number="builder.minute"
                       type="number"
                       min="0"
                       max="59"
-                      class="padi-input full-width font-mono rounded-borders"
+                      class="input is-small is-fullwidth is-family-monospace rounded-borders"
                       @input="applyBuilderToSchedule"
                     />
                   </div>
@@ -413,90 +413,90 @@
               </div>
 
               <!-- Monthly -->
-              <div v-else-if="scheduleMode === 'monthly'" class="row q-col-gutter-sm">
-                <div class="col-4">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Day (1–31)</label>
+              <div v-else-if="scheduleMode === 'monthly'" class="columns is-multiline is-variable is-2">
+                <div class="column is-4">
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Day (1–31)</label>
                   <input
                     v-model.number="builder.day"
                     type="number"
                     min="1"
                     max="31"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
-                <div class="col-4">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Hour (0–23 UTC)</label>
+                <div class="column is-4">
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Hour (0–23 UTC)</label>
                   <input
                     v-model.number="builder.hour"
                     type="number"
                     min="0"
                     max="23"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
-                <div class="col-4">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Minute (0–59)</label>
+                <div class="column is-4">
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Minute (0–59)</label>
                   <input
                     v-model.number="builder.minute"
                     type="number"
                     min="0"
                     max="59"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
               </div>
 
               <!-- Yearly -->
-              <div v-else-if="scheduleMode === 'yearly'" class="row q-col-gutter-sm">
+              <div v-else-if="scheduleMode === 'yearly'" class="is-flex is-flex-wrap-wrap is-gap-1">
                 <div class="col-5">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Month</label>
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Month</label>
                   <select
                     v-model.number="builder.month"
-                    class="padi-select full-width rounded-borders"
+                    class="input is-small is-fullwidth rounded-borders"
                     @change="applyBuilderToSchedule"
                   >
                     <option v-for="mo in monthOptions" :key="mo.val" :value="mo.val">{{ mo.label }}</option>
                   </select>
                 </div>
                 <div class="col-3">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Day</label>
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Day</label>
                   <input
                     v-model.number="builder.day"
                     type="number"
                     min="1"
                     max="31"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
                 <div class="col-2">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Hr</label>
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Hr</label>
                   <input
                     v-model.number="builder.hour"
                     type="number"
                     min="0"
                     max="23"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
                 <div class="col-2">
-                  <label class="block text-caption-10 text-padi-dim q-mb-xs">Min</label>
+                  <label class="is-block text-caption-10 has-text-grey mb-1">Min</label>
                   <input
                     v-model.number="builder.minute"
                     type="number"
                     min="0"
                     max="59"
-                    class="padi-input full-width font-mono rounded-borders"
+                    class="input is-small is-fullwidth is-family-monospace rounded-borders"
                     @input="applyBuilderToSchedule"
                   />
                 </div>
               </div>
 
-              <div class="text-caption-10 text-padi-dim">
+              <div class="text-caption-10 has-text-grey">
                 All times are evaluated in UTC (WIB = UTC+7).
               </div>
             </div>
@@ -505,59 +505,59 @@
             <input
               v-model="form.schedule"
               placeholder="*/15 * * * * or @daily or @yearly"
-              class="padi-input full-width font-mono rounded-borders"
+              class="input is-small is-fullwidth is-family-monospace rounded-borders"
               @input="onManualScheduleInput"
             />
-            <div class="row items-center q-gutter-xs q-pt-xs">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 pt-1">
               <button
                 v-for="preset in schedulePresets"
                 :key="preset.expr"
                 type="button"
-                class="padi-btn-outline rounded-borders text-caption-10"
+                class="button is-dark is-outlined is-small rounded-borders text-caption-10"
                 style="padding: 3px 8px"
                 @click="applyPresetSchedule(preset.expr)"
               >
                 {{ preset.label }}
               </button>
             </div>
-            <div class="text-padi-dim text-caption-10">
-              Format: <code class="font-mono text-padi-sec">min hour day month weekday</code> (0=Sun) or macros like
-              <code class="font-mono text-padi-sec">@hourly</code>, <code class="font-mono text-padi-sec">@daily</code>,
-              <code class="font-mono text-padi-sec">@yearly</code>, <code class="font-mono text-padi-sec">@every 30m</code>.
+            <div class="has-text-grey text-caption-10">
+              Format: <code class="is-family-monospace">min hour day month weekday</code> (0=Sun) or macros like
+              <code class="is-family-monospace">@hourly</code>, <code class="is-family-monospace">@daily</code>,
+              <code class="is-family-monospace">@yearly</code>, <code class="is-family-monospace">@every 30m</code>.
             </div>
           </div>
 
           <!-- Task Type Toggle -->
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Task Type</label>
-            <div class="row q-col-gutter-sm">
-              <div class="col-4">
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">Task Type</label>
+            <div class="columns is-multiline is-variable is-2">
+              <div class="column is-4">
                 <button
                   type="button"
-                  class="full-width rounded-borders row items-center justify-center q-gutter-x-xs"
-                  :class="form.job_type === 'sql' ? 'padi-btn-emerald' : 'padi-btn-outline'"
+                  class="is-fullwidth rounded-borders is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-gap-1"
+                  :class="form.job_type === 'sql' ? 'button is-primary is-small' : 'button is-dark is-outlined is-small'"
                   @click="form.job_type = 'sql'"
                 >
                   <i class="fa-solid fa-database text-caption-11"></i>
                   <span>SQL</span>
                 </button>
               </div>
-              <div class="col-4">
+              <div class="column is-4">
                 <button
                   type="button"
-                  class="full-width rounded-borders row items-center justify-center q-gutter-x-xs"
-                  :class="form.job_type === 'http' ? 'padi-btn-cyan' : 'padi-btn-outline'"
+                  class="is-fullwidth rounded-borders is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-gap-1"
+                  :class="form.job_type === 'http' ? 'button is-info is-small' : 'button is-dark is-outlined is-small'"
                   @click="form.job_type = 'http'"
                 >
                   <i class="fa-solid fa-globe text-caption-11"></i>
                   <span>HTTP API</span>
                 </button>
               </div>
-              <div class="col-4">
+              <div class="column is-4">
                 <button
                   type="button"
-                  class="full-width rounded-borders row items-center justify-center q-gutter-x-xs"
-                  :class="form.job_type === 'function' ? 'padi-btn-amber' : 'padi-btn-outline'"
+                  class="is-fullwidth rounded-borders is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-gap-1"
+                  :class="form.job_type === 'function' ? 'button is-warning is-small' : 'button is-dark is-outlined is-small'"
                   @click="form.job_type = 'function'"
                 >
                   <i class="fa-solid fa-bolt text-caption-11"></i>
@@ -568,35 +568,35 @@
           </div>
 
           <!-- SQL Configuration Pane -->
-          <div v-if="form.job_type === 'sql'" class="q-pa-md padi-bg-surface padi-border rounded-borders q-gutter-y-xs">
-            <div class="row items-center justify-between">
-              <label class="text-caption text-weight-bold text-padi-sec">
-                SQL Statement(s) <span class="text-rose">*</span>
+          <div v-if="form.job_type === 'sql'" class="p-4 padi-bg-surface padi-border rounded-borders is-gap-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between">
+              <label class="is-size-7 has-text-weight-bold">
+                SQL Statement(s) <span class="has-text-danger">*</span>
               </label>
-              <span class="text-caption-10 text-padi-dim">Multi-statement separated by semicolon (;)</span>
+              <span class="text-caption-10 has-text-grey">Multi-statement separated by semicolon (;)</span>
             </div>
             <textarea
               v-model="form.sql_query"
               rows="5"
               placeholder="DELETE FROM logs WHERE created_at < datetime('now', '-30 days');&#10;VACUUM;"
-              class="padi-input full-width font-mono rounded-borders"
+              class="input is-small is-fullwidth is-family-monospace rounded-borders"
               style="resize: vertical"
             ></textarea>
-            <div class="text-caption-10 text-padi-dim">
+            <div class="text-caption-10 has-text-grey">
               Executed directly on the active database pool (SQLite / MySQL / Postgres).
             </div>
           </div>
 
           <!-- JS Function Configuration Pane -->
-          <div v-else-if="form.job_type === 'function'" class="q-pa-md padi-bg-surface padi-border rounded-borders q-gutter-y-sm">
+          <div v-else-if="form.job_type === 'function'" class="p-4 padi-bg-surface padi-border rounded-borders is-gap-1">
             <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-                Server-Side Function <span class="text-rose">*</span>
+              <label class="is-block is-size-7 has-text-weight-bold mb-1">
+                Server-Side Function <span class="has-text-danger">*</span>
               </label>
               <select
                 v-if="availableFunctions.length > 0"
                 v-model="form.function_name"
-                class="padi-select full-width font-mono rounded-borders q-mb-xs"
+                class="input is-small is-fullwidth is-family-monospace rounded-borders mb-1"
               >
                 <option value="" disabled>-- Select a function from padi_functions/ --</option>
                 <option v-for="fn in availableFunctions" :key="fn.name" :value="fn.name">
@@ -606,28 +606,28 @@
               <input
                 v-model="form.function_name"
                 placeholder="e.g. cleanup or reports/daily_summary"
-                class="padi-input full-width font-mono rounded-borders"
+                class="input is-small is-fullwidth is-family-monospace rounded-borders"
               />
             </div>
             <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+              <label class="is-block is-size-7 has-text-weight-bold mb-1">
                 JSON Payload (req.body, optional)
               </label>
               <textarea
                 v-model="form.function_payload"
                 rows="3"
                 placeholder='{ "source": "cron" }'
-                class="padi-input full-width font-mono rounded-borders"
+                class="input is-small is-fullwidth is-family-monospace rounded-borders"
               ></textarea>
             </div>
           </div>
 
           <!-- HTTP Configuration Pane -->
-          <div v-else class="q-pa-md padi-bg-surface padi-border rounded-borders q-gutter-y-sm">
-            <div class="row q-col-gutter-sm">
-              <div class="col-4">
-                <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">HTTP Method</label>
-                <select v-model="form.http_method" class="padi-select full-width font-mono rounded-borders">
+          <div v-else class="p-4 padi-bg-surface padi-border rounded-borders is-gap-1">
+            <div class="columns is-multiline is-variable is-2">
+              <div class="column is-4">
+                <label class="is-block is-size-7 has-text-weight-bold mb-1">HTTP Method</label>
+                <select v-model="form.http_method" class="input is-small is-fullwidth is-family-monospace rounded-borders">
                   <option value="GET">GET</option>
                   <option value="POST">POST</option>
                   <option value="PUT">PUT</option>
@@ -637,60 +637,60 @@
                 </select>
               </div>
               <div class="col-8">
-                <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-                  Endpoint URL <span class="text-rose">*</span>
+                <label class="is-block is-size-7 has-text-weight-bold mb-1">
+                  Endpoint URL <span class="has-text-danger">*</span>
                 </label>
                 <input
                   v-model="form.http_url"
                   placeholder="/api/health or https://api.site.com/hook"
-                  class="padi-input full-width font-mono rounded-borders"
+                  class="input is-small is-fullwidth is-family-monospace rounded-borders"
                 />
               </div>
             </div>
-            <div class="text-caption-10 text-padi-dim">
-              Relative paths starting with <code class="font-mono text-padi-sec">/api/...</code> automatically target this local PadiBase instance.
+            <div class="text-caption-10 has-text-grey">
+              Relative paths starting with <code class="is-family-monospace">/api/...</code> automatically target this local PadiBase instance.
             </div>
 
             <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+              <label class="is-block is-size-7 has-text-weight-bold mb-1">
                 Headers (JSON Object, optional)
               </label>
               <textarea
                 v-model="form.http_headers_raw"
                 rows="2"
                 placeholder='{ "Authorization": "Bearer token", "X-Key": "123" }'
-                class="padi-input full-width font-mono rounded-borders"
+                class="input is-small is-fullwidth is-family-monospace rounded-borders"
               ></textarea>
             </div>
 
             <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+              <label class="is-block is-size-7 has-text-weight-bold mb-1">
                 Request Body (for POST/PUT/PATCH, optional)
               </label>
               <textarea
                 v-model="form.http_body"
                 rows="3"
                 placeholder='{ "event": "cron_tick", "source": "padibase" }'
-                class="padi-input full-width font-mono rounded-borders"
+                class="input is-small is-fullwidth is-family-monospace rounded-borders"
               ></textarea>
             </div>
           </div>
 
-          <div class="row items-center q-gutter-x-sm">
-            <q-toggle v-model="form.enabled" color="emerald" dense />
-            <span class="text-caption text-padi-main cursor-pointer" @click="form.enabled = !form.enabled">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <b-switch v-model="form.enabled" type="is-primary" size="is-small"  />
+            <span class="is-size-7 is-clickable" @click="form.enabled = !form.enabled">
               Enable this task immediately
             </span>
           </div>
-        </q-card-section>
+        </section>
 
-        <div class="row items-center justify-end q-px-lg q-py-md padi-border-t padi-bg-surface shrink-0 q-gutter-x-sm">
-          <button v-close-popup type="button" class="padi-btn-outline rounded-borders">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-flex-end px-5 py-4 padi-border-t padi-bg-surface is-flex-shrink-0 is-gap-1">
+          <button  type="button" class="button is-dark is-outlined is-small rounded-borders">
             Cancel
           </button>
           <button
             type="button"
-            class="padi-btn-emerald rounded-borders"
+            class="button is-primary is-small rounded-borders"
             :disabled="savingJob"
             @click="saveJob"
           >
@@ -698,90 +698,84 @@
             <span>{{ savingJob ? 'Saving...' : 'Save Task' }}</span>
           </button>
         </div>
-      </q-card>
-    </q-dialog>
+      </div>
+    </b-modal>
 
     <!-- Execution Log Drawer -->
-    <q-dialog v-model="showResultModal" position="right" full-height>
-      <q-card class="padi-drawer-card column full-height no-wrap cron-result-drawer-card">
-        <div class="row items-center justify-between q-px-lg q-py-md padi-border-b padi-bg-surface shrink-0">
-          <div class="row items-center q-gutter-x-sm">
-            <div class="cron-icon-box row items-center justify-center padi-badge-emerald rounded-borders">
+    <b-modal v-model="showResultModal"   has-modal-card :can-cancel="['escape', 'outside']" class="padi-buefy-drawer">
+      <div class="padi-drawer-card is-flex is-flex-direction-column full-height is-flex-wrap-nowrap cron-result-drawer-card">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b padi-bg-surface is-flex-shrink-0">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <div class="cron-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
               <i class="fa-solid fa-terminal text-caption-11"></i>
             </div>
             <div>
-              <div class="text-caption-10 text-weight-bold text-uppercase text-emerald">Execution Log</div>
-              <div class="text-subtitle2 text-weight-bold text-padi-main font-mono">
+              <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-primary">Execution Log</div>
+              <div class="is-size-6 has-text-weight-bold is-family-monospace">
                 {{ selectedJob?.name || 'Task' }}
               </div>
             </div>
           </div>
-          <q-btn v-close-popup icon="fa-solid fa-xmark" flat round dense color="grey-5" />
+          <b-button outlined rounded size="is-small" type="is-dark" @click="showResultModal = false"><i class="fa-solid fa-xmark"></i></b-button>
         </div>
 
-        <q-card-section v-if="selectedJob" class="col scroll q-gutter-y-md q-pa-lg">
-          <div class="row q-col-gutter-sm q-pa-sm padi-bg-surface padi-border rounded-borders">
-            <div class="col-4">
-              <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Status</div>
+        <section v-if="selectedJob" class="is-flex-grow-1 scroll is-gap-2 p-5">
+          <div class="columns is-multiline is-variable is-2 p-2 padi-bg-surface padi-border rounded-borders">
+            <div class="column is-4">
+              <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Status</div>
               <div
-                class="font-mono text-weight-bold text-caption q-mt-xs"
-                :class="
-                  selectedJob.last_status === 'success'
-                    ? 'text-emerald'
-                    : selectedJob.last_status === 'failed'
-                      ? 'text-rose'
-                      : 'text-padi-dim'
-                "
+                class="is-family-monospace has-text-weight-bold is-size-7 mt-1"
+                :class="selectedJob.last_status === 'success' ? 'has-text-primary' : selectedJob.last_status === 'failed' ? 'has-text-danger' : 'has-text-grey'"
               >
                 {{ (selectedJob.last_status || 'Never executed').toUpperCase() }}
               </div>
             </div>
-            <div class="col-4">
-              <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Duration</div>
-              <div class="font-mono text-caption text-padi-main q-mt-xs">
+            <div class="column is-4">
+              <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Duration</div>
+              <div class="is-family-monospace is-size-7 mt-1">
                 {{ selectedJob.last_duration_ms != null ? `${selectedJob.last_duration_ms} ms` : '--' }}
               </div>
             </div>
-            <div class="col-4">
-              <div class="text-caption-10 text-weight-bold text-uppercase text-padi-dim">Executed At</div>
-              <div class="font-mono text-caption-11 text-padi-sec q-mt-xs">
+            <div class="column is-4">
+              <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Executed At</div>
+              <div class="is-family-monospace text-caption-11 mt-1">
                 {{ selectedJob.last_run_at ? formatDateTime(selectedJob.last_run_at) : '--' }}
               </div>
             </div>
           </div>
 
           <div>
-            <div class="text-caption text-weight-bold text-padi-sec q-mb-xs">Output / Result</div>
+            <div class="is-size-7 has-text-weight-bold mb-1">Output / Result</div>
             <pre
-              class="q-pa-md padi-bg-code padi-border text-emerald font-mono text-caption-11 rounded-borders overflow-auto"
+              class="p-4 padi-bg-code padi-border has-text-primary is-family-monospace text-caption-11 rounded-borders overflow-auto"
               style="max-height: 220px; white-space: pre-wrap; margin: 0"
             >{{ selectedJob.last_result || (selectedJob.last_status ? '(No textual output)' : 'Task has not executed yet.') }}</pre>
           </div>
 
           <div v-if="selectedJob.last_error">
-            <div class="text-caption text-weight-bold text-rose q-mb-xs">Error Details</div>
+            <div class="is-size-7 has-text-weight-bold has-text-danger mb-1">Error Details</div>
             <pre
-              class="q-pa-md padi-bg-code padi-border text-rose font-mono text-caption-11 rounded-borders overflow-auto"
+              class="p-4 padi-bg-code padi-border has-text-danger is-family-monospace text-caption-11 rounded-borders overflow-auto"
               style="max-height: 160px; white-space: pre-wrap; margin: 0"
             >{{ selectedJob.last_error }}</pre>
           </div>
-        </q-card-section>
+        </section>
 
-        <div class="row items-center justify-end q-px-lg q-py-md padi-border-t padi-bg-surface shrink-0">
-          <button v-close-popup type="button" class="padi-btn-outline rounded-borders">Close</button>
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-flex-end px-5 py-4 padi-border-t padi-bg-surface is-flex-shrink-0">
+          <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showResultModal = false">Close</button>
         </div>
-      </q-card>
-    </q-dialog>
+      </div>
+    </b-modal>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useQuasar } from 'quasar'
+import { useBuefyUi } from '@/utils/buefyUi'
 import { apiFetch } from '../../utils/api'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const jobs = ref([])
 const availableFunctions = ref([])
@@ -1158,7 +1152,7 @@ async function loadCronJobs() {
     const raw = Array.isArray(res) ? res : res?.items || []
     jobs.value = raw.map((item) => (item.job ? { ...item.job, next_run_at: item.next_run_at } : item))
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to load cron jobs' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to load cron jobs' })
   } finally {
     loadingJobs.value = false
   }
@@ -1211,11 +1205,11 @@ async function saveJob() {
   const jobType = form.value.job_type
 
   if (!name) {
-    $q.notify({ type: 'warning', message: 'Please enter a task name' })
+    ui.notify({ type: 'warning', message: 'Please enter a task name' })
     return
   }
   if (!schedule) {
-    $q.notify({ type: 'warning', message: 'Please enter a cron schedule expression' })
+    ui.notify({ type: 'warning', message: 'Please enter a cron schedule expression' })
     return
   }
 
@@ -1225,12 +1219,12 @@ async function saveJob() {
     try {
       const parsed = JSON.parse(rawHeaders)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        $q.notify({ type: 'warning', message: 'HTTP Headers must be a JSON object' })
+        ui.notify({ type: 'warning', message: 'HTTP Headers must be a JSON object' })
         return
       }
       httpHeaders = parsed
     } catch {
-      $q.notify({ type: 'warning', message: 'HTTP Headers must be valid JSON' })
+      ui.notify({ type: 'warning', message: 'HTTP Headers must be valid JSON' })
       return
     }
   }
@@ -1240,15 +1234,15 @@ async function saveJob() {
   const fnName = form.value.function_name.trim()
 
   if (jobType === 'sql' && !sqlQuery) {
-    $q.notify({ type: 'warning', message: 'Please provide at least one SQL statement' })
+    ui.notify({ type: 'warning', message: 'Please provide at least one SQL statement' })
     return
   }
   if (jobType === 'http' && !httpUrl) {
-    $q.notify({ type: 'warning', message: 'Please enter an endpoint URL for HTTP task' })
+    ui.notify({ type: 'warning', message: 'Please enter an endpoint URL for HTTP task' })
     return
   }
   if (jobType === 'function' && !fnName) {
-    $q.notify({ type: 'warning', message: 'Please select or enter a function name' })
+    ui.notify({ type: 'warning', message: 'Please select or enter a function name' })
     return
   }
 
@@ -1280,10 +1274,10 @@ async function saveJob() {
       })
     }
     showJobModal.value = false
-    $q.notify({ type: 'positive', message: `Cron task "${name}" saved successfully!` })
+    ui.notify({ type: 'positive', message: `Cron task "${name}" saved successfully!` })
     await loadCronJobs()
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to save task' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to save task' })
   } finally {
     savingJob.value = false
   }
@@ -1295,10 +1289,10 @@ async function toggleEnabled(job, enabled) {
       method: 'PATCH',
       body: { enabled },
     })
-    $q.notify({ type: 'positive', message: `Task ${enabled ? 'enabled' : 'disabled'}` })
+    ui.notify({ type: 'positive', message: `Task ${enabled ? 'enabled' : 'disabled'}` })
     await loadCronJobs()
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to toggle task status' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to toggle task status' })
     await loadCronJobs()
   }
 }
@@ -1310,9 +1304,9 @@ async function runJobNow(job) {
       method: 'POST',
     })
     const dur = res?.duration_ms ?? 0
-    $q.notify({ type: 'positive', message: `Cron job executed successfully in ${dur}ms!` })
+    ui.notify({ type: 'positive', message: `Cron job executed successfully in ${dur}ms!` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Cron job execution failed' })
+    ui.notify({ type: 'negative', message: e.message || 'Cron job execution failed' })
   } finally {
     runningJobId.value = ''
     await loadCronJobs()
@@ -1325,7 +1319,7 @@ function openResultModal(job) {
 }
 
 function confirmDeleteJob(job) {
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: 'Delete Scheduled Task',
@@ -1343,17 +1337,17 @@ async function deleteJob(job) {
     await apiFetch(`/api/cron/jobs/${encodeURIComponent(job.id)}`, {
       method: 'DELETE',
     })
-    $q.notify({ type: 'positive', message: `Task "${job.name}" deleted successfully` })
+    ui.notify({ type: 'positive', message: `Task "${job.name}" deleted successfully` })
     await loadCronJobs()
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to delete task' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to delete task' })
   }
 }
 
 defineExpose({ loadCronJobs })
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .cron-drawer-card {
   width: 580px;
   max-width: 95vw;
@@ -1384,7 +1378,7 @@ defineExpose({ loadCronJobs })
   width: 8px;
   height: 8px;
   border-radius: 9999px;
-  background-color: #10b981;
+  background-color: var(--bulma-primary);
   display: inline-block;
   box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
 }

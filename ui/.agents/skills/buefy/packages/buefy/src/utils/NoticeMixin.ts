@@ -1,0 +1,229 @@
+import { defineComponent } from 'vue'
+import type { PropType } from 'vue'
+import config, { NOTICE_POSITIONS } from './config'
+import type { NoticePosition } from './config'
+import { removeElement } from './helpers'
+
+// the notice shown in each element, so a queued notice can close the ones it
+// replaces (#4404). Kept on `document` under a global symbol, so the separate
+// copies of this mixin in per-component bundles share it.
+type NoticeRegistry = WeakMap<Element, { displace: () => void }>
+const REGISTRY_KEY = Symbol.for('buefy.notices')
+function getNotices(): NoticeRegistry {
+    const holder = document as Document & { [REGISTRY_KEY]?: NoticeRegistry }
+    return (holder[REGISTRY_KEY] ??= new WeakMap())
+}
+
+export default defineComponent({
+    props: {
+        type: {
+            type: String,
+            default: 'is-dark',
+        },
+        message: [String, Array] as PropType<string | string[]>,
+        duration: Number,
+        queue: {
+            type: Boolean,
+            default: undefined,
+        },
+        indefinite: {
+            type: Boolean,
+            default: false,
+        },
+        pauseOnHover: {
+            type: Boolean,
+            default: false,
+        },
+        position: {
+            type: String as PropType<NoticePosition>,
+            default: 'is-top',
+            validator(value: unknown): value is NoticePosition {
+                return NOTICE_POSITIONS.indexOf(value as NoticePosition) > -1
+            },
+        },
+        container: String,
+    },
+    emits: {
+        click: () => true,
+        close: () => true,
+    },
+    data() {
+        return {
+            isActive: false,
+            isPaused: false,
+            parentTop: null as Element | null,
+            parentBottom: null as Element | null,
+            newContainer: this.container || config.defaultContainerElement,
+            timer: undefined as ReturnType<typeof setTimeout> | undefined,
+            // host container should override `newDuration`
+            newDuration: this.duration || 0,
+        }
+    },
+    computed: {
+        correctParent() {
+            switch (this.position) {
+                case 'is-top-right':
+                case 'is-top':
+                case 'is-top-left':
+                    return this.parentTop!
+
+                case 'is-bottom-right':
+                case 'is-bottom':
+                case 'is-bottom-left':
+                    return this.parentBottom!
+                default: {
+                    const exhaustiveCheck: never = this.position
+                    throw new RangeError(`invalid position: ${exhaustiveCheck}`)
+                }
+            }
+        },
+        transition() {
+            switch (this.position) {
+                case 'is-top-right':
+                case 'is-top':
+                case 'is-top-left':
+                    return {
+                        enter: 'fadeInDown',
+                        leave: 'fadeOut',
+                    }
+                case 'is-bottom-right':
+                case 'is-bottom':
+                case 'is-bottom-left':
+                    return {
+                        enter: 'fadeInUp',
+                        leave: 'fadeOut',
+                    }
+                default: {
+                    const exhaustiveCheck: never = this.position
+                    throw new RangeError(`invalid position: ${exhaustiveCheck}`)
+                }
+            }
+        },
+    },
+    methods: {
+        pause() {
+            if (this.pauseOnHover && !this.indefinite) {
+                this.isPaused = true
+                // pause only this notice's own progress (NotificationNotice wraps a
+                // BNotification); Toast and Snackbar have no progress interval (#4399)
+                const notification = this.$refs.notification as
+                    { stopDurationProgress?: () => void } | undefined
+                notification?.stopDurationProgress?.()
+            }
+        },
+        removePause() {
+            if (this.pauseOnHover && !this.indefinite) {
+                this.isPaused = false
+                this.close()
+            }
+        },
+        shouldQueue() {
+            const queue = this.queue !== undefined ? this.queue : config.defaultNoticeQueue
+
+            if (!queue) return false
+
+            return this.parentTop!.childElementCount > 0 || this.parentBottom!.childElementCount > 0
+        },
+        click() {
+            this.$emit('click')
+        },
+        close() {
+            if (!this.isPaused) {
+                clearTimeout(this.timer)
+                this.isActive = false
+                this.$emit('close')
+
+                // Timeout for the animation complete before destroying
+                setTimeout(() => {
+                    removeElement(this.$el)
+                    this.removeEmptyContainers()
+                }, 150)
+            }
+        },
+
+        /*
+         * Replaced by a queued notice: leave the page at once, and close even if
+         * indefinite or paused, so `close` is emitted and a programmatic notice
+         * is unmounted (#4404).
+         */
+        displace() {
+            removeElement(this.$el)
+            if (!this.isActive) return // already closing
+            this.isPaused = false
+            this.close()
+        },
+
+        /*
+         * Remove the notice containers once neither holds a notice (#4404).
+         */
+        removeEmptyContainers() {
+            const top = this.parentTop
+            const bottom = this.parentBottom
+            if (!top || !bottom) return
+            if (top.childElementCount > 0 || bottom.childElementCount > 0) return
+            removeElement(top)
+            removeElement(bottom)
+        },
+
+        timeoutCallback() {
+            return this.close()
+        },
+
+        showNotice() {
+            const displaced = this.shouldQueue() ? Array.from(this.correctParent.children) : []
+            this.correctParent.insertAdjacentElement('afterbegin', this.$el)
+            getNotices().set(this.$el, this)
+            this.isActive = true
+
+            if (!this.indefinite) {
+                this.timer = setTimeout(() => this.timeoutCallback(), this.newDuration)
+            }
+
+            // displace only after this notice is shown: a displaced notice's
+            // `onClose` may open another queued notice, which must find and
+            // displace this one
+            for (const el of displaced) {
+                const notice = getNotices().get(el)
+                if (notice) notice.displace()
+                else removeElement(el)
+            }
+        },
+
+        setupContainer() {
+            this.parentTop = document.querySelector(
+                (this.newContainer ? this.newContainer : 'body') + '>.notices.is-top',
+            )
+            this.parentBottom = document.querySelector(
+                (this.newContainer ? this.newContainer : 'body') + '>.notices.is-bottom',
+            )
+
+            if (this.parentTop && this.parentBottom) return
+
+            if (!this.parentTop) {
+                this.parentTop = document.createElement('div')
+                this.parentTop.className = 'notices is-top'
+            }
+
+            if (!this.parentBottom) {
+                this.parentBottom = document.createElement('div')
+                this.parentBottom.className = 'notices is-bottom'
+            }
+
+            const container = document.querySelector(this.newContainer!) || document.body
+
+            container.appendChild(this.parentTop)
+            container.appendChild(this.parentBottom)
+
+            if (this.newContainer) {
+                this.parentTop.classList.add('has-custom-container')
+                this.parentBottom.classList.add('has-custom-container')
+            }
+        },
+    },
+    beforeMount() {
+        this.setupContainer()
+    },
+    mounted() {
+        this.showNotice()
+    },
+})

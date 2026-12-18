@@ -1,45 +1,45 @@
 <template>
-  <q-dialog :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)">
-    <q-card class="modal-w-440 padi-modal-card rounded-borders">
-      <div class="row items-center justify-between q-px-lg q-py-md padi-border-b">
-        <div class="row items-center q-gutter-x-sm">
-          <div class="modal-icon-32 row items-center justify-center padi-badge-emerald rounded-borders">
-            <i class="fa-solid fa-box-archive text-caption"></i>
+  <b-modal :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)" has-modal-card :can-cancel="['escape', 'outside']" >
+    <div class="modal-w-440 padi-modal-card rounded-borders">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+          <div class="modal-icon-32 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
+            <i class="fa-solid fa-box-archive is-size-7"></i>
           </div>
-          <div class="text-subtitle2 text-weight-bolder text-padi-main">Create New Storage Bucket</div>
+          <div class="is-size-6 has-text-weight-bold">Create New Storage Bucket</div>
         </div>
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
+        <b-button outlined rounded size="is-small" type="is-dark" @click="emit('update:modelValue', false)"><i class="fa-solid fa-xmark"></i></b-button>
       </div>
 
-      <q-card-section class="q-gutter-y-sm">
-        <div class="text-caption text-padi-muted">
+      <section class="is-gap-1">
+        <div class="is-size-7 has-text-grey-light">
           Create a storage bucket to group media files (e.g.
-          <code class="text-emerald">avatar</code>, <code class="text-emerald">banners</code>,
-          <code class="text-emerald">documents</code>).
+          <code class="has-text-primary">avatar</code>, <code class="has-text-primary">banners</code>,
+          <code class="has-text-primary">documents</code>).
         </div>
         <div>
-          <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Bucket Name:</label>
+          <label class="is-block is-size-7 has-text-weight-bold mb-1">Bucket Name:</label>
           <input
             v-model="newBucketNameInput"
             type="text"
             placeholder="e.g. avatar"
-            class="padi-input full-width font-mono rounded-borders"
+            class="input is-small is-fullwidth is-family-monospace rounded-borders"
             @keyup.enter="submitCreateBucket"
           />
         </div>
-      </q-card-section>
+      </section>
 
-      <div class="row justify-end q-gutter-x-sm q-px-lg q-py-sm padi-border-t padi-bg-base">
-        <button type="button" class="padi-btn-outline rounded-borders" @click="emit('update:modelValue', false)">Cancel</button>
-        <button type="button" class="padi-btn-emerald rounded-borders" @click="submitCreateBucket">Create Bucket</button>
+      <div class="is-flex is-flex-justify-content-flex-end is-gap-1 px-5 py-2 padi-border-t padi-bg-base">
+        <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="emit('update:modelValue', false)">Cancel</button>
+        <button type="button" class="button is-primary is-small rounded-borders" @click="submitCreateBucket">Create Bucket</button>
       </div>
-    </q-card>
-  </q-dialog>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue'
-import { useQuasar } from 'quasar'
+import { useBuefyUi } from '@/utils/buefyUi'
 import { useStorageStore } from '../../stores/storage'
 
 const props = defineProps({
@@ -49,7 +49,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const storage = useStorageStore()
-const $q = useQuasar()
+const ui = useBuefyUi()
 const newBucketNameInput = ref('')
 
 watch(
@@ -69,14 +69,14 @@ async function submitCreateBucket() {
     await storage.createBucket(clean)
     storage.selectedBucket = clean
     emit('update:modelValue', false)
-    $q.notify({ type: 'positive', message: `Bucket "${clean}" created successfully!` })
+    ui.notify({ type: 'positive', message: `Bucket "${clean}" created successfully!` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   }
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .modal-w-440 {
   width: 440px;
   max-width: 94vw;

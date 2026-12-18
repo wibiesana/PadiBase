@@ -1,36 +1,36 @@
 <template>
-  <main class="col min-width-0 column no-wrap overflow-hidden padi-bg-sub">
+  <main class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped padi-bg-sub">
     <!-- ================= TOP HEADER BAR ================= -->
-    <header class="fn-header row items-center justify-between no-wrap q-px-md q-py-sm padi-border-b padi-bg-surface shrink-0 q-gutter-x-sm">
-      <div class="col min-width-0 row items-center no-wrap q-gutter-x-sm">
-        <div class="fn-header-icon row items-center justify-center padi-badge-amber rounded-borders shrink-0">
+    <header class="fn-header is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-wrap px-4 py-2 padi-border-b padi-bg-surface is-flex-shrink-0 is-gap-2">
+      <div class="is-flex-grow-1 min-width-0 is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+        <div class="fn-header-icon is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-warning is-light rounded-borders is-flex-shrink-0">
           <i class="fa-solid fa-bolt text-body2"></i>
         </div>
         <div class="min-width-0">
-          <div class="row items-center no-wrap q-gutter-x-xs">
-            <span class="text-subtitle2 text-weight-bolder text-padi-main ellipsis">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+            <span class="is-size-6 has-text-weight-bold ellipsis">
               {{ isEditing ? `${activeName}.js` : 'Create JS Function' }}
             </span>
-            <span class="padi-badge-amber font-mono text-weight-bold text-caption-10 rounded-borders shrink-0">
+            <span class="tag is-warning is-light is-family-monospace has-text-weight-bold text-caption-10 rounded-borders is-flex-shrink-0">
               JS RUNTIME
             </span>
             <span
               v-if="isEditing && isDirty"
-              class="padi-badge-rose font-mono text-weight-bold text-caption-10 rounded-borders shrink-0"
+              class="tag is-danger is-light is-family-monospace has-text-weight-bold text-caption-10 rounded-borders is-flex-shrink-0"
             >
               unsaved
             </span>
           </div>
-          <div class="text-caption-11 text-padi-muted ellipsis">
-            Server-side JS &amp; API routes in <code class="font-mono text-amber">padi_functions/</code> (hot-reload).
+          <div class="text-caption-11 has-text-grey-light ellipsis">
+            Server-side JS &amp; API routes in <code class="is-family-monospace has-text-warning">padi_functions/</code> (hot-reload).
           </div>
         </div>
       </div>
 
-      <div class="row items-center no-wrap q-gutter-x-xs shrink-0">
+      <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-1 min-width-0">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders"
+          class="button is-dark is-outlined is-small rounded-borders"
           title="Copy AI Prompt with schema, roles, runtime rules & current code"
           @click="copyAiPrompt"
         >
@@ -39,17 +39,17 @@
         </button>
         <button
           type="button"
-          class="padi-btn-outline rounded-borders"
+          class="button is-dark is-outlined is-small rounded-borders"
           title="Regenerate padibase.d.ts & AGENTS.md"
           @click="emit('sync-types')"
         >
-          <i class="fa-solid fa-wand-magic-sparkles text-cyan text-caption-11"></i>
+          <i class="fa-solid fa-wand-magic-sparkles has-text-info text-caption-11"></i>
           <span>Sync .d.ts</span>
         </button>
         <button
           v-if="isEditing"
           type="button"
-          class="padi-btn-danger rounded-borders"
+          class="button is-danger is-small rounded-borders"
           title="Delete function"
           @click="confirmDeleteFunction"
         >
@@ -58,7 +58,7 @@
         </button>
         <button
           type="button"
-          class="padi-btn-emerald rounded-borders"
+          class="button is-warning is-small rounded-borders"
           :disabled="savingCode"
           @click="handlePrimarySave"
         >
@@ -71,194 +71,194 @@
     </header>
 
     <!-- ================= SCROLLABLE WORKSPACE ================= -->
-    <div class="col overflow-auto q-pa-lg q-pb-xl">
-      <div class="column no-wrap full-width min-width-0 q-gutter-y-lg">
+    <div class="is-flex-grow-1 overflow-auto p-5 pb-6">
+      <div class="is-flex is-flex-direction-column is-flex-wrap-nowrap is-fullwidth min-width-0 is-gap-3">
 
       <!-- Card 1: Function Path, Config & Rule Builder -->
-      <div class="q-pa-lg padi-bg-card padi-border rounded-borders q-gutter-y-md">
-        <div class="row q-col-gutter-md">
-          <div class="col-12 col-lg-5 min-width-0">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-              Function Name / Path <span class="text-rose">*</span>
+      <div class="box padi-bg-card padi-border mb-0 p-5">
+        <div class="padi-fn-name-grid mb-4">
+          <div class="min-width-0">
+            <label class="label is-small mb-1">
+              Function Name / Path <span class="has-text-danger">*</span>
             </label>
-            <div class="row items-center no-wrap q-gutter-x-xs">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
               <input
                 v-model="nameInput"
                 placeholder="e.g. checkout or reports/dashboard"
-                class="padi-input col min-width-0 font-mono rounded-borders"
+                class="input is-small is-flex-grow-1 min-width-0 is-family-monospace"
                 @keydown.enter.prevent="isEditing && isNameChanged ? renameCurrentFunction() : null"
               />
               <button
                 v-if="isNameChanged"
                 type="button"
-                class="padi-btn-outline rounded-borders shrink-0"
+                class="button is-warning is-light is-small is-flex-shrink-0"
                 :disabled="renamingFunction || savingCode"
                 title="Rename function file & endpoint"
                 @click="renameCurrentFunction()"
               >
-                <i class="fa-solid fa-pen text-amber text-caption-11"></i>
+                <i class="fa-solid fa-pen text-caption-11"></i>
                 <span>{{ renamingFunction ? 'Renaming...' : 'Rename' }}</span>
               </button>
             </div>
           </div>
-          <div class="col-12 col-lg-7 min-width-0">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+          <div class="min-width-0">
+            <label class="label is-small mb-1">
               File Path
             </label>
-            <div class="padi-input full-width font-mono rounded-borders text-padi-muted ellipsis">
+            <div class="input is-small is-fullwidth is-family-monospace padi-bg-code has-text-grey ellipsis">
               padi_functions/{{ effectiveName || 'your_function' }}.js
             </div>
           </div>
         </div>
 
         <!-- Config Row: Access Rule (RBAC) + Methods & Timeout -->
-        <div class="row q-col-gutter-lg padi-border-t q-pt-md">
+        <div class="padi-fn-config-grid padi-border-t pt-4 mt-1">
           <!-- Left Column: Access Rule (RBAC) matching SQL Endpoint -->
-          <div class="col-12 col-lg-7 min-width-0 q-gutter-y-xs">
-            <div class="row items-center justify-between">
-              <span class="text-caption text-weight-bold text-padi-main row items-center q-gutter-x-xs">
-                <i class="fa-solid fa-shield-halved text-indigo"></i>
+          <div class="min-width-0">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2 mb-3">
+              <span class="is-size-7 has-text-weight-bold is-flex is-align-items-center is-gap-1">
+                <i class="fa-solid fa-shield-halved has-text-link"></i>
                 <span>API Access Rule (RBAC)</span>
               </span>
-              <div class="row items-center q-gutter-xs">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                 <!-- 1. Public: Emerald Green -->
                 <button
                   type="button"
-                  class="padi-badge-emerald cursor-pointer rounded-borders q-px-sm q-py-xs text-caption row items-center no-wrap q-gutter-x-xs"
-                  :class="{ 'badge-active-emerald': fnConfig.rule === 'public' }"
+                  class="button is-small is-success"
+                  :class="{ 'is-light': !isPublicRuleExpression(fnConfig.rule) }"
                   title="Allow unauthenticated public access"
-                  @click="setFnRule('public')"
+                  @click="setFnRule(RULE_PUBLIC)"
                 >
-                  <i class="fa-solid fa-lock-open text-caption"></i>
+                  <i class="fa-solid fa-lock-open is-size-7"></i>
                   <span>Public</span>
-                  <i v-if="fnConfig.rule === 'public'" class="fa-solid fa-check text-caption text-weight-bolder"></i>
+                  <i v-if="isPublicRuleExpression(fnConfig.rule)" class="fa-solid fa-check is-size-7"></i>
                 </button>
 
                 <!-- 2. Require Auth: Cyan -->
                 <button
                   type="button"
-                  class="padi-badge-cyan cursor-pointer rounded-borders q-px-sm q-py-xs text-caption row items-center no-wrap q-gutter-x-xs"
-                  :class="{ 'badge-active-cyan': isAuthRuleActive }"
+                  class="button is-small is-info"
+                  :class="{ 'is-light': !isAuthRuleActive }"
                   title="Require valid logged-in user session"
-                  @click="setFnRule('@request.auth.id != &quot;&quot;')"
+                  @click="setFnRule(RULE_REQUIRE_AUTH)"
                 >
-                  <i class="fa-solid fa-user-check text-caption"></i>
+                  <i class="fa-solid fa-user-check is-size-7"></i>
                   <span>Require Auth</span>
-                  <i v-if="isAuthRuleActive" class="fa-solid fa-check text-caption text-weight-bolder"></i>
+                  <i v-if="isAuthRuleActive" class="fa-solid fa-check is-size-7"></i>
                 </button>
 
                 <!-- 3. Owner: Indigo -->
                 <button
                   type="button"
-                  class="padi-badge-indigo cursor-pointer rounded-borders q-px-sm q-py-xs text-caption row items-center no-wrap q-gutter-x-xs"
-                  :class="{ 'badge-active-indigo': fnConfig.rule === 'user_id = @request.auth.id' }"
-                  title="Restrict access to the record owner"
-                  @click="setFnRule('user_id = @request.auth.id')"
+                  class="button is-small is-link"
+                  :class="{ 'is-light': !isOwnerRuleActive }"
+                  :title="`Restrict access to the record owner (${getOwnerRuleExpression()})`"
+                  @click="setFnRule(getOwnerRuleExpression())"
                 >
-                  <i class="fa-solid fa-user-shield text-caption"></i>
+                  <i class="fa-solid fa-user-shield is-size-7"></i>
                   <span>Owner</span>
-                  <i v-if="fnConfig.rule === 'user_id = @request.auth.id'" class="fa-solid fa-check text-caption text-weight-bolder"></i>
+                  <i v-if="isOwnerRuleActive" class="fa-solid fa-check is-size-7"></i>
                 </button>
 
                 <!-- 4. Roles Dropdown: Amber -->
                 <button
                   type="button"
-                  class="padi-badge-amber cursor-pointer row items-center no-wrap q-gutter-x-xs rounded-borders q-px-sm q-py-xs text-caption"
-                  :class="{ 'badge-active-amber': fnConfig.rule && fnConfig.rule.includes('@request.auth.role') }"
+                  class="button is-small is-warning"
+                  :class="{ 'is-light': !(fnConfig.rule && fnConfig.rule.includes('@request.auth.role')) }"
                   title="Filter or require specific roles"
                 >
-                  <i class="fa-solid fa-crown text-caption"></i>
+                  <i class="fa-solid fa-crown is-size-7"></i>
                   <span>Roles ▾</span>
 
-                  <q-menu
+                  <div
                     anchor="bottom left"
                     self="top left"
                     :offset="[0, 6]"
-                    class="padi-bg-sub padi-border shadow-2xl roles-menu-popup"
+                    class="padi-inline-menu padi-bg-sub padi-border shadow-2xl roles-menu-popup"
                   >
-                    <div class="q-pa-sm roles-dropdown-box">
+                    <div class="p-2 roles-dropdown-box">
                       <!-- Search Roles Input -->
-                      <div class="padi-search-wrap q-mb-xs">
-                        <i class="fa-solid fa-magnifying-glass search-icon text-amber"></i>
+                      <div class="padi-search-wrap mb-1">
+                        <i class="fa-solid fa-magnifying-glass search-icon has-text-warning"></i>
                         <input
                           v-model="roleSearchQuery"
                           type="text"
                           placeholder="Filter roles..."
-                          class="padi-input full-width font-mono rounded-borders text-caption"
+                          class="input is-small is-fullwidth is-family-monospace rounded-borders is-size-7"
                         />
                         <i
                           v-if="roleSearchQuery"
-                          class="fa-solid fa-xmark cursor-pointer text-padi-muted hover:text-white search-clear-icon"
+                          class="fa-solid fa-xmark is-clickable has-text-grey-light search-clear-icon"
                           @click="roleSearchQuery = ''"
                         ></i>
                       </div>
 
-                      <div class="row items-center justify-between q-px-xs q-pb-xs text-weight-bolder text-uppercase padi-border-b text-caption">
-                        <div class="row items-center q-gutter-x-xs text-amber">
-                          <i class="fa-solid fa-crown text-caption"></i>
+                      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-1 pb-1 has-text-weight-bold is-uppercase padi-border-b is-size-7">
+                        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 has-text-warning">
+                          <i class="fa-solid fa-crown is-size-7"></i>
                           <span>Authorized Roles</span>
                         </div>
-                        <span class="text-padi-dim font-mono">Select</span>
+                        <span class="has-text-grey is-family-monospace">Select</span>
                       </div>
 
-                      <div class="q-py-xs q-gutter-y-xs scroll-list-box">
+                      <div class="py-1 is-gap-1 scroll-list-box">
                         <div
                           v-for="roleName in filteredAvailableRoles"
                           :key="roleName"
-                          class="row items-center justify-between q-px-sm q-py-xs cursor-pointer transition rounded-borders text-caption"
+                          class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-2 py-1 is-clickable transition rounded-borders is-size-7"
                           :class="isRoleActive(roleName) ? 'role-chip-active' : 'role-chip-inactive'"
                           @click="applyRoleToFunction(roleName)"
                         >
-                          <div class="row items-center q-gutter-x-xs">
+                          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                             <i
-                              class="fa-solid fa-shield-halved text-caption"
-                              :class="isRoleActive(roleName) ? 'text-amber' : 'text-padi-muted'"
+                              class="fa-solid fa-shield-halved is-size-7"
+                              :class="isRoleActive(roleName) ? 'has-text-warning' : 'has-text-grey-light'"
                             ></i>
                             <span
-                              class="font-mono"
-                              :class="isRoleActive(roleName) ? 'text-amber text-weight-bold' : 'text-padi-main'"
+                              class="is-family-monospace"
+                              :class="isRoleActive(roleName) ? 'text-amber has-text-weight-bold' : ''"
                             >
                               {{ roleName }}
                             </span>
                           </div>
                           <i
                             v-if="isRoleActive(roleName)"
-                            class="fa-solid fa-check text-amber text-weight-bold text-caption"
+                            class="fa-solid fa-check has-text-warning has-text-weight-bold is-size-7"
                           ></i>
                         </div>
                       </div>
 
                       <!-- Add Custom Role to Rule Input -->
-                      <div class="q-pt-xs padi-border-t row items-center q-gutter-x-xs">
+                      <div class="pt-1 padi-border-t is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                         <input
                           v-model="customRoleInput"
                           type="text"
                           placeholder="Custom role..."
-                          class="padi-input col font-mono rounded-borders q-px-sm q-py-xs text-caption"
+                          class="input is-small is-flex-grow-1 is-family-monospace rounded-borders px-2 py-1 is-size-7"
                           @keyup.enter="addCustomRole"
                         />
                         <button
                           type="button"
-                          class="padi-badge-amber cursor-pointer rounded-borders q-px-sm q-py-xs text-caption"
+                          class="tag is-warning is-light is-clickable rounded-borders px-2 py-1 is-size-7"
                           @click="addCustomRole"
                         >
                           Add
                         </button>
                       </div>
                     </div>
-                  </q-menu>
+                  </div>
                 </button>
               </div>
             </div>
 
-            <div class="row items-center justify-between q-pt-sm q-pb-xs">
-              <span class="text-padi-muted font-mono text-caption-11 row items-center q-gutter-x-xs">
-                <i class="fa-solid fa-code text-caption-10 text-padi-dim"></i>
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2">
+              <span class="has-text-grey is-family-monospace text-caption-11 is-flex is-align-items-center is-gap-1">
+                <i class="fa-solid fa-code text-caption-10"></i>
                 <span>Rule Expression</span>
               </span>
               <button
                 type="button"
-                class="padi-btn-rule-builder cursor-pointer row items-center no-wrap q-gutter-x-xs rounded-borders"
+                class="button is-small is-link is-light"
                 title="Open Visual Rule Builder"
                 @click="showRuleBuilder = true"
               >
@@ -271,28 +271,29 @@
             <input
               v-model="fnConfig.rule"
               placeholder='e.g. public, @request.auth.id != "", or @request.auth.role = "admin"'
-              class="padi-input full-width font-mono rounded-borders q-px-md q-py-sm"
+              class="input is-small is-fullwidth is-family-monospace mb-2"
               @change="syncConfigToCode"
             />
-            <div class="text-padi-dim text-caption">
+            <div class="has-text-grey is-size-7">
               Evaluated on every request before handler execution. Use <code>public</code> to allow unauthenticated access.
             </div>
           </div>
 
           <!-- Right Column: Allowed HTTP Methods & Timeout -->
-          <div class="col-12 col-lg-5 min-width-0 q-gutter-y-sm">
-            <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+          <div class="min-width-0">
+            <div class="field mb-3">
+              <label class="label is-small mb-1">
                 Allowed HTTP Methods
               </label>
-              <div class="row items-center q-gutter-xs">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                 <button
                   v-for="m in httpMethodOptions"
                   :key="m"
                   type="button"
-                  class="rounded-borders font-mono text-caption-10"
-                  :class="fnConfig.methods.includes(m) ? 'padi-btn-emerald' : 'padi-btn-outline'"
-                  style="padding: 4px 10px"
+                  class="button is-small is-family-monospace"
+                  :class="fnConfig.methods.includes(m)
+                    ? (m === 'GET' ? 'is-success' : m === 'POST' ? 'is-info' : m === 'PUT' ? 'is-warning' : m === 'PATCH' ? 'is-link' : 'is-danger')
+                    : 'is-light'"
                   @click="toggleConfigMethod(m)"
                 >
                   {{ m }}
@@ -300,8 +301,8 @@
               </div>
             </div>
 
-            <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+            <div class="field mb-3">
+              <label class="label is-small mb-1">
                 Timeout (ms)
               </label>
               <input
@@ -310,34 +311,32 @@
                 min="100"
                 max="60000"
                 step="500"
-                class="padi-input full-width font-mono rounded-borders"
+                class="input is-small is-fullwidth is-family-monospace"
                 @change="syncConfigToCode"
               />
             </div>
 
-            <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-                Route Override <span class="text-padi-dim text-weight-regular">(optional)</span>
+            <div class="field mb-3">
+              <label class="label is-small mb-1">
+                Route Override <span class="has-text-grey has-text-weight-normal">(optional)</span>
               </label>
               <input
                 v-model="fnConfig.route"
-                placeholder="e.g. /api/orders/:id or /api/collections/orders/records"
-                class="padi-input full-width font-mono rounded-borders"
+                placeholder="e.g. /api/orders/:id or /api/orders"
+                class="input is-small is-fullwidth is-family-monospace"
                 @change="syncConfigToCode"
               />
-              <div class="row items-center q-gutter-xs q-mt-xs">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 mt-2">
                 <button
                   type="button"
-                  class="padi-btn-outline rounded-borders text-caption-10"
-                  style="padding: 1px 6px"
-                  @click="setQuickRoute(`/api/collections/${collectionsStore.collections[0]?.name || 'orders'}/records`)"
+                  class="button is-info is-light is-small"
+                  @click="setQuickRoute(`/api/${collectionsStore.collections[0]?.name || 'orders'}`)"
                 >
-                  Override Collection
+                  Override Table
                 </button>
                 <button
                   type="button"
-                  class="padi-btn-outline rounded-borders text-caption-10"
-                  style="padding: 1px 6px"
+                  class="button is-link is-light is-small"
                   @click="setQuickRoute(`/api/${collectionsStore.collections[0]?.name || 'orders'}/:id`)"
                 >
                   Custom /:id
@@ -345,8 +344,7 @@
                 <button
                   v-if="fnConfig.route"
                   type="button"
-                  class="padi-btn-outline rounded-borders text-caption-10 text-rose"
-                  style="padding: 1px 6px"
+                  class="button is-danger is-light is-small"
                   @click="setQuickRoute('')"
                 >
                   Clear
@@ -354,14 +352,14 @@
               </div>
             </div>
 
-            <div>
-              <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-                Description <span class="text-padi-dim text-weight-regular">(optional)</span>
+            <div class="field mb-0">
+              <label class="label is-small mb-1">
+                Description <span class="has-text-grey has-text-weight-normal">(optional)</span>
               </label>
               <input
                 v-model="fnConfig.description"
                 placeholder="Short summary for Dashboard & OpenAPI/Postman"
-                class="padi-input full-width rounded-borders"
+                class="input is-small is-fullwidth"
                 @change="syncConfigToCode"
               />
             </div>
@@ -369,26 +367,26 @@
         </div>
 
         <!-- Starter Templates (shown when creating new function) -->
-        <div v-if="!isEditing" class="padi-border-t q-pt-md">
-          <div class="text-caption text-weight-bold text-padi-sec q-mb-sm">
+        <div v-if="!isEditing" class="padi-border-t pt-4 mt-4">
+          <div class="is-size-7 has-text-weight-bold mb-2">
             Starter Templates
           </div>
-          <div class="row q-col-gutter-sm">
+          <div class="padi-fn-tpl-grid">
             <div
               v-for="tpl in starterTemplates"
               :key="tpl.id"
-              class="col-12 col-sm-6 col-md-4"
+              class="min-width-0"
             >
               <div
-                class="q-pa-sm padi-bg-surface padi-border rounded-borders cursor-pointer full-height"
+                class="p-2 padi-bg-surface padi-border rounded-borders is-clickable full-height"
                 :class="{ 'tpl-card-active': selectedTemplate === tpl.id }"
                 @click="applyTemplate(tpl)"
               >
-                <div class="text-caption text-weight-bold text-padi-main row items-center no-wrap q-gutter-x-xs">
-                  <i class="fa-solid fa-bolt text-amber text-caption-10"></i>
+                <div class="is-size-7 has-text-weight-bold is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                  <i class="fa-solid fa-bolt has-text-warning text-caption-10"></i>
                   <span class="ellipsis">{{ tpl.title }}</span>
                 </div>
-                <div class="text-caption-10 text-padi-dim q-mt-xs">{{ tpl.desc }}</div>
+                <div class="text-caption-10 has-text-grey mt-1">{{ tpl.desc }}</div>
               </div>
             </div>
           </div>
@@ -396,25 +394,25 @@
       </div>
 
       <!-- Card 2: JavaScript Handler Code + Inline Query Builder -->
-      <div class="q-pa-lg padi-bg-card padi-border rounded-borders q-gutter-y-sm">
-        <div class="row items-center justify-between q-pb-xs q-gutter-sm">
-          <div class="row items-center q-gutter-xs">
-            <span class="text-subtitle2 text-weight-bolder text-padi-main">JavaScript Handler</span>
-            <span class="font-mono text-caption-11 text-padi-dim">
+      <div class="box padi-bg-card padi-border mb-0 p-5">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-3 is-gap-2">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <span class="is-size-6 has-text-weight-bold">JavaScript Handler</span>
+            <span class="is-family-monospace text-caption-11 has-text-grey">
               padi_functions/{{ effectiveName || 'your_function' }}.js
             </span>
           </div>
-          <div class="row items-center q-gutter-x-xs">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
             <button
               type="button"
-              class="btn-visual-sql-builder cursor-pointer row items-center no-wrap q-gutter-x-xs rounded-borders text-caption-11"
+              class="btn-visual-sql-builder is-clickable is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 rounded-borders text-caption-11"
               title="Open Visual SQL & Active Record Builder"
               @click="router.push('/sqlbuilder')"
             >
               <i class="fa-solid fa-wand-magic-sparkles text-caption-10"></i>
               <span>Visual SQL Builder</span>
             </button>
-            <span class="padi-badge-emerald font-mono rounded-borders text-caption-10">
+            <span class="tag is-primary is-light is-family-monospace rounded-borders text-caption-10">
               Hot-Reload &bull; In-Memory Pool
             </span>
           </div>
@@ -425,7 +423,7 @@
           v-model="code"
           rows="16"
           spellcheck="false"
-          class="full-width padi-bg-code padi-border text-padi-main font-mono fn-code-editor rounded-borders q-pa-md"
+          class="is-fullwidth padi-bg-code padi-border is-family-monospace fn-code-editor rounded-borders p-4"
           @input="onCodeManualInput"
           @keydown.ctrl.s.prevent="handlePrimarySave"
           @keydown.tab.prevent="handleTabKey"
@@ -445,24 +443,26 @@
       />
 
       <!-- Card 3: Live Test Runner -->
-      <div v-if="isEditing" class="q-pa-lg padi-bg-card padi-border rounded-borders q-gutter-y-md">
-        <div class="row items-center justify-between q-pb-sm padi-border-b q-gutter-sm">
-          <div class="row items-center q-gutter-xs">
-            <i class="fa-solid fa-flask text-cyan"></i>
-            <span class="text-subtitle2 text-weight-bolder text-padi-main">Live Test Runner</span>
-            <span class="font-mono text-caption-11 text-padi-dim">{{ fnConfig.route || `/api/fn/${activeName}` }}</span>
+      <div v-if="isEditing" class="box padi-bg-card padi-border mb-0 p-5">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-3 mb-3 padi-border-b is-gap-2">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <i class="fa-solid fa-flask has-text-info"></i>
+            <span class="is-size-6 has-text-weight-bold">Live Test Runner</span>
+            <span class="is-family-monospace text-caption-11 has-text-grey">{{ fnConfig.route || `/api/fn/${activeName}` }}</span>
           </div>
-          <div class="row items-center q-gutter-xs">
-            <select v-model="testForm.method" class="padi-select font-mono rounded-borders" style="width: 110px">
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-              <option value="PUT">PUT</option>
-              <option value="PATCH">PATCH</option>
-              <option value="DELETE">DELETE</option>
-            </select>
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-2">
+            <div class="select is-small">
+              <select v-model="testForm.method" class="is-family-monospace">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+              </select>
+            </div>
             <button
               type="button"
-              class="padi-btn-emerald rounded-borders"
+              class="button is-primary is-small rounded-borders"
               :disabled="runningTest"
               @click="runTest"
             >
@@ -472,100 +472,101 @@
           </div>
         </div>
 
-        <div v-if="routeParamNames.length > 0" class="q-mb-sm">
-          <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-            Path Params (<code class="font-mono text-amber">req.params</code>)
+        <div v-if="routeParamNames.length > 0" class="mb-2">
+          <label class="is-block is-size-7 has-text-weight-bold mb-1">
+            Path Params (<code class="is-family-monospace has-text-warning">req.params</code>)
           </label>
-          <div class="row q-col-gutter-sm">
-            <div v-for="p in routeParamNames" :key="p" class="col-12 col-sm-4">
-              <div class="row items-center no-wrap q-gutter-x-xs">
-                <span class="font-mono text-caption-11 text-amber">:{{ p }}</span>
+          <div class="padi-fn-tpl-grid">
+            <div v-for="p in routeParamNames" :key="p" class="min-width-0">
+              <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                <span class="is-family-monospace text-caption-11 has-text-warning">:{{ p }}</span>
                 <input
                   v-model="testForm.pathParams[p]"
                   :placeholder="`Value for ${p}`"
-                  class="padi-input col font-mono rounded-borders text-caption-11"
+                  class="input is-small is-flex-grow-1 is-family-monospace rounded-borders text-caption-11"
                 />
               </div>
             </div>
           </div>
         </div>
 
-        <div class="row q-col-gutter-md">
-          <div class="col-12 col-md-6">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+        <div class="padi-test-runner-grid mb-3">
+          <div class="min-width-0">
+            <label class="label is-small mb-1">
               Query Params (JSON)
             </label>
             <textarea
               v-model="testForm.queryRaw"
               rows="4"
               placeholder='{ "page": "1" }'
-              class="padi-input full-width font-mono rounded-borders text-caption-11"
+              class="textarea is-small is-family-monospace text-caption-11"
             ></textarea>
           </div>
-          <div class="col-12 col-md-6">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+          <div class="min-width-0">
+            <label class="label is-small mb-1">
               Request Body (JSON)
             </label>
             <textarea
               v-model="testForm.bodyRaw"
               rows="4"
               placeholder='{ "items": [{ "product_id": 1, "qty": 2 }] }'
-              class="padi-input full-width font-mono rounded-borders text-caption-11"
+              class="textarea is-small is-family-monospace text-caption-11"
             ></textarea>
           </div>
         </div>
 
-        <div v-if="testResult" class="q-gutter-y-sm padi-border-t q-pt-md">
-          <div class="row items-center justify-between">
-            <span class="text-caption text-weight-bold text-uppercase text-padi-sec">Response</span>
-            <div class="row items-center q-gutter-x-xs">
+        <div v-if="testResult" class="is-gap-1 padi-border-t pt-4">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between">
+            <span class="is-size-7 has-text-weight-bold is-uppercase">Response</span>
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
               <span
-                class="font-mono rounded-borders text-caption-10"
-                :class="testResult.status < 400 ? 'padi-badge-emerald' : 'padi-badge-rose'"
+                class="is-family-monospace rounded-borders text-caption-10"
+                :class="testResult.status < 400 ? 'tag is-primary is-light' : 'tag is-danger is-light'"
               >
                 HTTP {{ testResult.status }}
               </span>
-              <span class="font-mono text-padi-dim text-caption-10">{{ testResult.duration_ms }}ms</span>
+              <span class="is-family-monospace has-text-grey text-caption-10">{{ testResult.duration_ms }}ms</span>
               <button
                 type="button"
-                class="padi-btn-outline rounded-borders text-caption-10"
+                class="button is-dark is-outlined is-small rounded-borders text-caption-10"
                 style="padding: 2px 7px"
                 title="Copy response JSON"
                 @click="copyResponse"
               >
-                <i class="fa-regular fa-copy text-emerald q-mr-xs"></i>
+                <i class="fa-regular fa-copy has-text-primary mr-1"></i>
                 <span>Copy</span>
               </button>
             </div>
           </div>
           <pre
-            class="q-pa-md padi-bg-code padi-border text-emerald font-mono text-caption-11 rounded-borders overflow-auto"
+            class="p-4 padi-bg-code padi-border has-text-primary is-family-monospace text-caption-11 rounded-borders overflow-auto"
             style="max-height: 240px; white-space: pre-wrap; margin: 0"
           >{{ formatJson(testResult.body) }}</pre>
 
           <div v-if="testResult.logs && testResult.logs.length > 0">
-            <div class="text-caption text-weight-bold text-uppercase text-amber q-mt-xs q-mb-xs">
+            <div class="is-size-7 has-text-weight-bold is-uppercase has-text-warning mt-1 mb-1">
               Console Logs (ctx.log)
             </div>
             <pre
-              class="q-pa-md padi-bg-code padi-border text-amber font-mono text-caption-11 rounded-borders overflow-auto"
+              class="p-4 padi-bg-code padi-border has-text-warning is-family-monospace text-caption-11 rounded-borders overflow-auto"
               style="max-height: 150px; white-space: pre-wrap; margin: 0"
             >{{ testResult.logs.join('\n') }}</pre>
           </div>
         </div>
 
-        <div v-if="testError" class="q-pa-md padi-bg-code padi-border text-rose font-mono text-caption-11 rounded-borders">
+        <div v-if="testError" class="p-4 padi-bg-code padi-border has-text-danger is-family-monospace text-caption-11 rounded-borders">
           {{ testError }}
         </div>
       </div>
     </div>
     </div>
 
-    <RuleBuilderModal
+    <VisualRuleBuilderModal
       v-model="showRuleBuilder"
-      :is-override="false"
+      mode="function"
       :target-table="collectionsStore.collections[0]?.name || ''"
       :auth-rule="fnConfig.rule"
+      :available-roles="availableRoles"
       @apply="onRuleApplied"
     />
   </main>
@@ -574,14 +575,25 @@
 <script setup>
 import { ref, computed, watch, onMounted, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
-import { useQuasar, copyToClipboard } from 'quasar'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { apiFetch } from '../../utils/api'
 import { buildSampleParamValue } from '../../utils/sampleParams'
-import { useCollectionsStore } from '../../stores/collections'
+import { useCollectionsStore } from '../../stores/table'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import ApiExampleCard from './_apiExampleCard.vue'
+import {
+  RULE_PUBLIC,
+  RULE_REQUIRE_AUTH,
+  getOwnerRuleExpression,
+  isPublicRuleExpression,
+  isRequireAuthExpression,
+  isOwnerRuleExpression,
+  isRoleInRuleExpression,
+  toggleRoleInRuleExpression,
+  normalizeRoleName,
+} from '../../utils/accessRulePresets'
 
-const RuleBuilderModal = defineAsyncComponent(() => import('./_ruleBuilder.vue'))
+const VisualRuleBuilderModal = defineAsyncComponent(() => import('../../components/VisualRuleBuilderModal.vue'))
 
 const props = defineProps({
   functionName: { type: String, default: '' },
@@ -590,7 +602,7 @@ const props = defineProps({
 const emit = defineEmits(['saved', 'deleted', 'created', 'renamed', 'sync-types'])
 
 const router = useRouter()
-const $q = useQuasar()
+const ui = useBuefyUi()
 const collectionsStore = useCollectionsStore()
 
 const httpMethodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
@@ -656,7 +668,7 @@ export default function handler(req, ctx) {
   {
     id: 'route_override',
     title: 'Route Override (:id)',
-    desc: 'Expose at a custom route or override a built-in collection route with req.params',
+    desc: 'Expose at a custom route or override a built-in table route with req.params',
     code: `export const config = {
   methods: ["GET"],
   rule: '@request.auth.id != ""',
@@ -1102,10 +1114,8 @@ const filteredAvailableRoles = computed(() => {
   return availableRoles.value.filter((r) => r.toLowerCase().includes(q))
 })
 
-const isAuthRuleActive = computed(() => {
-  const r = (fnConfig.value.rule || '').trim()
-  return r === '@request.auth.id != ""' || r === "@request.auth.id != ''"
-})
+const isAuthRuleActive = computed(() => isRequireAuthExpression(fnConfig.value.rule))
+const isOwnerRuleActive = computed(() => isOwnerRuleExpression(fnConfig.value.rule))
 
 function setFnRule(expr) {
   fnConfig.value.rule = expr
@@ -1113,18 +1123,11 @@ function setFnRule(expr) {
 }
 
 function isRoleActive(roleName) {
-  const current = fnConfig.value.rule || ''
-  return current.includes(`'${roleName}'`) || current.includes(`"${roleName}"`) || current === roleName
+  return isRoleInRuleExpression(fnConfig.value.rule, roleName)
 }
 
 function applyRoleToFunction(roleName) {
-  const roleExpr = `@request.auth.role = '${roleName}'`
-  const cur = (fnConfig.value.rule || '').trim()
-  if (!cur || cur === 'public') {
-    fnConfig.value.rule = roleExpr
-  } else if (!cur.includes(roleName)) {
-    fnConfig.value.rule = `(${cur}) || ${roleExpr}`
-  }
+  fnConfig.value.rule = toggleRoleInRuleExpression(fnConfig.value.rule, roleName)
   syncConfigToCode()
 }
 
@@ -1140,7 +1143,7 @@ async function fetchRoles() {
 }
 
 async function addCustomRole() {
-  const val = (customRoleInput.value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_')
+  const val = normalizeRoleName(customRoleInput.value)
   if (!val) return
   if (!availableRoles.value.includes(val)) {
     availableRoles.value.push(val)
@@ -1268,7 +1271,7 @@ async function loadFunction(name) {
     }
     syncTestFormFromCode({ reset: true })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to read function' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to read function' })
   }
 }
 
@@ -1292,7 +1295,7 @@ async function renameCurrentFunction({ notify = true } = {}) {
   if (!activeName.value) return false
   const nextName = nameInput.value.trim()
   if (!nextName) {
-    $q.notify({ type: 'warning', message: 'Function name cannot be empty' })
+    ui.notify({ type: 'warning', message: 'Function name cannot be empty' })
     nameInput.value = activeName.value
     return false
   }
@@ -1308,12 +1311,12 @@ async function renameCurrentFunction({ notify = true } = {}) {
     activeName.value = updatedName
     nameInput.value = updatedName
     if (notify) {
-      $q.notify({ type: 'positive', message: `Renamed to padi_functions/${updatedName}.js` })
+      ui.notify({ type: 'positive', message: `Renamed to padi_functions/${updatedName}.js` })
     }
     emit('renamed', updatedName)
     return true
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to rename function' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to rename function' })
     return false
   } finally {
     renamingFunction.value = false
@@ -1334,10 +1337,10 @@ async function saveCurrentFunction() {
       body: { code: code.value },
     })
     savedCode.value = code.value
-    $q.notify({ type: 'positive', message: `Saved padi_functions/${activeName.value}.js` })
+    ui.notify({ type: 'positive', message: `Saved padi_functions/${activeName.value}.js` })
     emit('saved')
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to save function' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to save function' })
   } finally {
     savingCode.value = false
   }
@@ -1346,7 +1349,7 @@ async function saveCurrentFunction() {
 async function createNewFunction() {
   const cleanName = nameInput.value.trim()
   if (!cleanName) {
-    $q.notify({ type: 'warning', message: 'Please enter a function name' })
+    ui.notify({ type: 'warning', message: 'Please enter a function name' })
     return
   }
   savingCode.value = true
@@ -1359,10 +1362,10 @@ async function createNewFunction() {
     activeName.value = createdName
     nameInput.value = createdName
     savedCode.value = code.value
-    $q.notify({ type: 'positive', message: `Created padi_functions/${createdName}.js` })
+    ui.notify({ type: 'positive', message: `Created padi_functions/${createdName}.js` })
     emit('created', createdName)
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to create function' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to create function' })
   } finally {
     savingCode.value = false
   }
@@ -1371,7 +1374,7 @@ async function createNewFunction() {
 function confirmDeleteFunction() {
   if (!activeName.value) return
   const target = activeName.value
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: 'Delete Server-Side Function',
@@ -1387,11 +1390,11 @@ function confirmDeleteFunction() {
 async function deleteCurrentFunction(name) {
   try {
     await apiFetch(`/api/functions/${encodeFnPath(name)}`, { method: 'DELETE' })
-    $q.notify({ type: 'positive', message: `Deleted ${name}.js` })
+    ui.notify({ type: 'positive', message: `Deleted ${name}.js` })
     startNew()
     emit('deleted')
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to delete function' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to delete function' })
   }
 }
 
@@ -1408,7 +1411,7 @@ async function runTest() {
       query = JSON.parse(testForm.value.queryRaw)
     }
   } catch {
-    $q.notify({ type: 'warning', message: 'Query Params must be valid JSON' })
+    ui.notify({ type: 'warning', message: 'Query Params must be valid JSON' })
     return
   }
 
@@ -1417,7 +1420,7 @@ async function runTest() {
       body = JSON.parse(testForm.value.bodyRaw)
     }
   } catch {
-    $q.notify({ type: 'warning', message: 'Request Body must be valid JSON' })
+    ui.notify({ type: 'warning', message: 'Request Body must be valid JSON' })
     return
   }
 
@@ -1489,14 +1492,14 @@ function copyAiPrompt() {
   ].join('\n')
 
   copyToClipboard(prompt)
-    .then(() => $q.notify({ type: 'positive', message: 'AI Prompt copied! Paste into ChatGPT, Claude, or your IDE.' }))
+    .then(() => ui.notify({ type: 'positive', message: 'AI Prompt copied! Paste into ChatGPT, Claude, or your IDE.' }))
     .catch(() => {})
 }
 
 function copyResponse() {
   if (!testResult.value) return
   copyToClipboard(formatJson(testResult.value.body))
-    .then(() => $q.notify({ type: 'positive', message: 'Response copied to clipboard!' }))
+    .then(() => ui.notify({ type: 'positive', message: 'Response copied to clipboard!' }))
     .catch(() => {})
 }
 
@@ -1511,18 +1514,20 @@ function formatJson(val) {
 defineExpose({ startNew, startNewWithDraft })
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .fn-header-icon {
   width: 34px;
   height: 34px;
 }
 
 .tpl-card-active {
-  border-color: #10b981 !important;
-  background-color: rgba(16, 185, 129, 0.08) !important;
+  border-color: var(--bulma-primary) !important;
+  background-color: rgba(245, 158, 11, 0.1) !important;
 }
 
 .fn-code-editor {
+  color: var(--bulma-text);
+  caret-color: var(--bulma-primary);
   resize: vertical;
   outline: none;
   font-size: 12.5px;
@@ -1542,8 +1547,9 @@ defineExpose({ startNew, startNewWithDraft })
 .roles-menu-popup {
   border-radius: 12px;
   min-width: 230px;
-  border: 1px solid #1e293b;
-  background: #0b1120;
+  border: 1px solid var(--bulma-border);
+  background: var(--bulma-scheme-main);
+  box-shadow: 0 10px 25px rgba(10, 10, 10, 0.12);
 }
 
 .roles-dropdown-box {
@@ -1556,13 +1562,15 @@ defineExpose({ startNew, startNewWithDraft })
 }
 
 .role-chip-active {
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: hsla(var(--bulma-warning-h), var(--bulma-warning-s), var(--bulma-warning-l), 0.15);
+  border: 1px solid hsla(var(--bulma-warning-h), var(--bulma-warning-s), var(--bulma-warning-l), 0.4);
+  color: #fcd34d;
 }
 
 .role-chip-inactive {
-  background: rgba(30, 41, 59, 0.3);
+  background: var(--bulma-scheme-main-ter);
   border: 1px solid transparent;
+  color: var(--bulma-text);
 }
 
 .search-clear-icon {
@@ -1574,7 +1582,7 @@ defineExpose({ startNew, startNewWithDraft })
 }
 
 .btn-visual-sql-builder {
-  background: linear-gradient(135deg, #06b6d4 0%, #6366f1 100%);
+  background: linear-gradient(135deg, var(--bulma-info) 0%, var(--bulma-link) 100%);
   color: #ffffff;
   font-weight: 700;
   padding: 5px 12px;
@@ -1586,6 +1594,52 @@ defineExpose({ startNew, startNewWithDraft })
     filter: brightness(1.1);
     transform: translateY(-1px);
     box-shadow: 0 4px 16px rgba(99, 102, 241, 0.45);
+  }
+}
+
+.padi-test-runner-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media screen and (max-width: 768px) {
+  .padi-test-runner-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.padi-fn-name-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 12px;
+}
+
+.padi-fn-config-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 16px;
+}
+
+.padi-fn-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media screen and (max-width: 1023px) {
+  .padi-fn-name-grid,
+  .padi-fn-config-grid {
+    grid-template-columns: 1fr;
+  }
+  .padi-fn-tpl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media screen and (max-width: 640px) {
+  .padi-fn-tpl-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

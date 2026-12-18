@@ -1,139 +1,135 @@
 <template>
-  <q-dialog
+  <b-modal
     :model-value="modelValue"
-    position="right"
-    full-height
+    
+    
     @update:model-value="emit('update:modelValue', $event)"
-  >
-    <q-card class="padi-drawer-card column full-height no-wrap padi-dialog-structure">
-      <div class="row items-center justify-between q-px-lg q-py-md padi-border-b padi-bg-surface shrink-0">
-        <div class="row items-center q-gutter-x-sm">
-          <div class="padi-icon-box-34 padi-badge-emerald">
+   has-modal-card :can-cancel="['escape', 'outside']" class="padi-buefy-drawer">
+    <div class="padi-drawer-card is-flex is-flex-direction-column full-height is-flex-wrap-nowrap padi-dialog-structure">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b padi-bg-surface is-flex-shrink-0">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+          <div class="padi-icon-box-34 tag is-primary is-light">
             <i class="fa-solid fa-table-columns text-body2"></i>
           </div>
           <div>
-            <div class="text-subtitle2 text-weight-bolder text-padi-main">
-              {{ isNewTable ? 'Create New Table / Collection' : `Table Structure: ${schemaForm.name}` }}
+            <div class="is-size-6 has-text-weight-bold">
+              {{ isNewTable ? 'Create New Table' : `Table Structure: ${schemaForm.name}` }}
             </div>
-            <div class="text-caption text-padi-muted text-caption-11">
+            <div class="is-size-7 has-text-grey-light text-caption-11">
               Configure columns, types, and API access rules
             </div>
           </div>
         </div>
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
+        <b-button outlined rounded size="is-small" type="is-dark" @click="emit('update:modelValue', false)"><i class="fa-solid fa-xmark"></i></b-button>
       </div>
 
-      <q-card-section class="col scroll q-gutter-y-md q-pa-lg">
-        <div class="row q-col-gutter-md q-row-gutter-sm">
-          <div class="col-12 col-sm-5">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Table Name</label>
+      <section class="is-flex-grow-1 scroll is-gap-2 p-5">
+        <div class="padi-header-fields-grid mb-4">
+          <div class="min-width-0">
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">Table Name</label>
             <input
               v-model="schemaForm.name"
               type="text"
               :disabled="!isNewTable"
               placeholder="e.g. products, orders"
-              class="padi-input full-width font-mono"
+              class="input is-small is-fullwidth is-family-monospace"
             />
           </div>
-          <div class="col-12 col-sm-3">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Table Type</label>
-            <select v-model="schemaForm.collection_type" class="padi-select full-width font-mono">
+          <div class="min-width-0">
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">Table Type</label>
+            <select v-model="schemaForm.collection_type" class="input is-small is-fullwidth is-family-monospace">
               <option value="base">base</option>
               <option value="auth">auth</option>
             </select>
           </div>
-          <div class="col-12 col-sm-4">
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Description (Optional)</label>
+          <div class="min-width-0">
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">Description (Optional)</label>
             <input
               v-model="schemaForm.description"
               type="text"
               placeholder="e.g. Chapter likes and reactions"
-              class="padi-input full-width"
+              class="input is-small is-fullwidth"
             />
           </div>
         </div>
 
         <!-- System Managed Fields Card -->
-        <div class="padi-sys-fields-card">
-          <div class="row items-center justify-between q-mb-xs">
-            <div class="row items-center q-gutter-x-xs">
-              <i class="fa-solid fa-server text-emerald text-caption-11"></i>
-              <span class="text-caption text-weight-bolder text-uppercase text-padi-main">
+        <div class="padi-sys-fields-card mb-4">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+              <i class="fa-solid fa-server has-text-primary text-caption-11"></i>
+              <span class="is-size-7 has-text-weight-bold is-uppercase">
                 System Fields
               </span>
             </div>
-            <div class="row items-center q-gutter-x-xs text-padi-dim text-caption text-caption-10">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 has-text-grey is-size-7 text-caption-10">
               <i class="fa-solid fa-lock text-caption-9"></i>
               <span>Managed automatically by PadiBase</span>
             </div>
           </div>
-          <div class="text-padi-muted text-caption q-mb-sm text-caption-11">
+          <div class="has-text-grey-light is-size-7 mb-2 text-caption-11">
             Primary key and audit fields are automatically generated and maintained. You do not need to add them manually.
           </div>
-          <div class="row items-center q-gutter-xs flex-wrap font-mono">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 flex-wrap is-family-monospace">
             <div class="padi-sys-field-item">
-              <i class="fa-solid fa-key text-amber text-caption-10"></i>
-              <span class="text-weight-bold text-padi-main">id</span>
-              <span class="text-padi-dim text-caption-10">(PK)</span>
+              <i class="fa-solid fa-key has-text-warning text-caption-10"></i>
+              <span class="has-text-weight-bold">id</span>
+              <span class="has-text-grey text-caption-10">(PK)</span>
             </div>
             <div class="padi-sys-field-item">
-              <i class="fa-regular fa-clock text-emerald text-caption-10"></i>
-              <span class="text-weight-bold text-padi-main">created_at</span>
+              <i class="fa-regular fa-clock has-text-primary text-caption-10"></i>
+              <span class="has-text-weight-bold">created_at</span>
             </div>
             <div class="padi-sys-field-item">
-              <i class="fa-regular fa-clock text-emerald text-caption-10"></i>
-              <span class="text-weight-bold text-padi-main">updated_at</span>
+              <i class="fa-regular fa-clock has-text-primary text-caption-10"></i>
+              <span class="has-text-weight-bold">updated_at</span>
             </div>
             <div class="padi-sys-field-item">
-              <i class="fa-regular fa-user text-cyan text-caption-10"></i>
-              <span class="text-weight-bold text-padi-main">created_by</span>
+              <i class="fa-regular fa-user has-text-info text-caption-10"></i>
+              <span class="has-text-weight-bold">created_by</span>
             </div>
             <div class="padi-sys-field-item">
-              <i class="fa-regular fa-user text-cyan text-caption-10"></i>
-              <span class="text-weight-bold text-padi-main">updated_by</span>
+              <i class="fa-regular fa-user has-text-info text-caption-10"></i>
+              <span class="has-text-weight-bold">updated_by</span>
             </div>
           </div>
         </div>
 
         <!-- Columns List -->
-        <div class="padi-bg-card padi-border q-pa-md padi-card-rounded">
-          <div class="row items-center justify-between q-mb-md">
+        <div class="padi-bg-card padi-border p-4 padi-card-rounded">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-4">
             <div>
-              <span class="text-caption text-weight-bolder text-uppercase text-padi-sec block">
+              <span class="is-size-7 has-text-weight-bold is-uppercase is-block">
                 Schema Columns
               </span>
-              <span class="text-caption text-padi-dim text-caption-11">
+              <span class="is-size-7 has-text-grey text-caption-11">
                 Configure field names, data types, and foreign key relations
               </span>
             </div>
-            <span class="padi-badge-slate font-mono text-caption-10">
+            <span class="tag is-light is-family-monospace text-caption-10">
               {{ schemaForm.schema.length }} column{{ schemaForm.schema.length !== 1 ? 's' : '' }}
             </span>
           </div>
 
-          <div v-if="schemaForm.schema.length === 0" class="padi-empty-columns q-mb-md">
-            <i class="fa-solid fa-layer-group q-mr-xs text-padi-dim"></i>
+          <div v-if="schemaForm.schema.length === 0" class="padi-empty-columns mb-4">
+            <i class="fa-solid fa-layer-group mr-1 has-text-grey"></i>
             <span>No columns added yet. Click one of the data type buttons below to add columns.</span>
           </div>
 
-          <div v-else class="q-mb-md">
+          <div v-else class="mb-4">
             <div
               v-for="(fld, idx) in schemaForm.schema"
               :key="fld._uid || idx"
               class="padi-col-builder-card"
-              :class="{
-                'padi-col-builder-card--relation': isRelationField(fld),
-                'padi-col-builder-card--dragging': draggedFieldIdx === idx,
-                'padi-col-builder-card--dragover': dragOverFieldIdx === idx && draggedFieldIdx !== idx,
-              }"
+              :class="{ 'padi-col-builder-card--relation': isRelationField(fld), 'padi-col-builder-card--dragging': draggedFieldIdx === idx, 'padi-col-builder-card--dragover': dragOverFieldIdx === idx && draggedFieldIdx !== idx }"
               @dragover.prevent="onFieldDragOver(idx, $event)"
               @dragleave="onFieldDragLeave(idx)"
               @drop="onFieldDrop(idx, $event)"
             >
               <!-- Relation Reference Banner -->
               <div v-if="isRelationField(fld)" class="padi-col-ref-banner">
-                <div class="row items-center no-wrap q-gutter-x-xs">
-                  <span class="text-weight-bolder text-cyan row items-center q-gutter-x-xs">
+                <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                  <span class="has-text-weight-bold has-text-info is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                     <i class="fa-solid fa-diagram-project"></i>
                     <span>References:</span>
                   </span>
@@ -147,7 +143,7 @@
                       {{ c.name }}
                     </option>
                   </select>
-                  <span class="text-cyan font-weight-bold">.</span>
+                  <span class="has-text-info font-weight-bold">.</span>
                   <select
                     :value="fld.options?.targetField || 'id'"
                     class="padi-col-ref-select"
@@ -163,14 +159,14 @@
                     </option>
                   </select>
                 </div>
-                <span class="padi-badge-cyan font-mono badge-mini-6 rounded-borders text-caption-9">
-                  <i class="fa-solid fa-link q-mr-xs"></i>Auto Foreign Key
+                <span class="tag is-info is-light is-family-monospace badge-mini-6 rounded-borders text-caption-9">
+                  <i class="fa-solid fa-link mr-1"></i>Auto Foreign Key
                 </span>
               </div>
 
               <!-- Main Column Controls Row -->
-              <div class="row items-center q-col-gutter-xs no-wrap">
-                <div class="row items-center no-wrap q-gutter-x-xs shrink-0 q-mr-xs">
+              <div class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap">
+                <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0 mr-1">
                   <div
                     class="padi-col-drag-handle"
                     title="Drag to reorder column"
@@ -178,10 +174,10 @@
                     @dragstart="onFieldDragStart(idx, $event)"
                     @dragend="onFieldDragEnd"
                   >
-                    <i class="fa-solid fa-grip-vertical text-padi-dim text-caption-11"></i>
+                    <i class="fa-solid fa-grip-vertical has-text-grey text-caption-11"></i>
                   </div>
 
-                  <div class="column no-wrap justify-center q-gutter-y-none gap-2">
+                  <div class="is-flex is-flex-direction-column is-flex-wrap-nowrap is-justify-content-center is-gap-1">
                     <button
                       type="button"
                       class="padi-btn-reorder"
@@ -202,14 +198,14 @@
                     </button>
                   </div>
 
-                  <span class="padi-col-idx-badge font-mono" :title="`Position #${idx + 1}`">
+                  <span class="padi-col-idx-badge is-family-monospace" :title="`Position #${idx + 1}`">
                     {{ idx + 1 }}
                   </span>
                 </div>
 
-                <div class="shrink-0">
+                <div class="is-flex-shrink-0">
                   <select
-                    class="padi-select font-mono field-input-type rounded-borders text-caption-11 text-weight-bolder"
+                    class="input is-small is-family-monospace field-input-type rounded-borders text-caption-11 has-text-weight-bold"
                     :value="fld.field_type"
                     @change="(e) => onFieldTypeChange(fld, e.target.value, idx)"
                   >
@@ -223,43 +219,43 @@
                   </select>
                 </div>
 
-                <div class="col">
+                <div class="is-flex-grow-1">
                   <input
                     v-model="fld.name"
-                    class="padi-input full-width font-mono field-input-sm rounded-borders text-caption-11"
+                    class="input is-small is-fullwidth is-family-monospace field-input-sm rounded-borders text-caption-11"
                     placeholder="column_name"
                   />
                 </div>
 
                 <div v-if="isVarcharField(fld)" class="padi-col-len-box" title="Character Length">
-                  <span class="text-padi-dim text-caption text-uppercase text-caption-9">Len:</span>
+                  <span class="has-text-grey is-size-7 is-uppercase text-caption-9">Len:</span>
                   <input
                     type="number"
                     :value="fld.options?.length || 255"
                     min="1"
                     max="65535"
-                    class="padi-col-len-input font-mono"
+                    class="padi-col-len-input is-family-monospace"
                     @input="(e) => updateVarcharLength(fld, e.target.value)"
                   />
                 </div>
 
-                <div class="padi-col-sql-badge font-mono" :title="'SQL data type: ' + getSqlTypeDisplay(fld)">
+                <div class="padi-col-sql-badge is-family-monospace" :title="'SQL data type: ' + getSqlTypeDisplay(fld)">
                   SQL: {{ getSqlTypeDisplay(fld) }}
                 </div>
 
-                <label class="row items-center no-wrap q-gutter-x-xs text-caption text-padi-sec cursor-pointer shrink-0 q-px-xs" title="Required (NOT NULL)">
+                <label class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-size-7 is-clickable is-flex-shrink-0 px-1" title="Required (NOT NULL)">
                   <input v-model="fld.required" type="checkbox" />
                   <span class="text-caption-11">Req</span>
                 </label>
 
-                <label class="row items-center no-wrap q-gutter-x-xs text-caption text-padi-sec cursor-pointer shrink-0 q-px-xs" title="Unique constraint">
+                <label class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-size-7 is-clickable is-flex-shrink-0 px-1" title="Unique constraint">
                   <input v-model="fld.unique" type="checkbox" />
                   <span class="text-caption-11">Uniq</span>
                 </label>
 
-                <div class="shrink-0 text-right">
+                <div class="is-flex-shrink-0 has-text-right">
                   <button
-                    class="padi-btn-danger btn-del-sm rounded-borders"
+                    class="button is-danger is-small btn-del-sm rounded-borders"
                     type="button"
                     title="Remove column"
                     @click="schemaForm.schema.splice(idx, 1)"
@@ -272,29 +268,29 @@
           </div>
 
           <!-- Database Engine Indicator & Quick Add Data Type Buttons Row -->
-          <div class="padi-border-t q-pt-sm">
-            <div class="row items-center justify-between q-mb-sm flex-wrap gap-y-xs">
-              <div class="row items-center q-gutter-x-sm">
-                <span class="text-caption text-weight-bold text-padi-sec row items-center q-gutter-x-xs">
-                  <i class="fa-solid fa-database text-emerald"></i>
+          <div class="padi-border-t pt-2">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-2 flex-wrap is-gap-1">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                <span class="is-size-7 has-text-weight-bold is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                  <i class="fa-solid fa-database has-text-primary"></i>
                   <span>Database Engine:</span>
                 </span>
-                <div class="padi-badge-emerald font-mono text-weight-bold text-uppercase row items-center q-gutter-x-xs badge-sm-6 rounded-borders text-caption-11">
+                <div class="tag is-primary is-light is-family-monospace has-text-weight-bold is-uppercase is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 badge-sm-6 rounded-borders text-caption-11">
                   <span class="padi-dot-realtime"></span>
                   <span>{{ activeEngineName }}</span>
                 </div>
               </div>
-              <div class="row items-center q-gutter-x-xs text-padi-dim text-caption text-caption-10">
-                <i class="fa-solid fa-lock text-emerald text-caption-10"></i>
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 has-text-grey is-size-7 text-caption-10">
+                <i class="fa-solid fa-lock has-text-primary text-caption-10"></i>
                 <span>Locked to active database ({{ activeEngineName }})</span>
               </div>
             </div>
 
-            <div class="q-mb-xs text-caption text-padi-dim text-caption-10">
+            <div class="mb-1 is-size-7 has-text-grey text-caption-10">
               Click a type to instantly append a column:
             </div>
 
-            <div class="row items-center q-gutter-xs flex-wrap">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 flex-wrap">
               <button
                 v-for="t in currentDbTypes"
                 :key="t.type + ':' + t.sqlType"
@@ -304,49 +300,49 @@
                 :title="`Add ${t.label} column (${t.sub}) for ${activeEngineName}`"
                 @click="addSchemaFieldByType(t)"
               >
-                <i :class="[t.icon, t.type === 'relation' ? 'text-cyan' : 'text-emerald']" class="text-caption-10"></i>
+                <i :class="[t.icon, t.type === 'relation' ? 'has-text-info' : 'has-text-primary']" class="text-caption-10"></i>
                 <span>{{ t.label }}</span>
-                <span class="padi-type-sub font-mono">{{ t.sub }}</span>
+                <span class="padi-type-sub is-family-monospace">{{ t.sub }}</span>
               </button>
             </div>
           </div>
         </div>
 
         <!-- Table Options (Realtime & Blameable) -->
-        <div class="padi-bg-card padi-border q-pa-md padi-card-rounded">
-          <div class="text-caption text-weight-bolder text-uppercase text-padi-sec q-mb-sm">
-            <i class="fa-solid fa-sliders text-emerald q-mr-xs"></i>
+        <div class="padi-bg-card padi-border p-4 padi-card-rounded">
+          <div class="is-size-7 has-text-weight-bold is-uppercase mb-2">
+            <i class="fa-solid fa-sliders has-text-primary mr-1"></i>
             Table Options
           </div>
-          <div class="row q-col-gutter-sm q-row-gutter-sm">
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border full-height rounded-borders">
-                <div class="row items-center justify-between no-wrap q-mb-xs">
-                  <span class="text-caption text-weight-bold text-padi-main row items-center q-gutter-x-xs">
-                    <i class="fa-solid fa-bolt text-emerald"></i>
+          <div class="padi-options-grid">
+            <div class="min-width-0">
+              <div class="p-2 padi-bg-surface padi-border full-height rounded-borders">
+                <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap mb-1">
+                  <span class="is-size-7 has-text-weight-bold is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                    <i class="fa-solid fa-bolt has-text-primary"></i>
                     <span>Realtime Stream (SSE)</span>
                   </span>
-                  <q-toggle v-model="schemaForm.realtime" color="teal-5" dense />
+                  <b-switch v-model="schemaForm.realtime" type="is-primary" size="is-small"  />
                 </div>
-                <div class="text-caption text-padi-muted text-caption-11 lh-14">
+                <div class="is-size-7 has-text-grey-light text-caption-11 lh-14">
                   Broadcast create, update, and delete events via
-                  <code class="text-emerald font-mono">/api/realtime</code>.
+                  <code class="has-text-primary is-family-monospace">/api/realtime</code>.
                 </div>
               </div>
             </div>
 
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border full-height rounded-borders">
-                <div class="row items-center justify-between no-wrap q-mb-xs">
-                  <span class="text-caption text-weight-bold text-padi-main row items-center q-gutter-x-xs">
-                    <i class="fa-solid fa-user-shield text-indigo"></i>
+            <div class="min-width-0">
+              <div class="p-2 padi-bg-surface padi-border full-height rounded-borders">
+                <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap mb-1">
+                  <span class="is-size-7 has-text-weight-bold is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                    <i class="fa-solid fa-user-shield has-text-link"></i>
                     <span>Blameable Behaviour</span>
                   </span>
-                  <q-toggle v-model="schemaForm.blameable" color="indigo-4" dense />
+                  <b-switch v-model="schemaForm.blameable" color="indigo-4" size="is-small"  type="is-primary" />
                 </div>
-                <div class="text-caption text-padi-muted text-caption-11 lh-14">
-                  Automatically track <code class="font-mono text-cyan">created_by</code> and
-                  <code class="font-mono text-cyan">updated_by</code> user IDs on mutations.
+                <div class="is-size-7 has-text-grey-light text-caption-11 lh-14">
+                  Automatically track <code class="is-family-monospace has-text-info">created_by</code> and
+                  <code class="is-family-monospace has-text-info">updated_by</code> user IDs on mutations.
                 </div>
               </div>
             </div>
@@ -354,64 +350,66 @@
         </div>
 
         <!-- API Access Rules -->
-        <div class="padi-bg-card padi-border q-pa-md padi-card-rounded">
-          <div class="text-caption text-weight-bolder text-uppercase text-padi-sec q-mb-sm">
-            <i class="fa-solid fa-shield-halved text-emerald q-mr-xs"></i>
+        <div class="padi-bg-card padi-border p-4 padi-card-rounded">
+          <div class="is-size-7 has-text-weight-bold is-uppercase mb-2">
+            <i class="fa-solid fa-shield-halved has-text-primary mr-1"></i>
             API Access Rules
           </div>
-          <div class="row q-col-gutter-sm q-row-gutter-sm">
-            <div class="col-12 col-sm-6">
-              <label class="block text-caption text-padi-muted q-mb-xs">List Rule</label>
-              <input v-model="schemaForm.list_rule" class="padi-input full-width font-mono" />
+          <div class="padi-options-grid mb-2">
+            <div class="min-width-0">
+              <label class="is-block is-size-7 has-text-grey-light mb-1">List Rule</label>
+              <input v-model="schemaForm.list_rule" class="input is-small is-fullwidth is-family-monospace" />
             </div>
-            <div class="col-12 col-sm-6">
-              <label class="block text-caption text-padi-muted q-mb-xs">View Rule</label>
-              <input v-model="schemaForm.view_rule" class="padi-input full-width font-mono" />
+            <div class="min-width-0">
+              <label class="is-block is-size-7 has-text-grey-light mb-1">View Rule</label>
+              <input v-model="schemaForm.view_rule" class="input is-small is-fullwidth is-family-monospace" />
             </div>
-            <div class="col-12 col-sm-4">
-              <label class="block text-caption text-padi-muted q-mb-xs">Create Rule</label>
-              <input v-model="schemaForm.create_rule" class="padi-input full-width font-mono" />
+          </div>
+          <div class="padi-rules-grid-3">
+            <div class="min-width-0">
+              <label class="is-block is-size-7 has-text-grey-light mb-1">Create Rule</label>
+              <input v-model="schemaForm.create_rule" class="input is-small is-fullwidth is-family-monospace" />
             </div>
-            <div class="col-12 col-sm-4">
-              <label class="block text-caption text-padi-muted q-mb-xs">Update Rule</label>
-              <input v-model="schemaForm.update_rule" class="padi-input full-width font-mono" />
+            <div class="min-width-0">
+              <label class="is-block is-size-7 has-text-grey-light mb-1">Update Rule</label>
+              <input v-model="schemaForm.update_rule" class="input is-small is-fullwidth is-family-monospace" />
             </div>
-            <div class="col-12 col-sm-4">
-              <label class="block text-caption text-padi-muted q-mb-xs">Delete Rule</label>
-              <input v-model="schemaForm.delete_rule" class="padi-input full-width font-mono" />
+            <div class="min-width-0">
+              <label class="is-block is-size-7 has-text-grey-light mb-1">Delete Rule</label>
+              <input v-model="schemaForm.delete_rule" class="input is-small is-fullwidth is-family-monospace" />
             </div>
           </div>
         </div>
-      </q-card-section>
+      </section>
 
-      <div class="row items-center justify-between q-px-lg q-py-md padi-border-t padi-bg-base">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-t padi-bg-base">
         <div>
           <button
             v-if="!isNewTable"
             type="button"
-            class="padi-btn-danger"
+            class="button is-danger is-small"
             @click="confirmDeleteCollection"
           >
             <i class="fa-solid fa-trash-can text-caption-11"></i>
             <span>Drop Table</span>
           </button>
         </div>
-        <div class="row q-gutter-x-sm">
-          <button type="button" class="padi-btn-outline" @click="emit('update:modelValue', false)">Cancel</button>
-          <button type="button" class="padi-btn-emerald" @click="handleSaveSchema">
+        <div class="is-flex is-flex-wrap-wrap is-gap-1">
+          <button type="button" class="button is-dark is-outlined is-small" @click="emit('update:modelValue', false)">Cancel</button>
+          <button type="button" class="button is-primary is-small" @click="handleSaveSchema">
             <i class="fa-solid fa-floppy-disk text-caption-11"></i>
             <span>Save Table Structure</span>
           </button>
         </div>
       </div>
-    </q-card>
-  </q-dialog>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useQuasar } from 'quasar'
-import { useCollectionsStore } from '../../stores/collections'
+import { useBuefyUi } from '@/utils/buefyUi'
+import { useCollectionsStore } from '../../stores/table'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 
 const props = defineProps({
@@ -422,7 +420,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const store = useCollectionsStore()
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const schemaForm = ref({
   name: '',
@@ -787,12 +785,12 @@ function onFieldDragEnd() {
 
 async function handleSaveSchema() {
   if (!schemaForm.value.name || !schemaForm.value.name.trim()) {
-    $q.notify({ type: 'warning', message: 'Table name is required' })
+    ui.notify({ type: 'warning', message: 'Table name is required' })
     return
   }
   const hasEmptyCol = schemaForm.value.schema.some((f) => !f.name || !f.name.trim())
   if (hasEmptyCol) {
-    $q.notify({ type: 'warning', message: 'All column names are required' })
+    ui.notify({ type: 'warning', message: 'All column names are required' })
     return
   }
   try {
@@ -839,15 +837,15 @@ async function handleSaveSchema() {
     }
     await store.saveCollectionSchema(payload, props.isNewTable)
     emit('update:modelValue', false)
-    $q.notify({ type: 'positive', message: 'Table structure saved successfully!' })
+    ui.notify({ type: 'positive', message: 'Table structure saved successfully!' })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   }
 }
 
 function confirmDeleteCollection() {
   const name = schemaForm.value.name
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: `Drop Table "${name}"`,
@@ -865,21 +863,21 @@ function confirmDeleteCollection() {
     },
   }).onOk(async (val) => {
     if (String(val).trim().toLowerCase() !== 'delete') {
-      $q.notify({ type: 'warning', message: 'Deletion cancelled: must type "delete"' })
+      ui.notify({ type: 'warning', message: 'Deletion cancelled: must type "delete"' })
       return
     }
     try {
       await store.deleteCollection(name)
       emit('update:modelValue', false)
-      $q.notify({ type: 'positive', message: `Table "${name}" deleted successfully` })
+      ui.notify({ type: 'positive', message: `Table "${name}" deleted successfully` })
     } catch (e) {
-      $q.notify({ type: 'negative', message: e.message })
+      ui.notify({ type: 'negative', message: e.message })
     }
   })
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .badge-mini-6 {
   padding: 1px 6px;
 }
@@ -923,5 +921,31 @@ function confirmDeleteCollection() {
 
 .text-caption-8 {
   font-size: 8px;
+}
+
+.padi-header-fields-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr);
+  gap: 10px;
+}
+
+.padi-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.padi-rules-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media screen and (max-width: 768px) {
+  .padi-header-fields-grid,
+  .padi-options-grid,
+  .padi-rules-grid-3 {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

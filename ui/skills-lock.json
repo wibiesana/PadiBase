@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "buefy": {
+      "commit": "4d19cab43c27091b06e2f3a4f2b873dd4e37afec",
+      "computedHash": "c2ae6c3a947cbca0610c6fc18a52e7d6b38549f85e96f3a7784eebacdc6bf6b8",
+      "skillPath": "SKILL.md",
+      "source": "buefy/buefy",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

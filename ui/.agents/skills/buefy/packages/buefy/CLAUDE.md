@@ -1,0 +1,81 @@
+# packages/buefy
+
+## How the library fits together
+
+- `src/index.ts` is the entry point. Its default export is the full `Buefy` plugin, which calls `setOptions()` to merge user options into the global config (`src/utils/config.ts`) and then `Vue.use()`s every plugin listed in `src/components/index.ts`. It also re-exports every component, the programmatic APIs, and the helpers.
+- **A new component must be added to `src/components/index.ts`** (import and `export *`). If you skip this, it won't be in the full bundle or the named exports.
+- Programmatic components (dialog, loading, modal, notification, snackbar, toast, and config) expose both `XProgrammatic` and a `useX()` composable from their `index.ts`. They're registered through `registerComponentProgrammatic` in `src/utils/plugins.ts`. Look at an existing one before you add one.
+- Components read their defaults from the global config (e.g. `config.defaultXxx`). A new configurable default needs a new field in `BuefyConfig`.
+- Build (`npm run build`): rollup does JS (normal and `MINIFY`), sass produces three CSS variants from `src/scss/buefy.scss` and `src/scss/versions/*`, and the types come from `vue-tsc`, then `api-extractor`, then `build/augment-dts.mjs`.
+- `@components` / `@utils` path aliases are available in tests (`vitest.config.mts`).
+
+## Component structure
+
+Each component lives in its own folder under `src/components/`:
+
+```
+src/components/button/
+├── Button.vue           # Main component (Options API + defineComponent)
+├── Button.spec.ts       # Unit tests — colocated with component
+├── __snapshots__/
+└── index.ts             # Plugin registration + named exports
+```
+
+Related variants (e.g., `CheckboxButton.vue`) share the same folder as their primary component.
+
+SCSS is **not** colocated — it lives in `src/scss/components/_componentname.scss`.
+
+## Component implementation conventions
+
+- Use `defineComponent()` with Options API (not Composition API).
+- Import shared behavior from mixins in `src/utils/` (e.g., `CheckRadioMixin`, `FormElementMixin`).
+- Export with the `B` prefix: `export { Button as BButton }`.
+- Only use Vue APIs available in `3.4.13` (the pinned minimum). No `useId()`, `useTemplateRef()` or other 3.5+ APIs.
+- When matching objects users pass in (rows, options, selections), compare with `toRaw()` on both sides, not `===` or `indexOf`. Props can arrive as raw objects while copies in component state are reactive proxies (see `BTable` `isRowSelected` / `pressedArrow`).
+
+Plugin registration pattern (`index.ts`):
+
+```typescript
+import type { App } from 'vue'
+import Button from './Button.vue'
+import { registerComponent } from '../../utils/plugins'
+
+const Plugin = {
+    install(Vue: App) {
+        registerComponent(Vue, Button)
+    },
+}
+
+export default Plugin
+export { Button as BButton }
+```
+
+## Shared utilities (`src/utils/`)
+
+| File                                               | Purpose                                                                    |
+| -------------------------------------------------- | -------------------------------------------------------------------------- |
+| `CheckRadioMixin.ts`                               | Shared checkbox/radio behavior                                             |
+| `FormElementMixin.ts`                              | Shared form input behavior                                                 |
+| `MessageMixin.ts` / `NoticeMixin.ts`               | Alert/notification base                                                    |
+| `TabbedMixin.ts` / `TabbedChildMixin.ts`           | Tab container behavior                                                     |
+| `ProviderParentMixin.ts` / `InjectedChildMixin.ts` | Parent-child injection                                                     |
+| `unmountGuard.ts`                                  | Skip `mounted()` setup after `beforeUnmount()` (same-flush unmount, #4402) |
+| `scrollLock.ts`                                    | Page scroll lock shared by overlays, reference counted (#4407)             |
+| `config.ts`                                        | Global Buefy configuration                                                 |
+| `helpers.ts`, `color.ts`, `icons.ts`               | Utilities                                                                  |
+| `ssr.ts`                                           | SSR guards                                                                 |
+
+## SCSS conventions
+
+- Files: `src/scss/components/_componentname.scss` (lowercase, underscore prefix)
+- Use Bulma CSS variables: `cv.getVar('primary')`, `cv.getVar('primary-invert')`
+- Three CSS output variants are built: full (with Bulma reset), standalone, no-reset
+
+## Testing conventions
+
+- Use `shallowMount` for component isolation.
+- Include snapshot tests for rendered HTML. `npm run unit` never updates snapshots. Run `npm run unit:update` only when the change is intended, and review the diff.
+- For bug fixes, add a regression test that fails before the fix and passes after. Check that by temporarily reverting the fix.
+- `@vue/test-utils` 2.6 keeps mount props `shallowReactive`, so objects passed through `props`/`setProps` stay raw. Keep this in mind when testing identity-sensitive behavior.
+- Put assertions inside `it(...)` blocks, not `beforeEach`. `@vitest/eslint-plugin` reports standalone `expect`s.
+- Mixin tests are colocated alongside the mixin file in `src/utils/`.

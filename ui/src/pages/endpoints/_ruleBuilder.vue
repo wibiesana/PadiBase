@@ -1,96 +1,96 @@
 <template>
-  <q-dialog :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)">
-    <q-card class="padi-modal-card rule-builder-card column no-wrap">
+  <b-modal :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)" has-modal-card :can-cancel="['escape', 'outside']" >
+    <div class="padi-modal-card rule-builder-card is-flex is-flex-direction-column is-flex-wrap-nowrap">
       <!-- Header -->
-      <div class="row items-center justify-between q-px-lg q-py-md padi-border-b padi-bg-base shrink-0">
-        <div class="row items-center no-wrap q-gutter-x-sm">
-          <div class="mode-icon-box mode-icon-box--indigo row items-center justify-center padi-badge-indigo rounded-borders">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b padi-bg-base is-flex-shrink-0">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+          <div class="mode-icon-box mode-icon-box--indigo is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-link is-light rounded-borders">
             <i class="fa-solid fa-wand-magic-sparkles text-body1"></i>
           </div>
           <div>
-            <div class="row items-center q-gutter-x-xs">
-              <span class="text-subtitle2 text-weight-bolder text-white">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+              <span class="is-size-6 has-text-weight-bold">
                 Visual Rule Builder &amp; Expression Studio
               </span>
-              <span class="padi-badge-indigo font-mono rounded-borders q-px-xs text-caption">RBAC &amp; ABAC</span>
+              <span class="tag is-link is-light is-family-monospace rounded-borders px-1 is-size-7">RBAC &amp; ABAC</span>
             </div>
-            <div class="text-padi-muted text-caption">
+            <div class="has-text-grey-light is-size-7">
               Construct advanced endpoint access rules with visual <code>&amp;&amp; (AND)</code>,
               <code>|| (OR)</code>, role checks, and ownership constraints.
             </div>
           </div>
         </div>
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
+        <b-button outlined rounded size="is-small" type="is-dark" @click="emit('update:modelValue', false)"><i class="fa-solid fa-xmark"></i></b-button>
       </div>
 
       <!-- Scrollable Body -->
-      <q-card-section class="q-gutter-y-md overflow-auto flex-1 q-pa-md">
+      <section class="is-gap-2 overflow-auto flex-1 p-4">
         <!-- 1. Target Endpoint Info Banner -->
-        <div class="row items-center justify-between q-pa-sm padi-bg-sub padi-border rounded-borders">
-          <div class="row items-center q-gutter-x-sm font-mono text-caption">
-            <span class="text-padi-muted text-uppercase text-weight-bold">Target Endpoint:</span>
-            <span class="font-mono text-weight-bold text-uppercase rounded-borders q-px-xs" :class="methodBadgeClass">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between p-2 padi-bg-sub padi-border rounded-borders">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 is-family-monospace is-size-7">
+            <span class="has-text-grey-light is-uppercase has-text-weight-bold">Target Endpoint:</span>
+            <span class="is-family-monospace has-text-weight-bold is-uppercase rounded-borders px-1" :class="methodBadgeClass">
               {{ method }}
             </span>
-            <span class="text-padi-main text-weight-bold">/api/{{ path }}</span>
-            <span v-if="isOverride" class="padi-badge-amber rounded-borders q-px-xs text-caption">
+            <span class="has-text-weight-bold">/api/{{ path }}</span>
+            <span v-if="isOverride" class="tag is-warning is-light rounded-borders px-1 is-size-7">
               OVERRIDE ({{ targetTable }})
             </span>
           </div>
-          <div class="row items-center q-gutter-x-xs text-padi-dim font-mono text-caption">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 has-text-grey is-family-monospace is-size-7">
             <span>Current Rule:</span>
-            <span class="padi-badge-slate font-mono rounded-borders q-px-xs">{{ authRule || 'public' }}</span>
+            <span class="tag is-light is-family-monospace rounded-borders px-1">{{ authRule || 'public' }}</span>
           </div>
         </div>
 
         <!-- 2. Quick Presets Templates (Grid Cards) -->
         <div>
-          <div class="row items-center justify-between q-mb-xs">
-            <div class="row items-center q-gutter-x-xs text-caption text-weight-bolder text-uppercase text-padi-muted">
-              <i class="fa-solid fa-bolt text-amber"></i>
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 is-size-7 has-text-weight-bold is-uppercase has-text-grey-light">
+              <i class="fa-solid fa-bolt has-text-warning"></i>
               <span>Popular &amp; Recommended Presets</span>
             </div>
-            <span class="text-padi-dim text-caption">Click card to auto-populate expression</span>
+            <span class="has-text-grey is-size-7">Click card to auto-populate expression</span>
           </div>
 
-          <div class="row q-col-gutter-sm q-row-gutter-sm">
-            <div v-for="p in rulePresets" :key="p.id" class="col-12 col-md-4 min-width-0">
+          <div class="columns is-multiline is-variable is-2">
+            <div v-for="p in rulePresets" :key="p.id" class="column is-12 is-4-tablet min-width-0">
               <div
-                class="padi-preset-card q-pa-sm cursor-pointer full-height column no-wrap justify-between rounded-borders"
+                class="padi-preset-card p-2 is-clickable full-height is-flex is-flex-direction-column is-flex-wrap-nowrap is-justify-content-space-between rounded-borders"
                 :class="{ 'padi-preset-card--active': isPresetActive(p) }"
                 :title="p.expr"
                 @click="applyPreset(p)"
               >
-                <div class="full-width min-width-0">
-                  <div class="row items-center justify-between no-wrap q-gutter-x-xs full-width">
-                    <div class="col row items-center no-wrap q-gutter-x-xs overflow-hidden">
+                <div class="is-fullwidth min-width-0">
+                  <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap is-gap-1 is-fullwidth">
+                    <div class="is-flex-grow-1 is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-clipped">
                       <i
                         v-if="isPresetActive(p)"
-                        class="fa-solid fa-circle-check text-indigo shrink-0 text-caption"
+                        class="fa-solid fa-circle-check has-text-link is-flex-shrink-0 is-size-7"
                       ></i>
                       <span
-                        class="padi-preset-card__title text-weight-bolder ellipsis"
-                        :class="isPresetActive(p) ? 'text-indigo' : 'text-padi-main'"
+                        class="padi-preset-card__title has-text-weight-bold ellipsis"
+                        :class="isPresetActive(p) ? 'has-text-link' : ''"
                       >
                         {{ p.title }}
                       </span>
                     </div>
                     <span
-                      class="padi-preset-tag shrink-0 font-mono"
+                      class="padi-preset-tag is-flex-shrink-0 is-family-monospace"
                       :class="'padi-preset-tag--' + p.id"
                     >
                       {{ p.tag }}
                     </span>
                   </div>
 
-                  <div class="padi-preset-card__desc text-padi-muted q-mt-xs">
+                  <div class="padi-preset-card__desc has-text-grey-light mt-1">
                     {{ p.desc }}
                   </div>
                 </div>
 
                 <div
-                  class="padi-preset-card__expr q-pt-xs q-mt-xs padi-border-t font-mono"
-                  :class="isPresetActive(p) ? 'text-indigo text-weight-bold' : 'text-padi-muted'"
+                  class="padi-preset-card__expr pt-1 mt-1 padi-border-t is-family-monospace"
+                  :class="isPresetActive(p) ? 'text-indigo has-text-weight-bold' : 'has-text-grey-light'"
                 >
                   {{ p.expr }}
                 </div>
@@ -100,21 +100,21 @@
         </div>
 
         <!-- 3. Logical Conditions (Visual Rules) Block -->
-        <div class="q-gutter-y-xs">
-          <div class="row items-center justify-between q-pb-xs padi-border-b">
-            <div class="row items-center q-gutter-x-xs">
-              <i class="fa-solid fa-layer-group text-indigo"></i>
-              <span class="text-caption text-weight-bolder text-uppercase text-padi-main">
+        <div class="is-gap-1">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-1 padi-border-b">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+              <i class="fa-solid fa-layer-group has-text-link"></i>
+              <span class="is-size-7 has-text-weight-bold is-uppercase">
                 Logical Conditions (Visual Rules)
               </span>
-              <span class="text-padi-dim text-caption">Combine using AND / OR</span>
+              <span class="has-text-grey is-size-7">Combine using AND / OR</span>
             </div>
             <button
               type="button"
-              class="padi-btn-indigo rounded-borders q-px-sm q-py-xs text-caption"
+              class="button is-link is-small rounded-borders px-2 py-1 is-size-7"
               @click="addRuleConditionRow"
             >
-              <i class="fa-solid fa-plus q-mr-xs text-caption"></i>
+              <i class="fa-solid fa-plus mr-1 is-size-7"></i>
               <span>Add Condition</span>
             </button>
           </div>
@@ -123,22 +123,22 @@
             <option v-for="f in availableFieldOptions" :key="f" :value="f" />
           </datalist>
 
-          <div class="q-gutter-y-xs q-pt-xs">
+          <div class="is-gap-1 pt-1">
             <div
               v-for="(cond, idx) in rbConditions"
               :key="idx"
-              class="rule-condition-row rounded-borders q-pa-xs padi-border row items-center q-gutter-x-xs"
+              class="rule-condition-row rounded-borders p-1 padi-border is-flex is-flex-wrap-wrap is-align-items-center is-gap-1"
               :class="{ 'rule-condition-row--grouped': cond.inGroup }"
             >
-              <div v-if="idx === 0" class="shrink-0 text-center where-label-col">
-                <span class="font-mono text-weight-bold block q-py-xs rounded-borders text-caption text-padi-muted bg-white-5">
+              <div v-if="idx === 0" class="is-flex-shrink-0 has-text-centered where-label-col">
+                <span class="is-family-monospace has-text-weight-bold is-block py-1 rounded-borders is-size-7 has-text-grey-light bg-white-5">
                   WHERE
                 </span>
               </div>
-              <div v-else class="shrink-0 connector-select-col">
+              <div v-else class="is-flex-shrink-0 connector-select-col">
                 <select
                   v-model="cond.connector"
-                  class="padi-select full-width font-mono text-weight-bold text-emerald rounded-borders q-px-xs q-py-xs text-caption"
+                  class="input is-small is-fullwidth is-family-monospace has-text-weight-bold has-text-primary rounded-borders px-1 py-1 is-size-7"
                   @change="recomputeFromConditions"
                 >
                   <option value="AND">AND</option>
@@ -146,22 +146,22 @@
                 </select>
               </div>
 
-              <div class="col min-width-0">
+              <div class="is-flex-grow-1 min-width-0">
                 <input
                   v-model="cond.field"
                   type="text"
                   list="ep-rule-fields-list"
                   autocomplete="off"
-                  class="padi-input full-width font-mono rounded-borders q-px-sm q-py-xs text-caption"
+                  class="input is-small is-fullwidth is-family-monospace rounded-borders px-2 py-1 is-size-7"
                   placeholder="Field or @request.auth..."
                   @input="recomputeFromConditions"
                 />
               </div>
 
-              <div class="shrink-0 operator-select-col">
+              <div class="is-flex-shrink-0 operator-select-col">
                 <select
                   v-model="cond.op"
-                  class="padi-select full-width font-mono rounded-borders q-px-sm q-py-xs text-caption"
+                  class="input is-small is-fullwidth is-family-monospace rounded-borders px-2 py-1 is-size-7"
                   @change="recomputeFromConditions"
                 >
                   <option v-for="op in operatorOptions" :key="op.value" :value="op.value">
@@ -170,11 +170,11 @@
                 </select>
               </div>
 
-              <div class="col min-width-0">
+              <div class="is-flex-grow-1 min-width-0">
                 <input
                   v-model="cond.val"
                   type="text"
-                  class="padi-input full-width font-mono rounded-borders q-px-sm q-py-xs text-caption"
+                  class="input is-small is-fullwidth is-family-monospace rounded-borders px-2 py-1 is-size-7"
                   placeholder='@request.auth.id or "value"'
                   @input="recomputeFromConditions"
                 />
@@ -182,7 +182,7 @@
 
               <button
                 type="button"
-                class="group-btn rounded-borders cursor-pointer font-bold text-caption shrink-0"
+                class="group-btn rounded-borders is-clickable font-bold is-size-7 is-flex-shrink-0"
                 :class="{ 'group-btn--active': cond.inGroup }"
                 title="Group with parentheses ( ... )"
                 @click="toggleConditionGroup(idx)"
@@ -192,35 +192,35 @@
 
               <button
                 type="button"
-                class="padi-btn-danger shrink-0 rounded-borders q-px-xs q-py-xs"
+                class="button is-danger is-small is-flex-shrink-0 rounded-borders px-1 py-1"
                 title="Delete condition"
                 @click="removeRuleConditionRow(idx)"
               >
-                <i class="fa-solid fa-trash-can text-caption"></i>
+                <i class="fa-solid fa-trash-can is-size-7"></i>
               </button>
             </div>
           </div>
         </div>
 
         <!-- 4. Compiled Rule Expression Box -->
-        <div class="padi-bg-sub padi-border rounded-borders q-pa-sm">
-          <div class="row items-center justify-between q-mb-xs">
-            <span class="text-caption font-mono text-padi-muted">Compiled Rule Expression</span>
-            <div class="row items-center q-gutter-x-xs">
+        <div class="padi-bg-sub padi-border rounded-borders p-2">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+            <span class="is-size-7 is-family-monospace has-text-grey-light">Compiled Rule Expression</span>
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
               <button
                 type="button"
-                class="padi-btn-outline rounded-borders q-px-sm q-py-none text-caption"
+                class="button is-dark is-outlined is-small rounded-borders px-2 py-0 is-size-7"
                 @click="resetRuleBuilder"
               >
-                <i class="fa-solid fa-rotate-left text-caption q-mr-xs"></i>
+                <i class="fa-solid fa-rotate-left is-size-7 mr-1"></i>
                 <span>Reset</span>
               </button>
               <button
                 type="button"
-                class="padi-btn-outline rounded-borders q-px-sm q-py-none text-caption"
+                class="button is-dark is-outlined is-small rounded-borders px-2 py-0 is-size-7"
                 @click="copyRuleBuilderExpr"
               >
-                <i class="fa-regular fa-copy text-caption q-mr-xs"></i>
+                <i class="fa-regular fa-copy is-size-7 mr-1"></i>
                 <span>Copy</span>
               </button>
             </div>
@@ -228,42 +228,42 @@
           <textarea
             v-model="rbExpression"
             rows="2"
-            class="padi-textarea full-width font-mono text-cyan padi-bg-code rounded-borders q-pa-sm text-caption"
+            class="padi-textarea is-fullwidth is-family-monospace has-text-info padi-bg-code rounded-borders p-2 is-size-7"
             placeholder="e.g. (@request.auth.role = 'user' && user_id = @request.auth.id) || @request.auth.role = 'admin'"
             @input="onExpressionManualInput"
           ></textarea>
         </div>
 
         <!-- 5. Live Permission Simulator (RBAC & ABAC) -->
-        <div class="q-gutter-y-xs">
-          <div class="text-caption text-weight-bolder text-padi-muted text-uppercase row items-center q-gutter-x-xs">
-            <i class="fa-solid fa-vial text-cyan"></i>
+        <div class="is-gap-1">
+          <div class="is-size-7 has-text-weight-bold has-text-grey-light is-uppercase is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <i class="fa-solid fa-vial has-text-info"></i>
             <span>Live Permission Simulator (RBAC &amp; ABAC)</span>
           </div>
-          <div class="row q-col-gutter-sm">
-            <div v-for="sim in simulationResults" :key="sim.name" class="col-12 col-sm-6 col-md-3">
+          <div class="columns is-multiline is-variable is-2">
+            <div v-for="sim in simulationResults" :key="sim.name" class="column is-12 is-6-tablet is-3-tablet">
               <div
-                class="sim-persona-card rounded-borders q-pa-sm full-height column justify-between"
+                class="sim-persona-card rounded-borders p-2 full-height is-flex is-flex-direction-column is-justify-content-space-between"
                 :class="sim.allowed ? 'sim-persona-card--allowed' : 'sim-persona-card--denied'"
               >
                 <div>
-                  <div class="row items-center justify-between q-mb-xs">
-                    <div class="row items-center q-gutter-x-xs">
-                      <i :class="[sim.icon, sim.allowed ? 'text-emerald' : 'text-rose']" class="text-caption"></i>
-                      <span class="text-weight-bold text-padi-main text-caption">{{ sim.name }}</span>
+                  <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+                    <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                      <i :class="[sim.icon, sim.allowed ? 'has-text-primary' : 'has-text-danger']" class="is-size-7"></i>
+                      <span class="has-text-weight-bold is-size-7">{{ sim.name }}</span>
                     </div>
                     <span
-                      :class="sim.allowed ? 'padi-badge-emerald' : 'padi-badge-rose'"
-                      class="rounded-borders q-px-xs q-py-none text-caption text-weight-bold"
+                      :class="sim.allowed ? 'tag is-primary is-light' : 'tag is-danger is-light'"
+                      class="rounded-borders px-1 py-0 is-size-7 has-text-weight-bold"
                     >
                       {{ sim.allowed ? 'ALLOWED' : 'DENIED' }}
                     </span>
                   </div>
-                  <div class="text-padi-dim font-mono text-caption">{{ sim.desc }}</div>
+                  <div class="has-text-grey is-family-monospace is-size-7">{{ sim.desc }}</div>
                 </div>
                 <div
-                  class="text-caption q-mt-xs font-mono"
-                  :class="sim.allowed ? 'text-emerald' : 'text-rose'"
+                  class="is-size-7 mt-1 is-family-monospace"
+                  :class="sim.allowed ? 'has-text-primary' : 'has-text-danger'"
                 >
                   {{ sim.reason }}
                 </div>
@@ -271,26 +271,26 @@
             </div>
           </div>
         </div>
-      </q-card-section>
+      </section>
 
       <!-- Footer -->
-      <div class="row items-center justify-between q-px-lg q-py-sm padi-border-t padi-bg-base shrink-0">
-        <button type="button" class="padi-btn-outline rounded-borders q-px-sm q-py-xs" @click="emit('update:modelValue', false)">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-2 padi-border-t padi-bg-base is-flex-shrink-0">
+        <button type="button" class="button is-dark is-outlined is-small rounded-borders px-2 py-1" @click="emit('update:modelValue', false)">
           <span>Cancel</span>
         </button>
-        <button type="button" class="padi-btn-emerald rounded-borders q-px-sm q-py-xs" @click="applyRuleBuilder">
-          <i class="fa-solid fa-check text-caption q-mr-xs"></i>
+        <button type="button" class="button is-primary is-small rounded-borders px-2 py-1" @click="applyRuleBuilder">
+          <i class="fa-solid fa-check is-size-7 mr-1"></i>
           <span>Apply Rule to Endpoint</span>
         </button>
       </div>
-    </q-card>
-  </q-dialog>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useQuasar, copyToClipboard } from 'quasar'
-import { useCollectionsStore } from '../../stores/collections'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
+import { useCollectionsStore } from '../../stores/table'
 import { evaluateRuleSafely } from '../../utils/ruleEvaluator'
 
 const props = defineProps({
@@ -304,7 +304,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'apply'])
 
-const $q = useQuasar()
+const ui = useBuefyUi()
 const collectionsStore = useCollectionsStore()
 
 const rbExpression = ref('')
@@ -563,7 +563,7 @@ function onExpressionManualInput() {
 async function copyRuleBuilderExpr() {
   if (rbExpression.value) {
     await copyToClipboard(rbExpression.value)
-    $q.notify({ type: 'positive', message: 'Rule expression copied!' })
+    ui.notify({ type: 'positive', message: 'Rule expression copied!' })
   }
 }
 
@@ -576,7 +576,7 @@ function resetRuleBuilder() {
 function applyRuleBuilder() {
   const expr = rbExpression.value.trim() || 'public'
   emit('apply', expr)
-  $q.notify({ type: 'positive', message: 'Rule applied to endpoint access rule' })
+  ui.notify({ type: 'positive', message: 'Rule applied to endpoint access rule' })
   emit('update:modelValue', false)
 }
 
@@ -670,13 +670,13 @@ const simulationResults = computed(() => {
 })
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .mode-icon-box {
   width: 28px;
   height: 28px;
   border-radius: 8px;
   &--indigo {
-    background: #4f46e5;
+    background: var(--bulma-link);
   }
 }
 
@@ -689,7 +689,7 @@ const simulationResults = computed(() => {
 .rule-condition-row {
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.6);
-  border: 1px solid var(--padi-border, #1e293b);
+  border: 1px solid var(--padi-border, var(--bulma-border));
   transition: all 0.15s ease;
   &--grouped {
     background: rgba(99, 102, 241, 0.12);
@@ -703,11 +703,11 @@ const simulationResults = computed(() => {
   border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: transparent;
-  color: #94a3b8;
+  color: var(--bulma-text-weak);
   transition: all 0.15s ease;
   &--active {
-    border-color: #6366f1;
-    background: #6366f1;
+    border-color: var(--bulma-link);
+    background: var(--bulma-link);
     color: #ffffff;
   }
 }
@@ -743,13 +743,13 @@ const simulationResults = computed(() => {
 
 .padi-preset-tag--public {
   border: 1px solid rgba(16, 185, 129, 0.3);
-  color: #10b981;
+  color: var(--bulma-primary);
   background: rgba(16, 185, 129, 0.1);
 }
 
 .padi-preset-tag--auth_required {
   border: 1px solid rgba(99, 102, 241, 0.3);
-  color: #6366f1;
+  color: var(--bulma-link);
   background: rgba(99, 102, 241, 0.1);
 }
 
@@ -761,13 +761,13 @@ const simulationResults = computed(() => {
 
 .padi-preset-tag--admin_only {
   border: 1px solid rgba(245, 158, 11, 0.3);
-  color: #f59e0b;
+  color: var(--bulma-warning);
   background: rgba(245, 158, 11, 0.1);
 }
 
 .padi-preset-tag--owner_or_admin {
   border: 1px solid rgba(6, 182, 212, 0.3);
-  color: #06b6d4;
+  color: var(--bulma-info);
   background: rgba(6, 182, 212, 0.1);
 }
 

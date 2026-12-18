@@ -77,7 +77,9 @@ export async function apiFetch(url, options = {}) {
         // ignore
       }
     }
-    window.location.hash = '#/login'
+    if (!window.location.pathname.endsWith('/login')) {
+      window.location.assign(`${import.meta.env.BASE_URL || '/_padibase/'}login`)
+    }
     throw new Error('Unauthorized or session expired')
   }
 

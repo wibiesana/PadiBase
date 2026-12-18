@@ -1,173 +1,152 @@
 <template>
-  <q-dialog :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)">
-    <q-card class="export-modal-card padi-modal-card rounded-borders">
-      <!-- Header -->
-      <div class="row items-center justify-between q-px-lg q-py-md padi-border-b">
-        <div class="row items-center no-wrap q-gutter-x-sm">
-          <div
-            class="export-icon-box row items-center justify-center padi-badge-indigo rounded-borders"
-          >
-            <i class="fa-solid fa-file-code text-subtitle2"></i>
+  <b-modal
+    :model-value="modelValue"
+    has-modal-card
+    :can-cancel="['escape', 'outside']"
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <div class="modal-card export-modal-card">
+      <header class="modal-card-head">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1" style="flex: 1">
+          <div class="export-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-link is-light rounded-borders">
+            <i class="fa-solid fa-file-code is-size-6"></i>
           </div>
           <div>
-            <div class="text-subtitle2 text-weight-bolder text-padi-main">Export API Endpoints</div>
-            <div class="text-caption text-padi-muted text-caption-11">
+            <div class="is-size-6 has-text-weight-bold">Export API Endpoints</div>
+            <div class="is-size-7 has-text-grey-light text-caption-11">
               Download ready-to-import collections for Postman, Insomnia &amp; API clients
             </div>
           </div>
         </div>
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
-      </div>
+        <button type="button" class="delete" aria-label="close" @click="emit('update:modelValue', false)"></button>
+      </header>
 
-      <q-card-section class="q-gutter-y-md">
+      <section class="modal-card-body is-gap-2">
         <!-- Live Summary Strip -->
-        <div
-          class="summary-strip row items-center justify-between q-px-md q-py-sm padi-bg-card padi-border rounded-borders"
-        >
-          <div class="row items-center q-gutter-xs wrap">
-            <span class="stat-badge padi-badge-emerald font-mono rounded-borders text-caption-11">
-              {{ collections.length }} Tables
-            </span>
-            <span class="stat-badge padi-badge-amber font-mono rounded-borders text-caption-11">
-              {{ customEndpoints.length }} JS Functions
-            </span>
-            <span class="stat-badge padi-badge-cyan font-mono rounded-borders text-caption-11">
-              {{ storageBuckets.length }} Buckets
-            </span>
-            <span class="stat-badge padi-badge-indigo font-mono rounded-borders text-caption-11">
-              {{ canonicalSpec.totalEndpoints }} Endpoints
-            </span>
+        <div class="summary-strip is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-4 py-2 padi-bg-card padi-border rounded-borders">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <b-tag type="is-primary" class="is-family-monospace">{{ collections.length }} Tables</b-tag>
+            <b-tag type="is-warning" class="is-family-monospace">{{ customEndpoints.length }} JS Functions</b-tag>
+            <b-tag type="is-info" class="is-family-monospace">{{ storageBuckets.length }} Buckets</b-tag>
+            <b-tag type="is-link" class="is-family-monospace">{{ canonicalSpec.totalEndpoints }} Endpoints</b-tag>
           </div>
 
-          <button
-            type="button"
-            class="btn-sm-11 padi-btn-outline rounded-borders"
-            :disabled="loading"
-            @click="loadLiveExportData"
-          >
-            <i class="fa-solid fa-rotate text-caption-10" :class="{ 'fa-spin': loading }"></i>
-            <span>Refresh</span>
-          </button>
+          <b-button type="is-light" outlined size="is-small" :loading="loading" @click="loadLiveExportData">
+            <i class="fa-solid fa-rotate mr-1" :class="{ 'fa-spin': loading }"></i>
+            Refresh
+          </b-button>
         </div>
 
-        <!-- Scope Switcher (if activeCollection is provided) -->
-        <div v-if="activeCollection" class="row q-gutter-x-sm">
-          <button
-            type="button"
-            class="col justify-center rounded-borders"
-            :class="scope === 'all' ? 'padi-btn-emerald' : 'padi-btn-outline'"
+        <!-- Scope Switcher -->
+        <div v-if="activeCollection" class="is-flex is-flex-wrap-wrap is-gap-1">
+          <b-button
+            class="is-flex-grow-1"
+            size="is-small"
+            :type="scope === 'all' ? 'is-primary' : 'is-dark'"
+            :outlined="scope !== 'all'"
             @click="scope = 'all'"
           >
-            <i class="fa-solid fa-layer-group text-caption-11"></i>
-            <span>All Tables + Custom APIs</span>
-          </button>
-          <button
-            type="button"
-            class="col justify-center rounded-borders"
-            :class="scope === 'single' ? 'padi-btn-emerald' : 'padi-btn-outline'"
+            <i class="fa-solid fa-layer-group mr-1"></i>
+            All Tables + Custom APIs
+          </b-button>
+          <b-button
+            class="is-flex-grow-1"
+            size="is-small"
+            :type="scope === 'single' ? 'is-primary' : 'is-dark'"
+            :outlined="scope !== 'single'"
             @click="scope = 'single'"
           >
-            <i class="fa-solid fa-table text-caption-11"></i>
-            <span class="font-mono">Only Table: {{ activeCollection.name }}</span>
-          </button>
+            <i class="fa-solid fa-table mr-1"></i>
+            <span class="is-family-monospace">Only Table: {{ activeCollection.name }}</span>
+          </b-button>
         </div>
 
         <!-- Base URL & Included Groups -->
-        <div class="q-pa-md padi-bg-card padi-border q-gutter-y-sm rounded-borders">
-          <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-              Server Base URL (<code class="text-emerald font-mono">&#123;&#123;base_url&#125;&#125;</code>)
-            </label>
-            <input
+        <div class="p-4 padi-bg-card padi-border is-gap-1 rounded-borders">
+          <b-field label="Server Base URL ({{base_url}})">
+            <b-input
               v-model="baseUrl"
-              type="text"
               placeholder="http://127.0.0.1:8085"
-              class="padi-input full-width font-mono rounded-borders"
+              custom-class="is-family-monospace"
+              size="is-small"
             />
-          </div>
+          </b-field>
 
-          <div v-if="scope === 'all'" class="row q-col-gutter-sm q-row-gutter-sm q-pt-xs text-caption text-padi-sec">
-            <div class="col-12 col-sm-6">
-              <label class="row items-center no-wrap q-gutter-x-xs cursor-pointer">
-                <input v-model="includeTables" type="checkbox" />
-                <span>Database Tables &amp; Auth ({{ collections.length }})</span>
-              </label>
+          <div v-if="scope === 'all'" class="columns is-multiline is-variable is-2 pt-1 is-size-7">
+            <div class="column is-12 is-6-tablet">
+              <b-checkbox v-model="includeTables" type="is-primary" size="is-small">
+                Database Tables &amp; Auth ({{ collections.length }})
+              </b-checkbox>
             </div>
-            <div class="col-12 col-sm-6">
-              <label class="row items-center no-wrap q-gutter-x-xs cursor-pointer">
-                <input v-model="includeCustomApis" type="checkbox" />
-                <span>Custom SQL APIs ({{ customEndpoints.length }})</span>
-              </label>
+            <div class="column is-12 is-6-tablet">
+              <b-checkbox v-model="includeCustomApis" type="is-primary" size="is-small">
+                Custom SQL APIs ({{ customEndpoints.length }})
+              </b-checkbox>
             </div>
-            <div class="col-12 col-sm-6">
-              <label class="row items-center no-wrap q-gutter-x-xs cursor-pointer">
-                <input v-model="includeStorage" type="checkbox" />
-                <span>Storage &amp; File Upload</span>
-              </label>
+            <div class="column is-12 is-6-tablet">
+              <b-checkbox v-model="includeStorage" type="is-primary" size="is-small">
+                Storage &amp; File Upload
+              </b-checkbox>
             </div>
-            <div class="col-12 col-sm-6">
-              <label class="row items-center no-wrap q-gutter-x-xs cursor-pointer">
-                <input v-model="includeSystem" type="checkbox" />
-                <span>System, Admin, Schema, SQL &amp; Backups</span>
-              </label>
+            <div class="column is-12 is-6-tablet">
+              <b-checkbox v-model="includeSystem" type="is-primary" size="is-small">
+                System, Admin, Schema, SQL &amp; Backups
+              </b-checkbox>
             </div>
           </div>
         </div>
 
         <!-- Universal Format Action Card -->
-        <div
-          class="format-action-card row items-center justify-between q-pa-md padi-bg-card padi-border rounded-borders"
-        >
-          <div class="col">
-            <div class="row items-center q-gutter-x-xs q-mb-xs">
-              <i class="fa-solid fa-rocket text-emerald text-body2"></i>
-              <span class="text-caption text-weight-bolder text-padi-main">
+        <div class="format-action-card is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between p-4 padi-bg-card padi-border rounded-borders">
+          <div class="is-flex-grow-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 mb-1">
+              <i class="fa-solid fa-rocket has-text-primary"></i>
+              <span class="is-size-7 has-text-weight-bold">
                 Universal API Collection (Postman v2.1)
               </span>
-              <span class="badge-mini-9 padi-badge-emerald rounded-borders">
-                All API Clients
-              </span>
+              <b-tag type="is-primary" size="is-small">All API Clients</b-tag>
             </div>
-            <div class="text-caption text-padi-muted text-caption-11">
+            <div class="is-size-7 has-text-grey-light text-caption-11">
               Compatible with Postman, Insomnia, Thunder Client, Bruno, Hoppscotch &amp; Apidog
             </div>
           </div>
 
-          <div class="row items-center no-wrap q-gutter-x-xs shrink-0">
-            <button
-              type="button"
-              class="btn-action-outline padi-btn-outline rounded-borders"
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0">
+            <b-button
+              type="is-dark"
+              outlined
+              size="is-small"
               :disabled="loading || canonicalSpec.totalEndpoints === 0"
               @click="handleCopy('postman')"
             >
-              <i class="fa-regular fa-copy text-caption-11"></i>
-              <span>Copy JSON</span>
-            </button>
-            <button
-              type="button"
-              class="btn-action-emerald padi-btn-emerald rounded-borders"
+              <i class="fa-regular fa-copy mr-1"></i>
+              Copy JSON
+            </b-button>
+            <b-button
+              type="is-primary"
+              size="is-small"
               :disabled="loading || canonicalSpec.totalEndpoints === 0"
               @click="handleDownload('postman')"
             >
-              <i class="fa-solid fa-download text-caption-11"></i>
-              <span>Download .json</span>
-            </button>
+              <i class="fa-solid fa-download mr-1"></i>
+              Download .json
+            </b-button>
           </div>
         </div>
-      </q-card-section>
+      </section>
 
-      <div class="row justify-end q-px-lg q-py-sm padi-border-t padi-bg-base">
-        <button type="button" class="padi-btn-outline rounded-borders" @click="emit('update:modelValue', false)">
+      <footer class="modal-card-foot is-justify-content-flex-end">
+        <b-button type="is-light" outlined size="is-small" @click="emit('update:modelValue', false)">
           Close
-        </button>
-      </div>
-    </q-card>
-  </q-dialog>
+        </b-button>
+      </footer>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useQuasar, copyToClipboard } from 'quasar'
+import { useBuefyUi, copyToClipboard } from '../utils/buefyUi'
 import {
   buildCanonicalSpec,
   exportApiCollection,
@@ -181,7 +160,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue'])
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const loading = ref(false)
 const scope = ref('all')
@@ -236,7 +215,7 @@ watch(
 
 function handleDownload(format) {
   const res = exportApiCollection({ ...exportOptions.value, format })
-  $q.notify({
+  ui.notify({
     type: 'positive',
     message: `Downloaded ${res.filename} (${res.stats.endpointsCount} endpoints)`,
   })
@@ -245,64 +224,32 @@ function handleDownload(format) {
 async function handleCopy(format) {
   const res = exportApiCollection({ ...exportOptions.value, format, dryRun: true })
   await copyToClipboard(JSON.stringify(res.content, null, 2))
-  $q.notify({
+  ui.notify({
     type: 'positive',
     message: `Copied ${format.toUpperCase()} JSON (${res.stats.endpointsCount} endpoints) to clipboard`,
   })
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .export-modal-card {
   width: 680px;
   max-width: 95vw;
 }
-
 .export-icon-box {
   width: 36px;
   height: 36px;
   border-radius: 10px;
 }
-
 .summary-strip {
   border-radius: 12px;
   gap: 8px;
 }
-
-.stat-badge {
-  padding: 3px 8px;
-}
-
-.btn-sm-11 {
-  padding: 4px 10px;
-  font-size: 11px;
-}
-
 .format-action-card {
   border-radius: 12px;
   gap: 12px;
 }
-
-.badge-mini-9 {
-  font-size: 9px;
-  padding: 1px 6px;
-}
-
-.btn-action-outline {
-  padding: 6px 10px;
-  font-size: 11px;
-}
-
-.btn-action-emerald {
-  padding: 6px 12px;
-  font-size: 11px;
-}
-
 .text-caption-11 {
   font-size: 11px;
-}
-
-.text-caption-10 {
-  font-size: 10px;
 }
 </style>

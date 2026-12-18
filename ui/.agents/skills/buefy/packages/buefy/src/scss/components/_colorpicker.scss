@@ -1,0 +1,281 @@
+@use "bulma/sass/utilities/css-variables" as cv;
+@use "bulma/sass/utilities/initial-variables" as iv;
+@use "bulma/sass/utilities/derived-variables" as dv;
+@use "bulma/sass/utilities/mixins" as mixins;
+
+$colorpicker-radius: cv.getVar("radius") !default;
+$colorpicker-hue-selected-stroke: cv.getVar("primary") !default;
+
+.#{iv.$class-prefix}colorpicker {
+    @include cv.register-vars(
+        (
+            "colorpicker-radius": #{$colorpicker-radius},
+            "colorpicker-hue-selected-stroke": #{$colorpicker-hue-selected-stroke},
+        )
+    );
+}
+
+.#{iv.$class-prefix}colorpicker {
+    .color-name {
+        font-family: cv.getVar("family-monospace");
+        text-transform: uppercase;
+    }
+    .colorpicker-footer {
+        margin-top: 0.875rem;
+        padding-top: 0.875rem;
+        border: 1px solid cv.getVar("border");
+        border-width: 1px 0 0 0;
+
+        .colorpicker-fields {
+            margin-bottom: 0.875rem;
+
+            .field {
+                flex-grow: 1;
+
+                .field-label {
+                    margin-right: 0.5rem;
+                }
+                .control {
+                    display: flex;
+                    .input {
+                        -webkit-appearance: none;
+                        -moz-appearance: textfield;
+                        appearance: textfield;
+                        flex-grow: 1;
+                        width: 0;
+                        min-width: 42px;
+                        text-align: right;
+
+                        &::-webkit-outer-spin-button,
+                        &::-webkit-inner-spin-button {
+                            -webkit-appearance: none;
+                            margin: 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .dropdown.is-expanded .dropdown-menu,
+    .dropdown.is-expanded.is-mobile-modal .dropdown-menu {
+        width: unset;
+    }
+    .dropdown-horizontal-colorpicker {
+        display: flex;
+        flex-direction: row;
+
+        .colorpicker-footer {
+            border-width: 0 0 0 1px;
+            margin-top: 0;
+            padding-top: 0;
+            margin-left: 0.875rem;
+            padding-left: 0.875rem;
+        }
+    }
+}
+
+svg.b-colorpicker-triangle {
+    width: 200px;
+    height: 200px;
+    user-select: none;
+
+    @media (max-width: iv.$tablet) {
+        width: 100%;
+        height: auto;
+    }
+
+    .colorpicker-triangle-hue {
+        width: 100%;
+        height: 100%;
+        background: conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+    }
+
+    .colorpicker-triangle-slider {
+        &-hue,
+        &-sl {
+            &,
+            & foreignObject,
+            & g {
+                transform-origin: 50% 50%;
+            }
+        }
+    }
+
+    .hue-range-thumb,
+    .sl-range-thumb {
+        background: transparent;
+        border-radius: cv.getVar("colorpicker-radius");
+        box-shadow:
+            inset 0 0 0 1px #fff,
+            0 0 0 1px #dbdbdb;
+        cursor: grab;
+        height: calc(100% / 1 - 0.25em / 1);
+        width: calc(100% / 1 - 0.25em / 1);
+        margin: 0.125em;
+
+        &:hover {
+            box-shadow:
+                inset 0 0 0 1px #fff,
+                0 0 0 1px #b5b5b5;
+        }
+        &:focus {
+            box-shadow:
+                inset 0 0 0 1px #fff,
+                0 0 0 1px cv.getVar("colorpicker-hue-selected-stroke"),
+                0 0 0 0.125em rgba(cv.getVar("colorpicker-hue-selected-stroke"), 0.25);
+        }
+        &:active {
+            cursor: grabbing;
+        }
+    }
+}
+
+div.b-colorpicker-square {
+    position: relative;
+    aspect-ratio: 1/1;
+    user-select: none;
+
+    .colorpicker-square-slider-hue {
+        background: conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+        border-radius: cv.getVar("colorpicker-radius");
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+
+        .hue-range-thumb {
+            border-radius: calc(#{cv.getVar("colorpicker-radius")} / 1.75);
+            position: absolute;
+            aspect-ratio: 1 / 1;
+            transform: translate(-50%, -50%);
+            box-shadow:
+                inset 0 0 0 1px #fff,
+                0 0 0 1px #dbdbdb;
+            cursor: grab;
+
+            &:hover {
+                box-shadow:
+                    inset 0 0 0 1px #fff,
+                    inset 0 0 0 2px #b5b5b5,
+                    0 0 0 1px #b5b5b5;
+            }
+            &:focus {
+                box-shadow:
+                    inset 0 0 0 1px #fff,
+                    0 0 0 1px cv.getVar("colorpicker-hue-selected-stroke"),
+                    0 0 0 0.125em cv.getRgbaVar("colorpicker-hue-selected-stroke", 0.25);
+            }
+            &:active {
+                cursor: grabbing;
+            }
+        }
+    }
+    .colorpicker-square-slider-sl {
+        background: #fff;
+        border-radius: calc(cv.getVar("colorpicker-radius") * 0.5);
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+
+        &::before {
+            content: "";
+            background: linear-gradient(0deg, #000, #fff);
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            mix-blend-mode: hard-light;
+        }
+
+        .sl-range-thumb {
+            display: block;
+            border-radius: cv.getVar("colorpicker-radius");
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            transform: translate(-50%, -50%);
+            box-shadow:
+                inset 0 0 0 1px #fff,
+                0 0 0 1px #dbdbdb;
+            cursor: grab;
+
+            &:hover {
+                box-shadow:
+                    inset 0 0 0 1px #fff,
+                    inset 0 0 0 2px #b5b5b5,
+                    0 0 0 1px #b5b5b5;
+            }
+            &:focus {
+                box-shadow:
+                    inset 0 0 0 1px #fff,
+                    0 0 0 1px cv.getVar("colorpicker-hue-selected-stroke"),
+                    0 0 0 0.125em cv.getRgbaVar("colorpicker-hue-selected-stroke", 0.25);
+            }
+            &:active {
+                cursor: grabbing;
+            }
+        }
+    }
+}
+
+.b-colorpicker-alpha-slider {
+    height: 1em;
+    background-image:
+        linear-gradient(45deg, #c7c7c7 25%, transparent 25%, transparent 75%, #c7c7c7 75%, #c7c7c7),
+        linear-gradient(45deg, #c7c7c7 25%, transparent 25%, transparent 75%, #c7c7c7 75%, #c7c7c7);
+    background-size: 1em 1em;
+    background-position:
+        0.5em 0.5em,
+        0 0;
+    border-radius: cv.getVar("colorpicker-radius");
+    margin-top: 0.125em;
+    margin-bottom: 0.875rem;
+    position: relative;
+
+    .alpha-range-thumb {
+        width: 0.4em;
+        height: 1.25em;
+        border-radius: cv.getVar("colorpicker-radius");
+        box-shadow:
+            inset 0 0 0 1px #fff,
+            inset 0 0 0 2px #dbdbdb,
+            0 0 0 1px #dbdbdb;
+        cursor: grab;
+        position: absolute;
+        top: 50%;
+        left: 0;
+        transform: translate(-50%, -50%);
+
+        &:hover {
+            box-shadow:
+                inset 0 0 0 1px #fff,
+                inset 0 0 0 2px #b5b5b5,
+                0 0 0 1px #b5b5b5;
+        }
+        &:focus {
+            box-shadow:
+                inset 0 0 0 1px #fff,
+                0 0 0 1px cv.getVar("colorpicker-hue-selected-stroke"),
+                0 0 0 0.125em cv.getRgbaVar("colorpicker-hue-selected-stroke", 0.25);
+        }
+        &:active {
+            cursor: grabbing;
+        }
+
+        & > .b-tooltip {
+            &,
+            & > .tooltip-trigger {
+                position: absolute;
+                display: block;
+                top: 0;
+                right: 0;
+                bottom: 0;
+                left: 0;
+            }
+        }
+    }
+}

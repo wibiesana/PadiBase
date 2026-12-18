@@ -1,42 +1,42 @@
 <template>
-  <q-dialog :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)">
-    <q-card class="modal-w-460 padi-modal-card rounded-borders">
-      <div class="row items-center justify-between q-px-lg q-py-md padi-border-b">
-        <div class="row items-center q-gutter-x-sm">
-          <div class="modal-icon-34 row items-center justify-center padi-badge-rose rounded-borders">
+  <b-modal :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)" has-modal-card :can-cancel="['escape', 'outside']" >
+    <div class="modal-w-460 padi-modal-card rounded-borders">
+      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+          <div class="modal-icon-34 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-danger is-light rounded-borders">
             <i class="fa-solid fa-triangle-exclamation text-body2"></i>
           </div>
-          <div class="text-subtitle2 text-weight-bolder text-padi-main">
+          <div class="is-size-6 has-text-weight-bold">
             Delete Bucket "{{ bucket?.name }}"
           </div>
         </div>
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
+        <b-button outlined rounded size="is-small" type="is-dark" @click="emit('update:modelValue', false)"><i class="fa-solid fa-xmark"></i></b-button>
       </div>
 
-      <q-card-section class="q-gutter-y-md">
-        <div class="badge-alert q-pa-sm padi-badge-rose rounded-borders text-caption text-weight-medium lh-normal">
-          All files inside bucket <strong class="font-mono">"{{ bucket?.name }}"</strong> will be permanently deleted and cannot be recovered!
+      <section class="is-gap-2">
+        <div class="badge-alert p-2 tag is-danger is-light rounded-borders is-size-7 has-text-weight-medium lh-normal">
+          All files inside bucket <strong class="is-family-monospace">"{{ bucket?.name }}"</strong> will be permanently deleted and cannot be recovered!
         </div>
 
         <div>
-          <label class="block text-caption text-padi-sec q-mb-xs">
-            Type <code class="text-rose text-weight-bolder">delete</code> below to confirm:
+          <label class="is-block is-size-7 mb-1">
+            Type <code class="has-text-danger has-text-weight-bold">delete</code> below to confirm:
           </label>
           <input
             v-model="deleteConfirmText"
             type="text"
             placeholder="Type delete here..."
-            class="padi-input full-width font-mono rounded-borders"
+            class="input is-small is-fullwidth is-family-monospace rounded-borders"
             @keyup.enter="confirmDeleteBucketSubmit"
           />
         </div>
-      </q-card-section>
+      </section>
 
-      <div class="row justify-end q-gutter-x-sm q-px-lg q-py-sm padi-border-t padi-bg-base">
-        <button type="button" class="padi-btn-outline rounded-borders" @click="emit('update:modelValue', false)">Cancel</button>
+      <div class="is-flex is-flex-justify-content-flex-end is-gap-1 px-5 py-2 padi-border-t padi-bg-base">
+        <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="emit('update:modelValue', false)">Cancel</button>
         <button
           type="button"
-          class="padi-btn-danger rounded-borders"
+          class="button is-danger is-small rounded-borders"
           :disabled="deleteConfirmText.trim().toLowerCase() !== 'delete'"
           @click="confirmDeleteBucketSubmit"
         >
@@ -44,13 +44,13 @@
           <span>Delete Permanently</span>
         </button>
       </div>
-    </q-card>
-  </q-dialog>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue'
-import { useQuasar } from 'quasar'
+import { useBuefyUi } from '@/utils/buefyUi'
 import { useStorageStore } from '../../stores/storage'
 
 const props = defineProps({
@@ -61,7 +61,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const storage = useStorageStore()
-const $q = useQuasar()
+const ui = useBuefyUi()
 const deleteConfirmText = ref('')
 
 watch(
@@ -73,21 +73,21 @@ watch(
 
 async function confirmDeleteBucketSubmit() {
   if (deleteConfirmText.value.trim().toLowerCase() !== 'delete' || !props.bucket) {
-    $q.notify({ type: 'warning', message: 'Must type "delete" to delete bucket' })
+    ui.notify({ type: 'warning', message: 'Must type "delete" to delete bucket' })
     return
   }
   try {
     const name = props.bucket.name
     await storage.deleteBucket(name)
     emit('update:modelValue', false)
-    $q.notify({ type: 'positive', message: `Bucket "${name}" permanently deleted.` })
+    ui.notify({ type: 'positive', message: `Bucket "${name}" permanently deleted.` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   }
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .modal-w-460 {
   width: 460px;
   max-width: 94vw;

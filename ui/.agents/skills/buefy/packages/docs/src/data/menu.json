@@ -1,0 +1,124 @@
+{
+    "documentation": [
+        {
+            "category": "Getting Started",
+            "categoryIcon": "rocket-launch",
+            "categoryColor": "primary",
+            "pages": [
+                "documentation/start",
+                {
+                    "category": "Customization",
+                    "pages": [
+                        "documentation/sass",
+                        "documentation/css-variables",
+                        "documentation/theme-switching"
+                    ]
+                },
+                "documentation/constructor-options",
+                "documentation/typography"
+            ]
+        },
+        {
+            "category": "AI",
+            "categoryIcon": "robot",
+            "categoryColor": "dark",
+            "pages": ["documentation/ai-skill", "documentation/buefy-mcp"]
+        },
+        {
+            "category": "Layout",
+            "categoryIcon": "view-dashboard",
+            "categoryColor": "info",
+            "pages": ["documentation/layout"]
+        },
+        {
+            "category": "Actions",
+            "categoryIcon": "cursor-default-click",
+            "categoryColor": "warning",
+            "pages": [
+                "documentation/button",
+                "documentation/dialog",
+                "documentation/dropdown",
+                "documentation/modal"
+            ]
+        },
+        {
+            "category": "Data Display",
+            "categoryIcon": "eye",
+            "categoryColor": "success",
+            "pages": [
+                "documentation/badge",
+                "documentation/carousel",
+                "documentation/collapse",
+                "documentation/icon",
+                "documentation/image",
+                "documentation/loading",
+                "documentation/message",
+                "documentation/notification",
+                "documentation/progress",
+                "documentation/skeleton",
+                "documentation/snackbar",
+                "documentation/table",
+                "documentation/tag",
+                "documentation/tree",
+                "documentation/toast",
+                "documentation/tooltip"
+            ]
+        },
+        {
+            "category": "Form Controls",
+            "categoryIcon": "keyboard",
+            "categoryColor": "danger",
+            "pages": [
+                "documentation/autocomplete",
+                "documentation/checkbox",
+                "documentation/clockpicker",
+                "documentation/colorpicker",
+                "documentation/datepicker",
+                "documentation/datetimepicker",
+                "documentation/field",
+                "documentation/input",
+                "documentation/numberinput",
+                "documentation/radio",
+                "documentation/rate",
+                "documentation/select",
+                "documentation/slider",
+                "documentation/switch",
+                "documentation/taginput",
+                "documentation/timepicker",
+                "documentation/upload"
+            ]
+        },
+        {
+            "category": "Navigation",
+            "categoryIcon": "compass",
+            "categoryColor": "link",
+            "pages": [
+                "documentation/breadcrumb",
+                "documentation/menu",
+                "documentation/navbar",
+                "documentation/pagination",
+                "documentation/sidebar",
+                "documentation/steps",
+                "documentation/tabs"
+            ]
+        }
+    ],
+    "extensions": [
+        {
+            "category": "Input format",
+            "pages": ["extensions/cleavejs"]
+        },
+        {
+            "category": "Validation",
+            "pages": ["extensions/veevalidate"]
+        },
+        {
+            "category": "Drag & drop",
+            "pages": ["extensions/sortablejs"]
+        },
+        {
+            "category": "Mixins",
+            "pages": ["extensions/vuebreakpointmixin"]
+        }
+    ]
+}

@@ -1,41 +1,41 @@
 <template>
-  <q-dialog
+  <b-modal
     :model-value="modelValue"
-    position="right"
-    full-height
+    
+    
     @update:model-value="emit('update:modelValue', $event)"
-  >
-    <q-card class="padi-drawer-card column full-height no-wrap drawer-main-card">
+   has-modal-card :can-cancel="['escape', 'outside']" class="padi-buefy-drawer">
+    <div class="padi-drawer-card is-flex is-flex-direction-column full-height is-flex-wrap-nowrap drawer-main-card">
       <!-- ================= DRAWER HEADER ================= -->
       <div
-        class="row items-center justify-between q-px-md padi-border-b padi-bg-surface drawer-header-bar"
+        class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-4 padi-border-b padi-bg-surface drawer-header-bar"
       >
-        <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
-          <div class="row items-center justify-center shrink-0 drawer-sub-icon rounded-borders">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-flex-shrink-0 drawer-sub-icon rounded-borders">
             <i class="fa-solid fa-code text-body2"></i>
           </div>
           <div class="ellipsis">
-            <div class="text-weight-bolder text-padi-main ellipsis text-subtitle2">
+            <div class="has-text-weight-bold ellipsis is-size-6">
               Storage API &amp; URL Examples
             </div>
-            <div class="text-padi-muted ellipsis text-caption-11">
+            <div class="has-text-grey-light ellipsis text-caption-11">
               Live file URLs, upload endpoints, and SDK / Fetch / cURL snippets for
-              <span class="font-mono text-emerald">{{ effectiveBucket }}</span>.
+              <span class="is-family-monospace has-text-primary">{{ effectiveBucket }}</span>.
             </div>
           </div>
         </div>
 
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
+        <b-button outlined rounded size="is-small" type="is-dark" @click="emit('update:modelValue', false)"><i class="fa-solid fa-xmark"></i></b-button>
       </div>
 
       <!-- ================= DRAWER BODY: LEFT TABS + RIGHT CONTENT ================= -->
-      <div class="col row no-wrap overflow-hidden">
+      <div class="padi-drawer-split-body is-flex-grow-1 min-height-0 is-flex is-flex-wrap-nowrap is-clipped">
         <!-- Left Sidebar Tabs -->
         <aside
-          class="padi-bg-sub padi-border-r column no-wrap overflow-auto q-pa-sm shrink-0 w-215 gap-4"
+          class="padi-drawer-split-sidebar padi-bg-sub padi-border-r is-flex is-flex-direction-column is-flex-wrap-nowrap overflow-auto p-2 is-flex-shrink-0 w-215 gap-4"
         >
           <div
-            class="q-px-xs q-pt-xs q-pb-xs text-padi-dim text-weight-bolder text-uppercase text-caption-10 tracking-wide"
+            class="padi-drawer-group-label px-1 pt-1 pb-1 has-text-grey has-text-weight-bold is-uppercase text-caption-10 tracking-wide"
           >
             Storage Endpoints
           </div>
@@ -54,26 +54,26 @@
         </aside>
 
         <!-- Right Content Area -->
-        <div class="col scroll-y q-pa-lg padi-bg-surface q-pb-xl min-w-0 min-h-0">
-          <div class="column no-wrap q-gutter-y-md">
+        <div ref="contentScrollRef" class="padi-drawer-split-content is-flex-grow-1 min-width-0 min-height-0 overflow-auto p-5 padi-bg-surface pb-6">
+          <div class="is-flex is-flex-direction-column is-flex-wrap-nowrap is-gap-2">
             <!-- Sample Context Bar -->
-          <div class="q-pa-sm padi-bg-sub padi-border rounded-borders">
-            <div class="row q-col-gutter-sm items-end">
-              <div class="col-12 col-sm-5">
-                <label class="block text-padi-dim text-weight-bold text-caption-10 q-mb-xs">
+          <div class="p-2 padi-bg-sub padi-border rounded-borders">
+            <div class="columns is-multiline is-variable is-2 is-align-items-flex-end">
+              <div class="column is-12 is-5-tablet">
+                <label class="is-block has-text-grey has-text-weight-bold text-caption-10 mb-1">
                   Bucket
                 </label>
-                <div class="row no-wrap q-gutter-x-xs">
+                <div class="is-flex is-flex-wrap-nowrap is-gap-1">
                   <input
                     v-model="sampleBucket"
                     type="text"
                     placeholder="avatar"
-                    class="padi-input col font-mono rounded-borders text-caption-11"
+                    class="input is-small is-flex-grow-1 is-family-monospace rounded-borders text-caption-11"
                   />
                   <select
                     v-if="storage.buckets.length > 0"
                     :value="storage.buckets.some((b) => b.name === sampleBucket) ? sampleBucket : ''"
-                    class="padi-select font-mono rounded-borders text-caption-11 w-110"
+                    class="input is-small is-family-monospace rounded-borders text-caption-11 w-110"
                     @change="onBucketPick($event.target.value)"
                   >
                     <option value="" disabled>Pick...</option>
@@ -84,29 +84,26 @@
                 </div>
               </div>
 
-              <div class="col-12 col-sm-7">
-                <label class="block text-padi-dim text-weight-bold text-caption-10 q-mb-xs">
+              <div class="column is-12 is-7-tablet">
+                <label class="is-block has-text-grey has-text-weight-bold text-caption-10 mb-1">
                   Filename
-                  <span v-if="isRecordFile && sampleRecordId" class="text-cyan font-mono">
-                    (record: {{ sampleRecordId }})
-                  </span>
                 </label>
                 <input
                   v-model="sampleFilename"
                   type="text"
                   placeholder="example.png"
-                  class="padi-input full-width font-mono rounded-borders text-caption-11"
+                  class="input is-small is-fullwidth is-family-monospace rounded-borders text-caption-11"
                 />
               </div>
             </div>
           </div>
 
           <!-- Endpoint Title & Description -->
-          <div class="q-pb-sm padi-border-b">
-            <div class="text-subtitle2 text-weight-bolder text-padi-main">
+          <div class="pb-2 padi-border-b">
+            <div class="is-size-6 has-text-weight-bold">
               {{ activeTab === 'access_rules' ? `Access Rules (${effectiveBucket})` : currentDoc.title }}
             </div>
-            <div class="text-padi-muted text-caption-11 q-mt-xs">
+            <div class="has-text-grey-light text-caption-11 mt-1">
               {{
                 activeTab === 'access_rules'
                   ? 'Configure per-bucket access rules for viewing, uploading, listing, and deleting files.'
@@ -117,42 +114,38 @@
 
           <!-- Access Rules Settings Panel -->
           <template v-if="activeTab === 'access_rules'">
-            <div class="column no-wrap q-gutter-y-md">
+            <div class="is-flex is-flex-direction-column is-flex-wrap-nowrap is-gap-2">
               <div
                 v-for="ruleItem in ruleFields"
                 :key="ruleItem.key"
-                class="q-pa-md padi-bg-sub padi-border rounded-borders q-gutter-y-xs"
+                class="p-4 padi-bg-sub padi-border rounded-borders is-gap-1"
               >
-                <div class="row wrap items-center justify-between q-gutter-xs">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1">
                   <div>
-                    <div class="text-caption text-weight-bold text-padi-main">{{ ruleItem.label }}</div>
-                    <div class="text-caption-10 font-mono text-padi-dim">{{ ruleItem.endpoint }}</div>
+                    <div class="is-size-7 has-text-weight-bold">{{ ruleItem.label }}</div>
+                    <div class="text-caption-10 is-family-monospace has-text-grey">{{ ruleItem.endpoint }}</div>
                   </div>
-                  <div class="row items-center q-gutter-x-xs">
+                  <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
                     <button
                       type="button"
-                      class="cursor-pointer rounded-borders q-px-xs text-caption-10 font-mono"
-                      :class="bucketRules[ruleItem.key] === 'public' ? 'padi-badge-emerald' : 'padi-badge-slate'"
+                      class="is-clickable rounded-borders px-1 text-caption-10 is-family-monospace"
+                      :class="bucketRules[ruleItem.key] === 'public' ? 'tag is-primary is-light' : 'tag is-light'"
                       @click="bucketRules[ruleItem.key] = 'public'"
                     >
                       Public
                     </button>
                     <button
                       type="button"
-                      class="cursor-pointer rounded-borders q-px-xs text-caption-10 font-mono"
-                      :class="
-                        bucketRules[ruleItem.key] === '@request.auth.id != &quot;&quot;'
-                          ? 'padi-badge-cyan'
-                          : 'padi-badge-slate'
-                      "
+                      class="is-clickable rounded-borders px-1 text-caption-10 is-family-monospace"
+                      :class="bucketRules[ruleItem.key] === '@request.auth.id != &quot;&quot;' ? 'tag is-info is-light' : 'tag is-light'"
                       @click="bucketRules[ruleItem.key] = '@request.auth.id != &quot;&quot;'"
                     >
                       Require Auth
                     </button>
                     <button
                       type="button"
-                      class="cursor-pointer rounded-borders q-px-xs text-caption-10 font-mono"
-                      :class="bucketRules[ruleItem.key] === 'admin' ? 'padi-badge-amber' : 'padi-badge-slate'"
+                      class="is-clickable rounded-borders px-1 text-caption-10 is-family-monospace"
+                      :class="bucketRules[ruleItem.key] === 'admin' ? 'tag is-warning is-light' : 'tag is-light'"
                       @click="bucketRules[ruleItem.key] = 'admin'"
                     >
                       Admin Only
@@ -163,21 +156,21 @@
                   v-model="bucketRules[ruleItem.key]"
                   type="text"
                   :placeholder="ruleItem.placeholder"
-                  class="padi-input full-width font-mono rounded-borders q-px-sm text-caption-11"
+                  class="input is-small is-fullwidth is-family-monospace rounded-borders px-2 text-caption-11"
                 />
               </div>
 
-              <div class="row items-center justify-between q-pt-xs">
-                <span class="text-caption-11 text-padi-muted">
-                  Custom expressions supported, e.g. <code class="text-cyan">@request.auth.role = "staff"</code>
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pt-1">
+                <span class="text-caption-11 has-text-grey-light">
+                  Custom expressions supported, e.g. <code class="has-text-info">@request.auth.role = "staff"</code>
                 </span>
                 <button
                   type="button"
-                  class="padi-btn-emerald rounded-borders q-px-md q-py-xs text-caption"
+                  class="button is-primary is-small rounded-borders px-4 py-1 is-size-7"
                   :disabled="savingRules"
                   @click="saveBucketRules"
                 >
-                  <i class="fa-solid fa-floppy-disk q-mr-xs"></i>
+                  <i class="fa-solid fa-floppy-disk mr-1"></i>
                   <span>{{ savingRules ? 'Saving...' : 'Save Access Rules' }}</span>
                 </button>
               </div>
@@ -187,31 +180,31 @@
           <template v-else>
           <!-- Method & URL Bar -->
           <div
-            class="row wrap items-center justify-between q-gutter-sm q-pa-sm padi-bg-sub padi-border font-mono rounded-borders border-emerald-glow"
+            class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2 p-2 padi-bg-sub padi-border is-family-monospace rounded-borders"
           >
-            <div class="row wrap items-center q-gutter-x-sm min-w-0">
-              <span :class="currentDoc.badgeClass" class="badge-chip-10 rounded-borders text-caption-10 shrink-0">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-2 min-width-0">
+              <span :class="currentDoc.badgeClass" class="tag is-family-monospace is-flex-shrink-0">
                 {{ currentDoc.method }}
               </span>
-              <span class="text-white text-weight-bold url-wrap text-caption">
+              <span class="has-text-weight-bold url-wrap is-size-7">
                 {{ currentDoc.path }}
               </span>
             </div>
-            <div class="row items-center no-wrap q-gutter-x-xs shrink-0">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0">
               <button
                 type="button"
-                class="padi-btn-outline badge-chip-11 rounded-borders text-caption-11"
+                class="button is-dark is-outlined is-small"
                 @click="copyText(currentDoc.path)"
               >
-                <i class="fa-regular fa-copy text-caption-10"></i>
+                <i class="fa-regular fa-copy mr-1"></i>
                 <span>Copy Path</span>
               </button>
               <button
                 type="button"
-                class="padi-btn-emerald badge-chip-11 rounded-borders text-caption-11"
+                class="button is-primary is-small"
                 @click="copyText(baseUrl + currentDoc.path)"
               >
-                <i class="fa-solid fa-link text-caption-10"></i>
+                <i class="fa-solid fa-link mr-1"></i>
                 <span>Copy URL</span>
               </button>
             </div>
@@ -219,14 +212,14 @@
 
           <!-- 1. Request Code Snippet (JS SDK / JS Fetch / cURL) -->
           <div>
-            <div class="row wrap items-center justify-between q-gutter-xs q-mb-xs">
-              <div class="row items-center padi-bg-sub padi-border rounded-borders pad-3 gap-4">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1 mb-2">
+              <div class="is-flex is-align-items-center padi-bg-sub padi-border rounded-borders p-1 is-gap-1">
                 <button
                   v-for="mode in snippetModes"
                   :key="mode.id"
                   type="button"
-                  class="cursor-pointer"
-                  :class="snippetMode === mode.id ? 'tab-btn--active-emerald' : 'tab-btn--inactive'"
+                  class="button is-small"
+                  :class="snippetMode === mode.id ? 'is-primary' : 'is-ghost'"
                   @click="snippetMode = mode.id"
                 >
                   {{ mode.label }}
@@ -235,45 +228,45 @@
 
               <button
                 type="button"
-                class="padi-btn-outline badge-chip-10 rounded-borders text-caption-10"
+                class="button is-dark is-outlined is-small"
                 @click="copyText(activeSnippetText)"
               >
-                <i class="fa-regular fa-copy text-caption-9"></i>
+                <i class="fa-regular fa-copy mr-1"></i>
                 <span>Copy Snippet</span>
               </button>
             </div>
 
             <pre
-              class="q-pa-md padi-bg-code padi-border font-mono text-emerald overflow-auto q-my-none code-box-260 code-wrap rounded-borders text-caption-11 lh-15"
+              class="p-3 padi-bg-code padi-border is-family-monospace has-text-white overflow-auto my-0 code-box-260 code-wrap rounded-borders is-size-7"
             >{{ activeSnippetText }}</pre>
           </div>
 
           <!-- 2. Response Preview -->
           <div>
-            <div class="row wrap items-center justify-between q-gutter-xs q-mb-xs">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1 mb-2">
               <div
-                class="row items-center q-gutter-x-xs text-cyan text-weight-bolder text-uppercase text-caption-11"
+                class="is-flex is-align-items-center is-gap-1 has-text-info has-text-weight-bold is-uppercase is-size-7"
               >
-                <i class="fa-solid fa-code text-caption-10"></i>
+                <i class="fa-solid fa-code"></i>
                 <span>{{ currentDoc.responseLabel || 'JSON Response (Padi Framework)' }}</span>
               </div>
-              <div class="row items-center q-gutter-x-xs">
-                <span class="font-mono text-padi-muted text-weight-bold text-caption-10">
+              <div class="is-flex is-align-items-center is-gap-1">
+                <span class="is-family-monospace has-text-grey-light has-text-weight-bold is-size-7">
                   {{ currentDoc.statusCode }}
                 </span>
                 <button
                   type="button"
-                  class="padi-btn-outline badge-mini-pad rounded-borders text-caption-10"
+                  class="button is-dark is-outlined is-small"
                   @click="copyText(currentDoc.responseJson)"
                 >
-                  <i class="fa-regular fa-copy text-caption-9"></i>
+                  <i class="fa-regular fa-copy mr-1"></i>
                   <span>Copy</span>
                 </button>
               </div>
             </div>
 
             <pre
-              class="q-pa-md padi-bg-code padi-border font-mono text-cyan overflow-auto q-my-none code-box-220 code-wrap rounded-borders text-caption-11 lh-15"
+              class="p-3 padi-bg-code padi-border is-family-monospace has-text-info overflow-auto my-0 code-box-220 code-wrap rounded-borders is-size-7"
             >{{ currentDoc.responseJson }}</pre>
           </div>
           </template>
@@ -282,18 +275,18 @@
       </div>
 
       <!-- ================= DRAWER FOOTER ================= -->
-      <div class="row justify-end q-px-lg q-py-sm padi-border-t padi-bg-base no-shrink">
-        <button type="button" class="padi-btn-outline" @click="emit('update:modelValue', false)">
+      <footer class="is-flex is-justify-content-flex-end px-4 py-2 padi-border-t padi-bg-base is-flex-shrink-0">
+        <button type="button" class="button is-dark is-outlined is-small" @click="emit('update:modelValue', false)">
           Close
         </button>
-      </div>
-    </q-card>
-  </q-dialog>
+      </footer>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { useQuasar, copyToClipboard } from 'quasar'
+import { ref, computed, watch, nextTick } from 'vue'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { useStorageStore } from '../../stores/storage'
 import { apiFetch } from '../../utils/api'
 
@@ -306,16 +299,21 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const storage = useStorageStore()
-const $q = useQuasar()
+const ui = useBuefyUi()
 
 const baseUrl = window.location.origin
 
 const activeTab = ref('get_file')
+const contentScrollRef = ref(null)
+
+watch(activeTab, () => {
+  nextTick(() => {
+    contentScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  })
+})
 const snippetMode = ref('sdk')
 const sampleBucket = ref('avatar')
 const sampleFilename = ref('example.png')
-const sampleRecordId = ref('')
-const isRecordFile = ref(false)
 
 const snippetModes = [
   { id: 'sdk', label: 'JS SDK' },
@@ -414,9 +412,9 @@ async function saveBucketRules() {
       },
     })
     allStorageRules.value = nextRules
-    $q.notify({ type: 'positive', message: `Access rules saved for bucket "${bucket}"` })
+    ui.notify({ type: 'positive', message: `Access rules saved for bucket "${bucket}"` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to save access rules' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to save access rules' })
   } finally {
     savingRules.value = false
   }
@@ -429,14 +427,8 @@ function initContext() {
     const f = props.initialFile
     sampleBucket.value = f.collection || f.bucket || 'avatar'
     sampleFilename.value = f.file_name || f.name || 'example.png'
-    const recId = f.record_id && f.record_id !== '-' ? f.record_id : ''
-    sampleRecordId.value = recId
-    isRecordFile.value = Boolean(f.url?.startsWith('/api/files/') && recId)
     return
   }
-
-  isRecordFile.value = false
-  sampleRecordId.value = ''
 
   const pickedBucket =
     storage.selectedBucket !== '__all__'
@@ -473,8 +465,6 @@ watch(
 function onBucketPick(bucketName) {
   if (!bucketName) return
   sampleBucket.value = bucketName
-  isRecordFile.value = false
-  sampleRecordId.value = ''
   const match = storage.files.find((f) => (f.collection || f.bucket) === bucketName)
   if (match) {
     sampleFilename.value = match.file_name || match.name || 'example.png'
@@ -489,20 +479,10 @@ const currentDoc = computed(() => {
   const filename = effectiveFilename.value
   const encBucket = encodeURIComponent(bucket)
   const encFile = encodeURIComponent(filename)
-  const recId = sampleRecordId.value.trim()
-  const useRecordPath = isRecordFile.value && recId
 
-  const filePath = useRecordPath
-    ? `/api/files/${encBucket}/${encodeURIComponent(recId)}/${encFile}`
-    : `/api/storage/${encBucket}/${encFile}`
-
-  const sdkGetUrlCall = useRecordPath
-    ? `padi.storage.getUrl('${bucket}', '${recId}', '${filename}')`
-    : `padi.storage.getUrl('${bucket}', '${filename}')`
-
-  const sdkDownloadCall = useRecordPath
-    ? `padi.storage.getUrl('${bucket}', '${recId}', '${filename}', { download: 1 })`
-    : `padi.storage.getUrl('${bucket}', '${filename}', { download: 1 })`
+  const filePath = `/api/storage/${encBucket}/${encFile}`
+  const sdkGetUrlCall = `padi.storage.getUrl('${bucket}', '${filename}')`
+  const sdkDownloadCall = `padi.storage.getUrl('${bucket}', '${filename}', { download: 1 })`
 
   const docsMap = {
     get_file: {
@@ -652,11 +632,11 @@ const activeSnippetText = computed(() => {
 
 async function copyText(str) {
   await copyToClipboard(str)
-  $q.notify({ type: 'positive', message: 'Disalin ke clipboard!' })
+  ui.notify({ type: 'positive', message: 'Disalin ke clipboard!' })
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .drawer-main-card {
   width: 960px;
   max-width: 95vw;
@@ -711,7 +691,7 @@ async function copyText(str) {
 }
 
 .border-emerald-glow {
-  border-color: rgba(16, 185, 129, 0.35) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
 }
 
 .badge-chip-11 {
@@ -740,8 +720,8 @@ async function copyText(str) {
   font-weight: 700;
   border-radius: 6px;
   border: none;
-  background: #059669;
-  color: #ffffff;
+  background: var(--bulma-primary);
+  color: var(--bulma-primary-invert);
 }
 
 .tab-btn--inactive {
@@ -751,7 +731,7 @@ async function copyText(str) {
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: #94a3b8;
+  color: var(--bulma-text-weak);
 }
 
 .min-w-0 {

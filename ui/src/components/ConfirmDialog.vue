@@ -1,77 +1,67 @@
 <template>
-  <q-dialog ref="dialogRef" :persistent="persistent" @hide="onDialogHide">
-    <q-card class="padi-modal-card padi-confirm-dialog rounded-borders">
-      <!-- Header -->
-      <q-card-section class="row items-center justify-between q-px-lg q-py-md padi-border-b">
-        <div class="row items-center q-gutter-x-sm no-wrap">
-          <div class="modal-icon-34 row items-center justify-center rounded-borders" :class="badgeClass">
-            <q-icon :name="resolvedIcon" size="18px" />
+  <b-modal
+    :model-value="modelValue"
+    :can-cancel="persistent ? false : ['escape', 'outside']"
+    has-modal-card
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <div class="modal-card padi-confirm-dialog">
+      <header class="modal-card-head">
+        <div class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap" style="flex: 1">
+          <div class="modal-icon-34 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center rounded-borders" :class="badgeClass">
+            <i :class="resolvedIcon" style="font-size: 16px"></i>
           </div>
-          <div class="text-subtitle2 text-weight-bolder text-padi-main">
-            {{ title }}
-          </div>
+          <p class="modal-card-title is-size-6 has-text-weight-bold">{{ title }}</p>
         </div>
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" @click="onDialogCancel" />
-      </q-card-section>
+        <button type="button" class="delete" aria-label="close" @click="handleCancel"></button>
+      </header>
 
-      <!-- Body -->
-      <q-card-section class="q-px-lg q-py-md q-gutter-y-md">
-        <div class="text-body2 text-padi-sec lh-normal">
+      <section class="modal-card-body is-gap-2">
+        <div style="font-size: 13px; line-height: 1.5">
           {{ message }}
         </div>
 
         <div
           v-if="warningNote"
-          class="q-pa-sm padi-badge-rose rounded-borders text-caption text-weight-medium lh-normal"
+          class="p-2 tag is-danger is-light rounded-borders is-size-7 has-text-weight-medium"
         >
           {{ warningNote }}
         </div>
 
-        <div v-if="prompt">
-          <q-input
+        <b-field v-if="prompt">
+          <b-input
             v-model="promptValue"
-            dark
-            outlined
-            dense
             autofocus
             :placeholder="promptPlaceholder"
-            input-class="font-mono"
-            color="negative"
+            custom-class="is-family-monospace"
             @keyup.enter="handleConfirm"
           />
-        </div>
-      </q-card-section>
+        </b-field>
+      </section>
 
-      <!-- Actions -->
-      <q-card-actions align="right" class="q-px-lg q-py-sm q-gutter-x-sm padi-border-t padi-bg-base">
-        <q-btn
-          flat
-          no-caps
-          :label="cancelLabel"
-          color="grey-4"
-          class="padi-confirm-cancel-btn"
-          @click="onDialogCancel"
-        />
-        <q-btn
-          unelevated
-          no-caps
-          :label="okLabel"
-          :color="okColor"
-          :icon="resolvedOkIcon"
-          :disable="isOkDisabled"
-          class="text-weight-bold q-px-md"
+      <footer class="modal-card-foot is-justify-content-flex-end is-gap-1">
+        <b-button type="is-light" outlined size="is-small" @click="handleCancel">
+          {{ cancelLabel }}
+        </b-button>
+        <b-button
+          :type="buefyOkType"
+          size="is-small"
+          :icon-left="resolvedOkIcon"
+          :disabled="isOkDisabled"
           @click="handleConfirm"
-        />
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
+        >
+          {{ okLabel }}
+        </b-button>
+      </footer>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
-import { useDialogPluginComponent } from 'quasar'
 
 const props = defineProps({
+  modelValue: { type: Boolean, default: true },
   title: { type: String, default: 'Confirm Action' },
   message: { type: String, default: '' },
   warningNote: { type: String, default: '' },
@@ -91,15 +81,19 @@ const props = defineProps({
   confirmKeyword: { type: String, default: '' },
 })
 
-defineEmits([...useDialogPluginComponent.emits])
-
-const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } = useDialogPluginComponent()
+const emit = defineEmits(['update:modelValue', 'ok', 'cancel'])
 const promptValue = ref('')
 
 const badgeClass = computed(() => {
   if (props.variant === 'warning') return 'padi-badge-amber'
   if (props.variant === 'info') return 'padi-badge-emerald'
   return 'padi-badge-rose'
+})
+
+const buefyOkType = computed(() => {
+  if (props.okColor === 'positive' || props.variant === 'info') return 'is-primary'
+  if (props.okColor === 'warning' || props.variant === 'warning') return 'is-warning'
+  return 'is-danger'
 })
 
 const resolvedIcon = computed(() => {
@@ -110,9 +104,9 @@ const resolvedIcon = computed(() => {
 })
 
 const resolvedOkIcon = computed(() => {
-  if (props.okIcon) return props.okIcon
-  if (props.variant === 'danger') return 'fa-solid fa-trash-can'
-  return undefined
+  if (props.okIcon) return props.okIcon.replace(/^fa-\w+\s+fa-/, '')
+  if (props.variant === 'danger') return 'trash-can'
+  return ''
 })
 
 const isOkDisabled = computed(() => {
@@ -122,18 +116,19 @@ const isOkDisabled = computed(() => {
 
 function handleConfirm() {
   if (isOkDisabled.value) return
-  onDialogOK(props.prompt ? promptValue.value : true)
+  emit('ok', props.prompt ? promptValue.value : true)
+  emit('update:modelValue', false)
+}
+
+function handleCancel() {
+  emit('cancel')
+  emit('update:modelValue', false)
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .padi-confirm-dialog {
   width: 100%;
   max-width: 440px;
-}
-
-.padi-confirm-cancel-btn {
-  border: 1px solid #1e293b;
-  padding: 6px 14px;
 }
 </style>

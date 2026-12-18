@@ -7,6 +7,10 @@ export const useStorageStore = defineStore('storage', {
     files: [],
     totalFiles: 0,
     totalBytes: 0,
+    filteredTotal: 0,
+    page: 1,
+    limit: 60,
+    totalPages: 1,
     selectedBucket: '__all__',
     bucketSearch: '',
     fileSearch: '',
@@ -22,45 +26,30 @@ export const useStorageStore = defineStore('storage', {
       return state.buckets.filter((b) => (b.name || '').toLowerCase().includes(q))
     },
 
-    filteredFiles: (state) => {
-      return state.files.filter((f) => {
-        if (state.selectedBucket !== '__all__' && f.collection !== state.selectedBucket) {
-          return false
-        }
-        if (state.typeFilter !== 'all') {
-          const mime = (f.mime_type || '').toLowerCase()
-          if (state.typeFilter === 'image' && !f.is_image) return false
-          if (state.typeFilter === 'pdf' && !mime.includes('pdf') && !mime.includes('document')) {
-            return false
-          }
-          if (state.typeFilter === 'media' && !mime.startsWith('video/') && !mime.startsWith('audio/')) {
-            return false
-          }
-          if (
-            state.typeFilter === 'other' &&
-            (f.is_image || mime.includes('pdf') || mime.startsWith('video/') || mime.startsWith('audio/'))
-          ) {
-            return false
-          }
-        }
-        if (state.fileSearch.trim()) {
-          const q = state.fileSearch.trim().toLowerCase()
-          return (
-            (f.file_name || '').toLowerCase().includes(q) ||
-            (f.collection || '').toLowerCase().includes(q) ||
-            (f.record_id || '').toLowerCase().includes(q)
-          )
-        }
-        return true
-      })
-    },
+    filteredFiles: (state) => state.files,
   },
 
   actions: {
-    async fetchStorage() {
+    async fetchStorage(resetPage = false) {
+      if (resetPage) {
+        this.page = 1
+      }
       this.loading = true
       try {
-        const res = await apiFetch('/api/storage')
+        const params = new URLSearchParams()
+        if (this.selectedBucket && this.selectedBucket !== '__all__') {
+          params.set('bucket', this.selectedBucket)
+        }
+        if (this.fileSearch.trim()) {
+          params.set('search', this.fileSearch.trim())
+        }
+        if (this.typeFilter && this.typeFilter !== 'all') {
+          params.set('type', this.typeFilter)
+        }
+        params.set('page', String(this.page))
+        params.set('limit', String(this.limit))
+
+        const res = await apiFetch(`/api/storage?${params.toString()}`)
         this.buckets = res?.buckets || []
         const rawFiles = Array.isArray(res?.files) ? res.files : []
         this.files = rawFiles.map((f) => {
@@ -87,12 +76,22 @@ export const useStorageStore = defineStore('storage', {
         })
         this.totalFiles = res?.total_files ?? this.files.length
         this.totalBytes = res?.total_bytes ?? 0
+        this.filteredTotal = res?.filtered_total ?? this.files.length
+        this.totalPages = res?.total_pages ?? 1
+        this.page = res?.page ?? this.page
       } catch {
         this.buckets = []
         this.files = []
+        this.filteredTotal = 0
+        this.totalPages = 1
       } finally {
         this.loading = false
       }
+    },
+
+    async setPage(nextPage) {
+      this.page = Math.max(1, Math.min(nextPage, this.totalPages || 1))
+      await this.fetchStorage()
     },
 
     async createBucket(name) {
@@ -126,11 +125,7 @@ export const useStorageStore = defineStore('storage', {
     async deleteFile(file) {
       const col = encodeURIComponent(file.collection || file.bucket)
       const fname = encodeURIComponent(file.file_name || file.name)
-      const hasRecordId = file.record_id && file.record_id !== '-' && file.record_id !== '_'
-      const url = hasRecordId
-        ? `/api/files/${col}/${encodeURIComponent(file.record_id)}/${fname}`
-        : `/api/storage/${col}/${fname}`
-      await apiFetch(url, {
+      await apiFetch(`/api/storage/${col}/${fname}`, {
         method: 'DELETE',
       })
       await this.fetchStorage()

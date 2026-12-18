@@ -1,41 +1,41 @@
 <template>
-  <q-dialog
+  <b-modal
     :model-value="modelValue"
-    position="right"
-    full-height
+    
+    
     @update:model-value="emit('update:modelValue', $event)"
-  >
-    <q-card class="padi-drawer-card column full-height no-wrap drawer-main-card">
+   has-modal-card :can-cancel="['escape', 'outside']" class="padi-buefy-drawer">
+    <div class="padi-drawer-card is-flex is-flex-direction-column full-height is-flex-wrap-nowrap drawer-main-card">
       <!-- ================= DRAWER HEADER ================= -->
       <div
-        class="row items-center justify-between q-px-md padi-border-b padi-bg-surface drawer-header-bar"
+        class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-4 padi-border-b padi-bg-surface drawer-header-bar"
       >
-        <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
-          <div class="row items-center justify-center shrink-0 drawer-sub-icon rounded-borders">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center is-flex-shrink-0 drawer-sub-icon rounded-borders">
             <i class="fa-solid fa-code text-body2"></i>
           </div>
           <div class="ellipsis">
-            <div class="text-weight-bolder text-padi-main ellipsis text-subtitle2">
+            <div class="has-text-weight-bold ellipsis is-size-6">
               Storage API &amp; URLs:
-              <span class="font-mono text-emerald">{{ effectiveBucket }}</span>
+              <span class="is-family-monospace has-text-primary">{{ effectiveBucket }}</span>
             </div>
-            <div class="text-padi-muted ellipsis text-caption-11">
+            <div class="has-text-grey-light ellipsis text-caption-11">
               Live REST endpoints, public file URLs, and SDK/cURL snippets.
             </div>
           </div>
         </div>
 
-        <q-btn flat round dense icon="fa-solid fa-xmark" color="grey-5" v-close-popup />
+        <b-button outlined rounded size="is-small" type="is-dark" @click="emit('update:modelValue', false)"><i class="fa-solid fa-xmark"></i></b-button>
       </div>
 
       <!-- ================= DRAWER BODY: LEFT TABS + RIGHT CONTENT ================= -->
-      <div class="col row no-wrap overflow-hidden">
+      <div class="padi-drawer-split-body is-flex-grow-1 min-height-0 is-flex is-flex-wrap-nowrap is-clipped">
         <!-- Left Sidebar Tabs -->
         <aside
-          class="padi-bg-sub padi-border-r column no-wrap overflow-auto q-pa-sm shrink-0 w-215 gap-4"
+          class="padi-drawer-split-sidebar padi-bg-sub padi-border-r is-flex is-flex-direction-column is-flex-wrap-nowrap overflow-auto p-2 is-flex-shrink-0 w-215 gap-4"
         >
           <div
-            class="q-px-xs q-pt-xs q-pb-xs text-padi-dim text-weight-bolder text-uppercase text-caption-10 tracking-wide"
+            class="padi-drawer-group-label px-1 pt-1 pb-1 has-text-grey has-text-weight-bold is-uppercase text-caption-10 tracking-wide"
           >
             Storage Endpoints
           </div>
@@ -54,33 +54,33 @@
         </aside>
 
         <!-- Right Content Area -->
-        <div class="col scroll-y q-pa-lg padi-bg-surface q-pb-xl min-w-0 min-h-0">
-          <div class="column no-wrap q-gutter-y-lg">
+        <div ref="contentScrollRef" class="padi-drawer-split-content is-flex-grow-1 min-width-0 min-height-0 overflow-auto p-5 padi-bg-surface pb-6">
+          <div class="is-flex is-flex-direction-column is-flex-wrap-nowrap is-gap-3">
             <div>
-              <div class="text-subtitle2 text-weight-bolder text-padi-main">
+              <div class="is-size-6 has-text-weight-bold">
                 {{ currentDoc.title }}
               </div>
-              <div class="text-padi-muted text-caption">
+              <div class="has-text-grey-light is-size-7">
                 {{ currentDoc.desc }}
               </div>
             </div>
 
             <!-- Method & URL Bar -->
             <div
-              class="row wrap items-center justify-between q-gutter-sm q-pa-sm padi-bg-sub padi-border font-mono rounded-borders border-emerald-glow"
+              class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1 p-2 padi-bg-sub padi-border is-family-monospace rounded-borders border-emerald-glow"
             >
-              <div class="row wrap items-center q-gutter-x-sm min-w-0">
-                <span :class="currentDoc.badgeClass" class="badge-chip-10 rounded-borders text-caption-10 shrink-0">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 min-w-0">
+                <span :class="currentDoc.badgeClass" class="badge-chip-10 rounded-borders text-caption-10 is-flex-shrink-0">
                   {{ currentDoc.method }}
                 </span>
-                <span class="text-white text-weight-bold url-wrap text-caption">
+                <span class="has-text-weight-bold url-wrap is-size-7">
                   {{ currentDoc.path }}
                 </span>
               </div>
-              <div class="row items-center no-wrap q-gutter-x-xs shrink-0">
+              <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0">
                 <button
                   type="button"
-                  class="padi-btn-outline badge-chip-11 rounded-borders text-caption-11"
+                  class="button is-dark is-outlined is-small badge-chip-11 rounded-borders text-caption-11"
                   @click="copyText(currentDoc.path)"
                 >
                   <i class="fa-regular fa-copy text-caption-10"></i>
@@ -88,7 +88,7 @@
                 </button>
                 <button
                   type="button"
-                  class="padi-btn-emerald badge-chip-11 rounded-borders text-caption-11"
+                  class="button is-primary is-small badge-chip-11 rounded-borders text-caption-11"
                   @click="copyText(baseUrl + currentDoc.path)"
                 >
                   <i class="fa-solid fa-link text-caption-10"></i>
@@ -99,13 +99,13 @@
 
             <!-- 1. Request Code Snippet (JS SDK / JS Fetch / cURL) -->
             <div>
-              <div class="row items-center justify-between q-mb-xs">
-                <div class="row items-center padi-bg-sub padi-border rounded-borders pad-3 gap-4">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center padi-bg-sub padi-border rounded-borders pad-3 gap-4">
                   <button
                     v-for="mode in snippetModes"
                     :key="mode.id"
                     type="button"
-                    class="cursor-pointer"
+                    class="is-clickable"
                     :class="snippetMode === mode.id ? 'tab-btn--active-emerald' : 'tab-btn--inactive'"
                     @click="snippetMode = mode.id"
                   >
@@ -115,7 +115,7 @@
 
                 <button
                   type="button"
-                  class="padi-btn-outline badge-chip-10 rounded-borders text-caption-10"
+                  class="button is-dark is-outlined is-small badge-chip-10 rounded-borders text-caption-10"
                   @click="copyText(activeSnippetText)"
                 >
                   <i class="fa-regular fa-copy text-caption-9"></i>
@@ -124,24 +124,24 @@
               </div>
 
               <pre
-                class="q-pa-md padi-bg-code padi-border font-mono text-emerald overflow-auto q-my-none code-box-260 code-wrap rounded-borders text-caption-11 lh-15"
+                class="p-4 padi-bg-code padi-border is-family-monospace has-text-white overflow-auto my-0 code-box-260 code-wrap rounded-borders text-caption-11 lh-15"
               >{{ activeSnippetText }}</pre>
             </div>
 
             <!-- 2. Response Preview (Padi Framework) -->
             <div>
-              <div class="row items-center justify-between q-mb-xs">
-                <div class="row items-center q-gutter-x-xs text-cyan text-weight-bolder text-uppercase text-caption-11">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-1">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 has-text-info has-text-weight-bold is-uppercase text-caption-11">
                   <i class="fa-solid fa-code text-caption-10"></i>
                   <span>Response Preview (Padi Framework)</span>
                 </div>
-                <div class="row items-center q-gutter-x-xs">
-                  <span class="font-mono text-padi-muted text-weight-bold text-caption-10">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                  <span class="is-family-monospace has-text-grey-light has-text-weight-bold text-caption-10">
                     {{ currentDoc.statusCode }}
                   </span>
                   <button
                     type="button"
-                    class="padi-btn-outline badge-mini-pad rounded-borders text-caption-10"
+                    class="button is-dark is-outlined is-small badge-mini-pad rounded-borders text-caption-10"
                     @click="copyText(currentDoc.responseJson)"
                   >
                     <i class="fa-regular fa-copy text-caption-9"></i>
@@ -151,7 +151,7 @@
               </div>
 
               <pre
-                class="q-pa-md padi-bg-code padi-border font-mono text-cyan overflow-auto q-my-none code-box-280 code-wrap rounded-borders text-caption-11 lh-15"
+                class="p-4 padi-bg-code padi-border is-family-monospace has-text-info overflow-auto my-0 code-box-280 code-wrap rounded-borders text-caption-11 lh-15"
               >{{ currentDoc.responseJson }}</pre>
             </div>
           </div>
@@ -159,18 +159,18 @@
       </div>
 
       <!-- ================= DRAWER FOOTER ================= -->
-      <div class="row justify-end q-px-lg q-py-sm padi-border-t padi-bg-base no-shrink">
-        <button type="button" class="padi-btn-outline" @click="emit('update:modelValue', false)">
+      <div class="is-flex is-flex-justify-content-flex-end px-5 py-2 padi-border-t padi-bg-base is-flex-shrink-0">
+        <button type="button" class="button is-dark is-outlined is-small" @click="emit('update:modelValue', false)">
           Close
         </button>
       </div>
-    </q-card>
-  </q-dialog>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { useQuasar, copyToClipboard } from 'quasar'
+import { ref, computed, watch, nextTick } from 'vue'
+import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -181,10 +181,17 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue'])
 
-const $q = useQuasar()
+const ui = useBuefyUi()
 const baseUrl = window.location.origin
 
 const activeTab = ref(props.initialTab || 'get_file')
+const contentScrollRef = ref(null)
+
+watch(activeTab, () => {
+  nextTick(() => {
+    contentScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  })
+})
 const snippetMode = ref('sdk')
 
 watch(
@@ -214,7 +221,7 @@ const snippetModes = [
 const endpointTabs = [
   { id: 'get_file', label: 'GET File URL', icon: 'fa-solid fa-link', color: 'text-emerald' },
   { id: 'upload', label: 'POST Upload File', icon: 'fa-solid fa-cloud-arrow-up', color: 'text-cyan' },
-  { id: 'list', label: 'GET List Files', icon: 'fa-solid fa-list', color: 'text-padi-muted' },
+  { id: 'list', label: 'GET List Files', icon: 'fa-solid fa-list', color: 'has-text-grey-light' },
   { id: 'delete_file', label: 'DELETE File', icon: 'fa-solid fa-trash', color: 'text-rose' },
   { id: 'create_bucket', label: 'POST Create Bucket', icon: 'fa-solid fa-folder-plus', color: 'text-amber' },
   { id: 'delete_bucket', label: 'DELETE Bucket', icon: 'fa-solid fa-folder-minus', color: 'text-rose' },
@@ -389,11 +396,11 @@ const activeSnippetText = computed(() => {
 
 async function copyText(str) {
   await copyToClipboard(str)
-  $q.notify({ type: 'positive', message: 'Copied to clipboard!' })
+  ui.notify({ type: 'positive', message: 'Copied to clipboard!' })
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .drawer-main-card {
   width: 1040px;
   max-width: 95vw;
@@ -430,7 +437,7 @@ async function copyText(str) {
 }
 
 .border-emerald-glow {
-  border-color: rgba(16, 185, 129, 0.35) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
 }
 
 .tab-btn--active-emerald {
@@ -439,8 +446,8 @@ async function copyText(str) {
   font-weight: 700;
   border-radius: 6px;
   border: none;
-  background: #059669;
-  color: #ffffff;
+  background: var(--bulma-primary);
+  color: var(--bulma-primary-invert);
 }
 
 .tab-btn--inactive {
@@ -450,7 +457,7 @@ async function copyText(str) {
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: #94a3b8;
+  color: var(--bulma-text-weak);
 }
 
 .badge-chip-10 {

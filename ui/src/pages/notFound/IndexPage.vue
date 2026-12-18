@@ -1,28 +1,22 @@
 <template>
-  <div class="fullscreen bg-blue text-white text-center q-pa-md flex flex-center">
+  <div class="fullscreen padi-bg-base has-text-centered p-4 flex is-flex is-align-items-center is-justify-content-center">
     <div>
-      <div class="not-found-code">404</div>
-
-      <div class="text-h2 not-found-subtitle">Oops. Nothing here...</div>
-
-      <q-btn
-        class="q-mt-xl"
-        color="white"
-        text-color="blue"
-        unelevated
-        to="/"
-        label="Go Home"
-        no-caps
-      />
+      <div class="not-found-code text-primary">404</div>
+      <div class="is-size-2 not-found-subtitle mb-4">Oops. Nothing here...</div>
+      <b-button type="is-primary" tag="router-link" to="/" size="is-medium">
+        Go Home
+      </b-button>
     </div>
   </div>
 </template>
 
 <style scoped>
 .not-found-code {
-  font-size: 30vh;
+  font-size: 24vh;
+  font-weight: 800;
+  line-height: 1;
 }
 .not-found-subtitle {
-  opacity: 0.4;
+  opacity: 0.6;
 }
 </style>

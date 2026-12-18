@@ -603,43 +603,6 @@ function buildTableEndpoints(col) {
     })
   )
 
-  const fileField = (col.schema || []).find(
-    (f) => String(f?.type || f?.field_type || '').toLowerCase() === 'file'
-  )
-  if (fileField) {
-    items.push(
-      makeEndpoint({
-        id: `${cName}_upload_file`,
-        name: `Upload File Attachment (${titleName})`,
-        method: 'POST',
-        pathTemplate: `/api/files/${cName}/{${idVarKey}}`,
-        pathParams: [{ name: idVarKey, example: '1', description: `Record ID in '${cName}'` }],
-        bodyType: 'formdata',
-        formData: [
-          {
-            key: fileField.name,
-            type: 'file',
-            description: `Attachment file for column '${fileField.name}'`,
-          },
-        ],
-        authRequired: true,
-        description: `Upload a file attachment to record in '${cName}' into column '${fileField.name}'.`,
-      }),
-      makeEndpoint({
-        id: `${cName}_download_file`,
-        name: `Download File Attachment (${titleName})`,
-        method: 'GET',
-        pathTemplate: `/api/files/${cName}/{${idVarKey}}/{filename}`,
-        pathParams: [
-          { name: idVarKey, example: '1', description: `Record ID in '${cName}'` },
-          { name: 'filename', example: 'sample.png', description: 'Stored attachment filename' },
-        ],
-        authRequired: false,
-        description: `Download or view a stored file attachment from '${cName}'.`,
-      })
-    )
-  }
-
   return items
 }
 

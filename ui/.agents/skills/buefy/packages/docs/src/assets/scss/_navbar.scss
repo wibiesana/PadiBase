@@ -1,0 +1,70 @@
+@use "bulma/sass/utilities/css-variables" as cv;
+@use "bulma/sass/utilities/mixins" as mixins;
+
+.docs-navbar.navbar {
+    &.is-transparent {
+        box-shadow: cv.getVar("shadow");
+    }
+
+    &.is-scrolled {
+        backdrop-filter: blur(12px) saturate(180%);
+        background: rgba(255, 255, 255, 0.85) !important;
+        box-shadow: var(--shadow-sm);
+    }
+
+    [data-theme="dark"] &.is-scrolled {
+        background: rgba(28, 23, 40, 0.88) !important;
+    }
+
+    .navbar-cta {
+        display: inline-flex;
+        align-items: center;
+        background: var(--color-brand);
+        color: #fff !important;
+        border-radius: 6px;
+        padding: 8px 18px;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        text-decoration: none;
+        transition:
+            background var(--duration-normal) var(--ease-out),
+            box-shadow var(--duration-normal) var(--ease-out);
+
+        &:hover {
+            background: var(--color-brand-dark) !important;
+            box-shadow: var(--shadow-brand);
+        }
+    }
+
+    .is-version {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .navbar-item {
+        img {
+            max-height: 2rem;
+        }
+    }
+
+    .has-dropdown > .navbar-link {
+        cursor: default;
+        @include mixins.unselectable;
+    }
+
+    .navbar-dropdown {
+        .navbar-item {
+            display: flex;
+            .navbar-item-text {
+                flex: 1;
+            }
+        }
+        .is-subitem {
+            text-transform: uppercase;
+            color: cv.getVar("grey");
+            &:not(:first-child) {
+                margin-top: 1rem;
+            }
+        }
+    }
+}

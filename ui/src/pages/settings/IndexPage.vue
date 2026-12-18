@@ -1,36 +1,36 @@
 <template>
-  <div class="col min-width-0 row no-wrap overflow-hidden relative padi-bg-surface">
+  <div class="is-flex-grow-1 min-width-0 is-flex is-flex-wrap-nowrap is-clipped is-relative padi-bg-surface">
     <div v-if="mobileSidebarOpen" class="padi-drawer-backdrop" @click="mobileSidebarOpen = false"></div>
 
     <!-- ================= LEFT SUB-SIDEBAR: SETTINGS TABS ================= -->
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <div class="padi-sub-header">
-        <div class="row items-center justify-between q-mb-sm">
-          <div class="row items-center no-wrap q-gutter-x-sm">
-            <div class="settings-icon-box row items-center justify-center padi-badge-emerald rounded-borders">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-2">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+            <div class="settings-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
               <i class="fa-solid fa-sliders text-caption-11"></i>
             </div>
             <div>
-              <div class="row items-center no-wrap q-gutter-x-xs">
-                <span class="settings-header-title text-weight-bolder text-uppercase text-padi-main text-caption-11">
+              <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                <span class="settings-header-title has-text-weight-bold is-uppercase text-caption-11">
                   Settings
                 </span>
-                <span class="tab-count-badge padi-badge-emerald font-mono rounded-borders text-caption-10">
+                <span class="tab-count-badge tag is-primary is-light is-family-monospace rounded-borders text-caption-10">
                   {{ settingTabs.length }}
                 </span>
               </div>
-              <div class="text-padi-dim text-caption-10">System &amp; Configuration</div>
+              <div class="has-text-grey text-caption-10">System &amp; Configuration</div>
             </div>
           </div>
         </div>
 
         <div class="padi-search-wrap">
           <i class="fa-solid fa-magnifying-glass search-icon"></i>
-          <input v-model="tabSearch" type="text" placeholder="Search settings..." class="padi-input rounded-borders" />
+          <input v-model="tabSearch" type="text" placeholder="Search settings..." class="input is-small rounded-borders" />
         </div>
       </div>
 
-      <nav class="col overflow-auto q-pa-sm">
+      <nav class="is-flex-grow-1 overflow-auto p-2">
         <div
           v-for="t in filteredTabs"
           :key="t.id"
@@ -38,13 +38,13 @@
           :class="{ 'padi-sub-item-active': activeTab === t.id }"
           @click="activeTab = t.id; mobileSidebarOpen = false"
         >
-          <div class="row items-center no-wrap q-gutter-x-sm ellipsis">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
             <span class="sub-item-icon">
               <i :class="t.icon"></i>
             </span>
             <div class="ellipsis">
-              <div class="sub-item-title font-mono ellipsis">{{ t.title }}</div>
-              <div class="sub-item-sub text-padi-dim ellipsis text-caption-10">
+              <div class="sub-item-title is-family-monospace ellipsis">{{ t.title }}</div>
+              <div class="sub-item-sub has-text-grey ellipsis text-caption-10">
                 {{ t.sub }}
               </div>
             </div>
@@ -55,154 +55,154 @@
     </aside>
 
     <!-- ================= SETTINGS MAIN CONTENT AREA ================= -->
-    <main class="col min-width-0 column no-wrap overflow-hidden padi-bg-surface">
+    <main class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped padi-bg-surface">
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="padi-btn-outline rounded-borders text-caption-11"
+          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-sliders text-indigo"></i>
+          <i class="fa-solid fa-sliders has-text-link"></i>
           <span>Settings Menu</span>
         </button>
-        <span class="font-mono text-caption text-weight-bold text-padi-main ellipsis">
+        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
           {{ settingTabs.find((t) => t.id === activeTab)?.title || 'Settings' }}
         </span>
       </div>
-      <div class="col overflow-auto q-pa-lg">
-      <div class="settings-container q-mx-auto q-gutter-y-md" :class="{ 'settings-container-wide': activeTab === 'cron' }">
+      <div ref="contentScrollRef" class="is-flex-grow-1 overflow-auto p-4">
+      <div class="settings-container is-flex is-flex-direction-column is-gap-3" :class="{ 'settings-container-wide': activeTab === 'cron' }">
         <!-- 1. Application & DB -->
-        <div v-if="activeTab === 'app'" class="q-gutter-y-md">
-          <div class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-            <div class="text-subtitle2 text-weight-bolder text-padi-main q-pb-sm padi-border-b">
+        <div v-if="activeTab === 'app'" class="is-flex is-flex-direction-column is-gap-3">
+          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+            <div class="is-size-6 has-text-weight-bold pb-2 padi-border-b">
               Application Identity
             </div>
 
-            <div class="row q-col-gutter-md q-row-gutter-md">
-              <div class="col-12 col-md-6">
-                <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">App Name</label>
-                <input v-model="appSettings.app_name" class="padi-input full-width rounded-borders" />
+            <div class="columns is-multiline is-variable is-2">
+              <div class="column is-12 is-6-tablet">
+                <label class="is-block is-size-7 has-text-weight-bold mb-1">App Name</label>
+                <input v-model="appSettings.app_name" class="input is-small is-fullwidth rounded-borders" />
               </div>
-              <div class="col-12 col-md-6">
-                <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+              <div class="column is-12 is-6-tablet">
+                <label class="is-block is-size-7 has-text-weight-bold mb-1">
                   App Public URL
                 </label>
-                <input v-model="appSettings.app_url" class="padi-input full-width font-mono rounded-borders" />
+                <input v-model="appSettings.app_url" class="input is-small is-fullwidth is-family-monospace rounded-borders" />
               </div>
             </div>
 
-            <div class="row items-center justify-between q-pt-sm">
-              <label class="row items-center no-wrap q-gutter-x-sm text-caption text-padi-sec cursor-pointer">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pt-2">
+              <label class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-size-7 is-clickable">
                 <input v-model="appSettings.hide_controls" type="checkbox" />
                 <span>Hide developer controls on public pages</span>
               </label>
-              <button type="button" class="padi-btn-emerald rounded-borders" @click="saveSettings">
+              <button type="button" class="button is-link is-small rounded-borders" @click="saveSettings">
                 Save App Settings
               </button>
             </div>
           </div>
 
-          <div class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-            <div class="row items-center justify-between q-pb-sm padi-border-b">
+          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
               <div>
-                <div class="text-subtitle2 text-weight-bolder text-padi-main">Active Database Engine</div>
-                <div class="text-caption text-padi-muted">
-                  Configured via environment variables (<code class="font-mono text-emerald">PADI_DATABASE_URL</code>).
+                <div class="is-size-6 has-text-weight-bold">Active Database Engine</div>
+                <div class="is-size-7 has-text-grey-light">
+                  Configured via environment variables (<code class="is-family-monospace has-text-primary">PADI_DATABASE_URL</code>).
                 </div>
               </div>
-              <span class="engine-badge padi-badge-amber font-mono text-uppercase rounded-borders text-caption-11">
+              <span class="engine-badge tag is-warning is-light is-family-monospace is-uppercase rounded-borders text-caption-11">
                 {{ collectionsStore.dbEngine || 'SQLITE' }}
               </span>
             </div>
 
-            <div class="row items-center justify-between">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between">
               <div>
-                <div class="text-caption text-weight-bold text-padi-main">Schema Blueprint</div>
-                <div class="text-caption text-padi-muted text-caption-11">
-                  Export collection structures and field blueprints as JSON.
+                <div class="is-size-7 has-text-weight-bold">Schema Blueprint</div>
+                <div class="is-size-7 has-text-grey-light text-caption-11">
+                  Export table structures and field blueprints as JSON.
                 </div>
               </div>
-              <button type="button" class="padi-btn-outline rounded-borders" @click="exportSchemaJson">
-                <i class="fa-solid fa-download text-emerald text-caption-11"></i>
+              <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="exportSchemaJson">
+                <i class="fa-solid fa-download has-text-primary text-caption-11"></i>
                 <span>Export schema.json</span>
               </button>
             </div>
 
-            <div class="padi-border-t q-pt-md row items-center justify-between q-gutter-x-md">
+            <div class="padi-border-t pt-4 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2">
               <div>
-                <div class="text-caption text-weight-bold text-padi-main">API Client Collection</div>
-                <div class="text-caption text-padi-muted text-caption-11">
+                <div class="is-size-7 has-text-weight-bold">API Client Collection</div>
+                <div class="is-size-7 has-text-grey-light text-caption-11">
                   Export all tables, custom APIs, auth &amp; storage endpoints for Postman, Insomnia, Thunder Client, Bruno &amp; other API clients.
                 </div>
               </div>
-              <button type="button" class="padi-btn-outline rounded-borders" @click="showExportApiModal = true">
-                <i class="fa-solid fa-file-arrow-down text-indigo text-caption-11"></i>
+              <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showExportApiModal = true">
+                <i class="fa-solid fa-file-arrow-down has-text-link text-caption-11"></i>
                 <span>Export All API</span>
               </button>
             </div>
           </div>
 
-          <div v-if="runtimeEnv" class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-            <div class="row items-center justify-between q-pb-sm padi-border-b">
+          <div v-if="runtimeEnv" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
               <div>
-                <div class="text-subtitle2 text-weight-bolder text-padi-main">Multi-Node &amp; Security (.env)</div>
-                <div class="text-caption text-padi-muted text-caption-11">
-                  Configured via <code class="font-mono text-cyan">.env</code> / environment variables. Edit <code class="font-mono text-cyan">.env</code> and restart <code class="font-mono text-emerald">padiBase</code> to apply changes.
+                <div class="is-size-6 has-text-weight-bold">Multi-Node &amp; Security (.env)</div>
+                <div class="is-size-7 has-text-grey-light text-caption-11">
+                  Configured via <code class="is-family-monospace has-text-info">.env</code> / environment variables. Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
                 </div>
               </div>
-              <span class="padi-badge-slate font-mono text-uppercase rounded-borders text-caption-10">
+              <span class="tag is-light is-family-monospace is-uppercase rounded-borders text-caption-10">
                 READ-ONLY
               </span>
             </div>
 
-            <div class="row q-col-gutter-sm q-row-gutter-sm">
-              <div class="col-12 col-sm-6">
-                <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 text-padi-muted font-mono">APP_ENV</div>
-                  <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+            <div class="columns is-multiline is-variable is-2">
+              <div class="column is-12 is-6-tablet">
+                <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                  <div class="text-caption-10 has-text-grey-light is-family-monospace">APP_ENV</div>
+                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                     {{ runtimeEnv.app_env || 'development' }}
                   </div>
                 </div>
               </div>
-              <div class="col-12 col-sm-6">
-                <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 text-padi-muted font-mono">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
-                  <div class="text-caption font-mono text-weight-bold q-mt-xs" :class="runtimeEnv.admin_ui_enabled ? 'text-emerald' : 'text-rose'">
+              <div class="column is-12 is-6-tablet">
+                <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                  <div class="text-caption-10 has-text-grey-light is-family-monospace">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
+                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.admin_ui_enabled ? 'has-text-primary' : 'has-text-danger'">
                     {{ runtimeEnv.admin_ui_enabled ? 'UI Enabled' : 'UI Disabled (404)' }} •
-                    <span class="text-padi-main">{{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}</span>
+                    <span>{{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}</span>
                   </div>
                 </div>
               </div>
-              <div class="col-12 col-sm-6">
-                <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 text-padi-muted font-mono">REALTIME_REDIS_URL</div>
-                  <div class="text-caption font-mono text-weight-bold q-mt-xs" :class="runtimeEnv.realtime_redis_enabled ? 'text-emerald' : 'text-padi-main'">
+              <div class="column is-12 is-6-tablet">
+                <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                  <div class="text-caption-10 has-text-grey-light is-family-monospace">REALTIME_REDIS_URL</div>
+                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.realtime_redis_enabled ? 'has-text-primary' : ''">
                     {{ runtimeEnv.realtime_redis_enabled ? `Redis Pub/Sub (${runtimeEnv.realtime_redis_channel})` : 'In-Memory (Single-Node)' }}
                   </div>
                 </div>
               </div>
-              <div class="col-12 col-sm-6">
-                <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 text-padi-muted font-mono">STORAGE_DRIVER / STORAGE_DIR</div>
-                  <div class="text-caption font-mono text-weight-bold text-padi-main ellipsis q-mt-xs" :title="runtimeEnv.storage_dir">
-                    <span class="text-emerald">{{ (runtimeEnv.storage_driver || 'local').toUpperCase() }}</span> •
+              <div class="column is-12 is-6-tablet">
+                <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                  <div class="text-caption-10 has-text-grey-light is-family-monospace">STORAGE_DRIVER / STORAGE_DIR</div>
+                  <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1" :title="runtimeEnv.storage_dir">
+                    <span class="has-text-primary">{{ (runtimeEnv.storage_driver || 'local').toUpperCase() }}</span> •
                     {{ runtimeEnv.storage_driver === 's3' ? `${runtimeEnv.s3_bucket || '-'} (${runtimeEnv.s3_endpoint || '-'})` : runtimeEnv.storage_dir }}
                   </div>
                 </div>
               </div>
-              <div class="col-12 col-sm-6">
-                <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 text-padi-muted font-mono">CRON_ENABLED / CRON_DISTRIBUTED_LOCK</div>
-                  <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+              <div class="column is-12 is-6-tablet">
+                <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                  <div class="text-caption-10 has-text-grey-light is-family-monospace">CRON_ENABLED / CRON_DISTRIBUTED_LOCK</div>
+                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                     {{ runtimeEnv.cron_enabled ? 'Cron ON' : 'Cron OFF' }} •
                     {{ runtimeEnv.cron_distributed_lock ? 'Lock ON (_cron_locks)' : 'Lock OFF' }}
                   </div>
                 </div>
               </div>
-              <div class="col-12 col-sm-6">
-                <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 text-padi-muted font-mono">SCHEMA_CACHE_TTL_SECS</div>
-                  <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+              <div class="column is-12 is-6-tablet">
+                <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                  <div class="text-caption-10 has-text-grey-light is-family-monospace">SCHEMA_CACHE_TTL_SECS</div>
+                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                     {{ runtimeEnv.schema_cache_ttl_secs > 0 ? `${runtimeEnv.schema_cache_ttl_secs}s` : 'Never expire (0s)' }}
                   </div>
                 </div>
@@ -212,42 +212,42 @@
         </div>
 
         <!-- 2. Roles (RBAC) -->
-        <div v-else-if="activeTab === 'roles'" class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-          <div class="row items-center justify-between q-pb-sm padi-border-b">
+        <div v-else-if="activeTab === 'roles'" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
             <div>
-              <div class="text-subtitle2 text-weight-bolder text-padi-main">
+              <div class="is-size-6 has-text-weight-bold">
                 User Roles &amp; RBAC Management
               </div>
-              <div class="text-caption text-padi-muted text-caption-11">
-                Roles recognized by PadiBase for API Rules authorization (<code class="text-emerald">@request.auth.role</code>).
+              <div class="is-size-7 has-text-grey-light text-caption-11">
+                Roles recognized by PadiBase for API Rules authorization (<code class="has-text-primary">@request.auth.role</code>).
               </div>
             </div>
-            <span class="padi-badge-emerald font-mono rounded-borders">{{ roles.length }} active roles</span>
+            <span class="tag is-primary is-light is-family-monospace rounded-borders">{{ roles.length }} active roles</span>
           </div>
 
-          <div class="row q-gutter-sm q-pa-md padi-bg-surface padi-border rounded-borders">
+          <div class="is-flex is-flex-wrap-wrap is-gap-1 p-4 padi-bg-surface padi-border rounded-borders">
             <span
               v-for="r in roles"
               :key="r"
-              class="role-badge padi-badge-emerald font-mono row items-center no-wrap q-gutter-x-xs rounded-borders text-caption-11"
+              class="role-badge tag is-primary is-light is-family-monospace is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 rounded-borders text-caption-11"
             >
               <span>{{ r }}</span>
               <i
                 v-if="!['admin', 'user'].includes(r)"
-                class="fa-solid fa-xmark cursor-pointer text-rose"
+                class="fa-solid fa-xmark is-clickable has-text-danger"
                 @click="removeRole(r)"
               ></i>
             </span>
           </div>
 
-          <div class="row items-center q-gutter-x-sm">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
             <input
               v-model="newRole"
               placeholder="e.g. cashier, operator, vendor"
-              class="new-role-input padi-input font-mono rounded-borders"
+              class="new-role-input input is-small is-family-monospace rounded-borders"
               @keyup.enter="addRole"
             />
-            <button type="button" class="padi-btn-emerald rounded-borders" @click="addRole">
+            <button type="button" class="button is-primary is-small rounded-borders" @click="addRole">
               <i class="fa-solid fa-plus text-caption-10"></i>
               <span>Add Role</span>
             </button>
@@ -255,9 +255,9 @@
         </div>
 
         <!-- 3. Admin Accounts -->
-        <div v-else-if="activeTab === 'admins'" class="q-gutter-y-md">
-          <div class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-            <div class="text-subtitle2 text-weight-bolder text-padi-main q-pb-sm padi-border-b">
+        <div v-else-if="activeTab === 'admins'" class="is-gap-2">
+          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+            <div class="is-size-6 has-text-weight-bold pb-2 padi-border-b">
               Authorized Superusers
             </div>
             <table class="padi-spreadsheet-table">
@@ -265,17 +265,17 @@
                 <tr>
                   <th>SUPERUSER EMAIL</th>
                   <th>CREATED AT</th>
-                  <th class="text-right">ACTIONS</th>
+                  <th class="has-text-right">ACTIONS</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="adm in admins" :key="adm.id || adm.email">
-                  <td class="text-emerald font-mono">{{ adm.email }}</td>
+                  <td class="has-text-primary is-family-monospace">{{ adm.email }}</td>
                   <td>{{ adm.created_at || '-' }}</td>
-                  <td class="text-right">
+                  <td class="has-text-right">
                     <button
                       type="button"
-                      class="padi-btn-outline rounded-borders"
+                      class="button is-dark is-outlined is-small rounded-borders"
                       @click="openChangePasswordDialog(adm.email)"
                     >
                       <i class="fa-solid fa-key text-caption-10"></i>
@@ -287,46 +287,46 @@
             </table>
           </div>
 
-          <div class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-            <div class="text-caption text-weight-bolder text-uppercase text-padi-sec">
+          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+            <div class="is-size-7 has-text-weight-bold is-uppercase">
               Add New Superuser
             </div>
-            <div class="row q-col-gutter-md q-row-gutter-md">
-              <div class="col-12 col-md-6">
-                <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Email</label>
-                <input v-model="newAdminEmail" type="email" placeholder="ops@domain.local" class="padi-input full-width rounded-borders" />
+            <div class="columns is-multiline is-variable is-2">
+              <div class="column is-12 is-6-tablet">
+                <label class="is-block is-size-7 has-text-weight-bold mb-1">Email</label>
+                <input v-model="newAdminEmail" type="email" placeholder="ops@domain.local" class="input is-small is-fullwidth rounded-borders" />
               </div>
-              <div class="col-12 col-md-6">
-                <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Password</label>
-                <input v-model="newAdminPassword" type="password" placeholder="Min 8 characters" class="padi-input full-width rounded-borders" />
+              <div class="column is-12 is-6-tablet">
+                <label class="is-block is-size-7 has-text-weight-bold mb-1">Password</label>
+                <input v-model="newAdminPassword" type="password" placeholder="Min 8 characters" class="input is-small is-fullwidth rounded-borders" />
               </div>
             </div>
-            <div class="row justify-end">
-              <button type="button" class="padi-btn-emerald rounded-borders" @click="createAdmin">Add Superuser</button>
+            <div class="is-flex is-flex-justify-content-flex-end">
+              <button type="button" class="button is-primary is-small rounded-borders" @click="createAdmin">Add Superuser</button>
             </div>
           </div>
         </div>
 
         <!-- 4. Backups & Restore -->
-        <div v-else-if="activeTab === 'backups'" class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-          <div class="row items-center justify-between q-pb-sm padi-border-b q-gutter-sm">
+        <div v-else-if="activeTab === 'backups'" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-3 mb-4 padi-border-b is-gap-2">
             <div>
-              <div class="text-subtitle2 text-weight-bolder text-padi-main">Unified Backups &amp; Restore</div>
-              <div class="text-caption text-padi-muted text-caption-11">
+              <div class="is-size-6 has-text-weight-bold">Unified Backups &amp; Restore</div>
+              <div class="is-size-7 has-text-grey-light text-caption-11">
                 Point-in-time portable archives bundling database snapshot and physical file uploads.
               </div>
             </div>
-            <div class="row items-center q-gutter-x-sm">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
               <input
                 ref="backupFileInput"
                 type="file"
                 accept=".zip,.db,.json"
-                class="hidden"
+                class="is-hidden"
                 @change="handleBackupUpload"
               />
               <button
                 type="button"
-                class="padi-btn-outline rounded-borders"
+                class="button is-dark is-outlined is-small rounded-borders"
                 :disabled="loadingBackups"
                 @click="loadBackups"
               >
@@ -335,16 +335,16 @@
               </button>
               <button
                 type="button"
-                class="padi-btn-outline rounded-borders"
+                class="button is-dark is-outlined is-small rounded-borders"
                 :disabled="uploadingBackup"
                 @click="backupFileInput?.click()"
               >
-                <i class="fa-solid fa-upload text-cyan text-caption-10"></i>
+                <i class="fa-solid fa-upload has-text-info text-caption-10"></i>
                 <span>{{ uploadingBackup ? 'Uploading...' : 'Upload Backup' }}</span>
               </button>
               <button
                 type="button"
-                class="padi-btn-emerald rounded-borders"
+                class="button is-primary is-small rounded-borders"
                 :disabled="creatingBackup"
                 @click="createBackup"
               >
@@ -354,60 +354,61 @@
             </div>
           </div>
 
-          <div class="backup-notice-box q-pa-md padi-badge-emerald rounded-borders text-weight-medium">
-            <i class="fa-solid fa-shield-halved q-mr-xs"></i>
+          <div class="backup-notice-box p-3 mb-4 is-size-7 has-text-weight-medium rounded-borders">
+            <i class="fa-solid fa-shield-halved mr-2"></i>
             <strong>Production Best Practice:</strong> Atomic WAL Flush &amp; Physical File Bundling into a portable
             <code>.zip</code> archive.
           </div>
 
-          <div v-if="loadingBackups && backups.length === 0" class="text-caption text-padi-muted q-py-md">
+          <div v-if="loadingBackups && backups.length === 0" class="is-size-7 has-text-grey-light py-4">
             Loading backups...
           </div>
-          <div v-else-if="backups.length === 0" class="text-caption text-padi-muted q-py-md">
+          <div v-else-if="backups.length === 0" class="is-size-7 has-text-grey-light py-4">
             No backups found yet. Click <strong>Create Backup Now</strong> or <strong>Upload Backup</strong> (.zip, .db, .json).
           </div>
-          <table v-else class="padi-spreadsheet-table">
+          <div v-else class="table-wrapper-card padi-border rounded-borders">
+          <table class="padi-spreadsheet-table">
             <thead>
               <tr>
                 <th>BACKUP FILE</th>
                 <th>SIZE</th>
                 <th>STORAGE</th>
                 <th>CREATED</th>
-                <th class="text-right">ACTIONS</th>
+                <th class="has-text-right">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="b in backups" :key="b.key">
-                <td class="font-mono text-emerald">{{ b.key }}</td>
-                <td class="font-mono">{{ formatBytes(b.size) }}</td>
-                <td class="font-mono">
+                <td class="is-family-monospace has-text-primary">{{ b.key }}</td>
+                <td class="is-family-monospace">{{ formatBytes(b.size) }}</td>
+                <td class="is-family-monospace">
                   <span v-if="b.is_zip">{{ b.storage_files || 0 }} files</span>
-                  <span v-else class="text-padi-dim">-</span>
+                  <span v-else class="has-text-grey">-</span>
                 </td>
-                <td class="text-padi-muted text-caption-11">{{ formatBackupDate(b.created) }}</td>
-                <td class="text-right">
-                  <div class="row items-center justify-end no-wrap q-gutter-x-xs">
+                <td class="has-text-grey-light text-caption-11">{{ formatBackupDate(b.created) }}</td>
+                <td class="has-text-right">
+                  <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
                     <button
                       type="button"
-                      class="padi-btn-outline rounded-borders text-caption-11"
+                      class="button is-dark is-outlined is-small rounded-borders text-caption-11"
                       title="Download backup"
                       @click="downloadBackup(b.key)"
                     >
-                      <i class="fa-solid fa-download text-emerald"></i>
+                      <i class="fa-solid fa-download has-text-primary"></i>
                     </button>
                     <button
                       type="button"
-                      class="padi-btn-outline rounded-borders text-caption-11"
+                      class="button is-dark is-outlined is-small rounded-borders text-caption-11"
                       title="Restore backup"
                       :disabled="restoringKey === b.key"
                       @click="confirmRestoreBackup(b.key)"
                     >
-                      <i class="fa-solid fa-clock-rotate-left text-amber"></i>
+                      <i class="fa-solid fa-clock-rotate-left has-text-warning"></i>
                       <span>Restore</span>
                     </button>
                     <button
                       type="button"
-                      class="padi-btn-danger rounded-borders text-caption-11"
+                      class="button is-danger is-small rounded-borders text-caption-11"
                       title="Delete backup"
                       @click="confirmDeleteBackup(b.key)"
                     >
@@ -418,83 +419,84 @@
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
 
         <!-- 5. Mail & SMTP (.env) -->
-        <div v-else-if="activeTab === 'email'" class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-          <div class="row items-center justify-between q-pb-sm padi-border-b">
+        <div v-else-if="activeTab === 'email'" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
             <div>
-              <div class="text-subtitle2 text-weight-bolder text-padi-main">Mail &amp; SMTP (.env)</div>
-              <div class="text-caption text-padi-muted text-caption-11">
-                Configured via <code class="font-mono text-cyan">.env</code> / environment variables (<code class="font-mono text-cyan">SMTP_*</code>). Edit <code class="font-mono text-cyan">.env</code> and restart <code class="font-mono text-emerald">padiBase</code> to apply changes.
+              <div class="is-size-6 has-text-weight-bold">Mail &amp; SMTP (.env)</div>
+              <div class="is-size-7 has-text-grey-light text-caption-11">
+                Configured via <code class="is-family-monospace has-text-info">.env</code> / environment variables (<code class="is-family-monospace has-text-info">SMTP_*</code>). Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
               </div>
             </div>
-            <span class="padi-badge-slate font-mono text-uppercase rounded-borders text-caption-10">
+            <span class="tag is-light is-family-monospace is-uppercase rounded-borders text-caption-10">
               READ-ONLY
             </span>
           </div>
 
-          <div v-if="runtimeEnv?.smtp" class="row q-col-gutter-sm q-row-gutter-sm">
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 text-padi-muted font-mono">SMTP_ENABLED</div>
-                <div class="text-caption font-mono text-weight-bold q-mt-xs" :class="runtimeEnv.smtp.enabled ? 'text-emerald' : 'text-padi-muted'">
+          <div v-if="runtimeEnv?.smtp" class="columns is-multiline is-variable is-2">
+            <div class="column is-12 is-6-tablet">
+              <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_ENABLED</div>
+                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.smtp.enabled ? 'has-text-primary' : 'has-text-grey-light'">
                   {{ runtimeEnv.smtp.enabled ? 'Enabled (true)' : 'Disabled (false)' }}
                 </div>
               </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 text-padi-muted font-mono">SMTP_HOST : SMTP_PORT</div>
-                <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+            <div class="column is-12 is-6-tablet">
+              <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_HOST : SMTP_PORT</div>
+                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                   {{ runtimeEnv.smtp.host ? `${runtimeEnv.smtp.host}:${runtimeEnv.smtp.port}` : 'Not configured' }}
                 </div>
               </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 text-padi-muted font-mono">SMTP_FROM_NAME / SMTP_FROM_ADDRESS</div>
-                <div class="text-caption font-mono text-weight-bold text-padi-main ellipsis q-mt-xs">
+            <div class="column is-12 is-6-tablet">
+              <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_FROM_NAME / SMTP_FROM_ADDRESS</div>
+                <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1">
                   {{ runtimeEnv.smtp.from_name }} &lt;{{ runtimeEnv.smtp.from_address }}&gt;
                 </div>
               </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 text-padi-muted font-mono">SMTP_USERNAME / SMTP_PASSWORD</div>
-                <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+            <div class="column is-12 is-6-tablet">
+              <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_USERNAME / SMTP_PASSWORD</div>
+                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                   {{ runtimeEnv.smtp.username || '-' }} •
-                  <span :class="runtimeEnv.smtp.password_configured ? 'text-emerald' : 'text-padi-muted'">
+                  <span :class="runtimeEnv.smtp.password_configured ? 'has-text-primary' : 'has-text-grey-light'">
                     {{ runtimeEnv.smtp.password_configured ? 'Password set' : 'No password' }}
                   </span>
                 </div>
               </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 text-padi-muted font-mono">SMTP_ENCRYPTION / SMTP_AUTH_METHOD</div>
-                <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+            <div class="column is-12 is-6-tablet">
+              <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_ENCRYPTION / SMTP_AUTH_METHOD</div>
+                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                   {{ runtimeEnv.smtp.encryption }} • {{ runtimeEnv.smtp.auth_method }}
                 </div>
               </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 text-padi-muted font-mono">SMTP_EHLO_DOMAIN</div>
-                <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+            <div class="column is-12 is-6-tablet">
+              <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_EHLO_DOMAIN</div>
+                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                   {{ runtimeEnv.smtp.ehlo_domain || 'Default (localhost)' }}
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="padi-border-t q-pt-md row items-center justify-end">
+          <div class="padi-border-t pt-4 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-flex-end">
             <button
               type="button"
-              class="padi-btn-outline rounded-borders"
+              class="button is-dark is-outlined is-small rounded-borders"
               @click="openTestEmailDialog"
             >
-              <i class="fa-regular fa-envelope text-emerald text-caption-11"></i>
+              <i class="fa-regular fa-envelope has-text-primary text-caption-11"></i>
               <span>Send test email</span>
             </button>
           </div>
@@ -504,46 +506,46 @@
         <CronSettingsTab v-else-if="activeTab === 'cron'" />
 
         <!-- 7. Environment (.env) Overview -->
-        <div v-else-if="activeTab === 'env'" class="q-gutter-y-md">
-          <div class="settings-card q-pa-lg padi-bg-card padi-border q-gutter-y-md rounded-borders">
-            <div class="row items-center justify-between q-pb-sm padi-border-b">
+        <div v-else-if="activeTab === 'env'" class="is-gap-2">
+          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
               <div>
-                <div class="text-subtitle2 text-weight-bolder text-padi-main">Active Environment Configuration (.env)</div>
-                <div class="text-caption text-padi-muted text-caption-11">
-                  All runtime configuration loaded from <code class="font-mono text-cyan">.env</code> / environment variables. Edit <code class="font-mono text-cyan">.env</code> and restart <code class="font-mono text-emerald">padiBase</code> to apply changes.
+                <div class="is-size-6 has-text-weight-bold">Active Environment Configuration (.env)</div>
+                <div class="is-size-7 has-text-grey-light text-caption-11">
+                  All runtime configuration loaded from <code class="is-family-monospace has-text-info">.env</code> / environment variables. Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
                 </div>
               </div>
-              <span class="padi-badge-slate font-mono text-uppercase rounded-borders text-caption-10">
+              <span class="tag is-light is-family-monospace is-uppercase rounded-borders text-caption-10">
                 READ-ONLY
               </span>
             </div>
 
-            <div v-if="!runtimeEnv" class="text-caption text-padi-muted">Loading environment configuration...</div>
-            <div v-else class="q-gutter-y-md">
+            <div v-if="!runtimeEnv" class="is-size-7 has-text-grey-light">Loading environment configuration...</div>
+            <div v-else class="is-gap-2">
               <!-- App & Database -->
               <div>
-                <div class="text-caption-10 text-weight-bolder text-uppercase text-emerald q-mb-xs">Application &amp; Database</div>
-                <div class="row q-col-gutter-sm q-row-gutter-sm">
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">APP_ENV / APP_DEBUG</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-primary mb-1">Application &amp; Database</div>
+                <div class="columns is-multiline is-variable is-2">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">APP_ENV / APP_DEBUG</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.app_env }} • debug={{ runtimeEnv.app_debug ? 'true' : 'false' }}
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">APP_HOST : APP_PORT</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">APP_HOST : APP_PORT</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.app_host }}:{{ runtimeEnv.app_port }}
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">DB_DRIVER / RESPONSE_FORMAT</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">DB_DRIVER / RESPONSE_FORMAT</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.db_driver }} • {{ runtimeEnv.response_format }}
                       </div>
                     </div>
@@ -553,20 +555,20 @@
 
               <!-- Security & Admin Access -->
               <div>
-                <div class="text-caption-10 text-weight-bolder text-uppercase text-amber q-mb-xs">Security &amp; Admin Access</div>
-                <div class="row q-col-gutter-sm q-row-gutter-sm">
-                  <div class="col-12 col-sm-6">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-warning mb-1">Security &amp; Admin Access</div>
+                <div class="columns is-multiline is-variable is-2">
+                  <div class="column is-12 is-6-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.admin_ui_enabled ? 'Enabled' : 'Disabled' }} • {{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-6">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">CORS_ALLOWED_ORIGINS</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main ellipsis q-mt-xs" :title="runtimeEnv.cors_allowed_origins">
+                  <div class="column is-12 is-6-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">CORS_ALLOWED_ORIGINS</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1" :title="runtimeEnv.cors_allowed_origins">
                         {{ runtimeEnv.cors_allowed_origins || '*' }}
                       </div>
                     </div>
@@ -576,30 +578,30 @@
 
               <!-- Storage & S3 -->
               <div>
-                <div class="text-caption-10 text-weight-bolder text-uppercase text-cyan q-mb-xs">Storage &amp; Object Storage (S3)</div>
-                <div class="row q-col-gutter-sm q-row-gutter-sm">
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">STORAGE_DRIVER / MAX_UPLOAD_MB</div>
-                      <div class="text-caption font-mono text-weight-bold q-mt-xs" :class="runtimeEnv.s3_configured ? 'text-emerald' : 'text-padi-main'">
+                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-info mb-1">Storage &amp; Object Storage (S3)</div>
+                <div class="columns is-multiline is-variable is-2">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">STORAGE_DRIVER / MAX_UPLOAD_MB</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.s3_configured ? 'has-text-primary' : ''">
                         {{ (runtimeEnv.storage_driver || 'local').toUpperCase() }} • {{ runtimeEnv.max_upload_mb }} MB
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">S3_ENDPOINT / S3_BUCKET</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main ellipsis q-mt-xs" :title="runtimeEnv.s3_endpoint">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">S3_ENDPOINT / S3_BUCKET</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1" :title="runtimeEnv.s3_endpoint">
                         {{ runtimeEnv.s3_endpoint ? `${runtimeEnv.s3_bucket || '-'} @ ${runtimeEnv.s3_endpoint}` : 'Not configured (Local)' }}
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">S3_REGION / PATH_STYLE / KEYS</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">S3_REGION / PATH_STYLE / KEYS</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.s3_region }} • {{ runtimeEnv.s3_force_path_style ? 'path' : 'vhost' }} •
-                        <span :class="runtimeEnv.s3_configured ? 'text-emerald' : 'text-padi-muted'">
+                        <span :class="runtimeEnv.s3_configured ? 'has-text-primary' : 'has-text-grey-light'">
                           {{ runtimeEnv.s3_configured ? 'Active' : 'Inactive' }}
                         </span>
                       </div>
@@ -610,28 +612,28 @@
 
               <!-- Multi-Node -->
               <div>
-                <div class="text-caption-10 text-weight-bolder text-uppercase text-indigo q-mb-xs">Multi-Node Scaling</div>
-                <div class="row q-col-gutter-sm q-row-gutter-sm">
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">REALTIME_REDIS_URL</div>
-                      <div class="text-caption font-mono text-weight-bold q-mt-xs" :class="runtimeEnv.realtime_redis_enabled ? 'text-emerald' : 'text-padi-main'">
+                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-link mb-1">Multi-Node Scaling</div>
+                <div class="columns is-multiline is-variable is-2">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">REALTIME_REDIS_URL</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.realtime_redis_enabled ? 'has-text-primary' : ''">
                         {{ runtimeEnv.realtime_redis_enabled ? `Redis (${runtimeEnv.realtime_redis_channel})` : 'In-Memory' }}
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">CRON_ENABLED / DISTRIBUTED_LOCK</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">CRON_ENABLED / DISTRIBUTED_LOCK</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.cron_enabled ? 'ON' : 'OFF' }} • Lock {{ runtimeEnv.cron_distributed_lock ? 'ON' : 'OFF' }}
                       </div>
                     </div>
                   </div>
-                  <div class="col-12 col-sm-4">
-                    <div class="q-pa-sm padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 text-padi-muted font-mono">SCHEMA_CACHE_TTL_SECS</div>
-                      <div class="text-caption font-mono text-weight-bold text-padi-main q-mt-xs">
+                  <div class="column is-12 is-4-tablet">
+                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
+                      <div class="text-caption-10 has-text-grey-light is-family-monospace">SCHEMA_CACHE_TTL_SECS</div>
+                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
                         {{ runtimeEnv.schema_cache_ttl_secs > 0 ? `${runtimeEnv.schema_cache_ttl_secs}s` : 'Never expire (0s)' }}
                       </div>
                     </div>
@@ -648,34 +650,34 @@
     <ApiExportModal v-model="showExportApiModal" initial-scope="all" />
 
     <!-- Send Test Email Dialog -->
-    <q-dialog v-model="showTestEmailDialog">
-      <q-card dark class="padi-bg-card padi-border" style="width: 420px; max-width: 95vw; border-radius: 14px">
-        <q-card-section class="row items-center justify-between padi-border-b">
-          <div class="row items-center q-gutter-x-sm">
-            <i class="fa-regular fa-envelope text-emerald"></i>
-            <span class="text-subtitle2 text-weight-bold text-padi-main">Send Test Email</span>
+    <b-modal v-model="showTestEmailDialog" has-modal-card :can-cancel="['escape', 'outside']">
+      <div class="padi-modal-card" style="width: 440px; max-width: 95vw">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b">
+          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <i class="fa-regular fa-envelope has-text-primary"></i>
+            <span class="is-size-6 has-text-weight-bold">Send Test Email</span>
           </div>
-          <q-btn v-close-popup icon="close" flat round dense size="sm" />
-        </q-card-section>
+          <b-button outlined rounded size="is-small" type="is-dark" @click="showTestEmailDialog = false"><i class="fa-solid fa-xmark"></i></b-button>
+        </div>
 
-        <q-card-section class="q-gutter-y-md">
+        <section class="p-5 is-gap-2">
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
-              Recipient Email <span class="text-rose">*</span>
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">
+              Recipient Email <span class="has-text-danger">*</span>
             </label>
             <input
               v-model="testEmailForm.email"
               type="email"
               placeholder="you@example.com"
-              class="padi-input full-width font-mono rounded-borders"
+              class="input is-small is-fullwidth is-family-monospace rounded-borders"
               @keyup.enter="sendTestEmail"
             />
           </div>
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">
               Email Template
             </label>
-            <select v-model="testEmailForm.template" class="padi-select full-width rounded-borders">
+            <select v-model="testEmailForm.template" class="input is-small is-fullwidth rounded-borders">
               <option value="test">SMTP Test Email</option>
               <option value="welcome">Welcome Email</option>
               <option value="forgot_password">Forgot Password</option>
@@ -683,90 +685,90 @@
               <option value="admin_created">Admin Created</option>
             </select>
           </div>
-        </q-card-section>
+        </section>
 
-        <q-card-actions align="right" class="q-pa-md padi-border-t q-gutter-x-sm">
-          <button v-close-popup type="button" class="padi-btn-outline rounded-borders">
+        <footer class="is-flex is-flex-justify-content-flex-end px-5 py-2 padi-border-t is-gap-1">
+          <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showTestEmailDialog = false">
             Cancel
           </button>
           <button
             type="button"
-            class="padi-btn-emerald rounded-borders"
+            class="button is-primary is-small rounded-borders"
             :disabled="sendingTestEmail"
             @click="sendTestEmail"
           >
             <i class="fa-solid fa-paper-plane text-caption-10"></i>
             <span>{{ sendingTestEmail ? 'Sending...' : 'Send Test Email' }}</span>
           </button>
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+        </footer>
+      </div>
+    </b-modal>
 
     <!-- Change Superuser Password Dialog -->
-    <q-dialog v-model="showChangePasswordDialog">
-      <q-card class="padi-bg-card padi-border" style="min-width: 400px; max-width: 92vw;">
-        <q-card-section class="row items-center justify-between padi-border-b q-pb-sm">
-          <div class="text-subtitle2 text-weight-bolder text-padi-main">Change Superuser Password</div>
-          <button type="button" class="padi-btn-outline rounded-borders" @click="showChangePasswordDialog = false">
+    <b-modal v-model="showChangePasswordDialog" has-modal-card :can-cancel="['escape', 'outside']">
+      <div class="padi-modal-card" style="width: 440px; max-width: 95vw">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b">
+          <div class="is-size-6 has-text-weight-bold">Change Superuser Password</div>
+          <b-button outlined rounded size="is-small" type="is-dark" @click="showChangePasswordDialog = false">
             <i class="fa-solid fa-xmark"></i>
-          </button>
-        </q-card-section>
-        <q-card-section class="q-gutter-y-sm">
+          </b-button>
+        </div>
+        <section class="p-5 is-gap-1">
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Superuser Email</label>
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">Superuser Email</label>
             <input
               :value="changePasswordForm.email"
               type="email"
               readonly
-              class="padi-input font-mono full-width rounded-borders opacity-70"
+              class="input is-small is-family-monospace is-fullwidth rounded-borders opacity-70"
             />
           </div>
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">New Password</label>
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">New Password</label>
             <input
               v-model="changePasswordForm.password"
               type="password"
               placeholder="Min 8 characters"
-              class="padi-input full-width rounded-borders"
+              class="input is-small is-fullwidth rounded-borders"
             />
           </div>
           <div>
-            <label class="block text-caption text-weight-bold text-padi-sec q-mb-xs">Confirm New Password</label>
+            <label class="is-block is-size-7 has-text-weight-bold mb-1">Confirm New Password</label>
             <input
               v-model="changePasswordForm.confirmPassword"
               type="password"
               placeholder="Repeat new password"
-              class="padi-input full-width rounded-borders"
+              class="input is-small is-fullwidth rounded-borders"
               @keyup.enter="submitChangePassword"
             />
           </div>
-          <div class="text-caption text-padi-muted text-caption-11">
+          <div class="is-size-7 has-text-grey-light text-caption-11">
             Updating a password rotates the account token key and signs out active sessions for that superuser.
           </div>
-        </q-card-section>
-        <q-card-actions align="right" class="padi-border-t q-pt-sm q-px-md q-pb-md">
-          <button type="button" class="padi-btn-outline rounded-borders" @click="showChangePasswordDialog = false">
+        </section>
+        <footer class="is-flex is-flex-justify-content-flex-end px-5 py-2 padi-border-t is-gap-1">
+          <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showChangePasswordDialog = false">
             Cancel
           </button>
           <button
             type="button"
-            class="padi-btn-emerald rounded-borders"
+            class="button is-primary is-small rounded-borders"
             :disabled="changingPassword"
             @click="submitChangePassword"
           >
             {{ changingPassword ? 'Updating...' : 'Update Password' }}
           </button>
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+        </footer>
+      </div>
+    </b-modal>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuasar } from 'quasar'
-import { useCollectionsStore } from '../../stores/collections'
+import { useBuefyUi } from '@/utils/buefyUi'
+import { useCollectionsStore } from '../../stores/table'
 import { apiFetch, getAdminToken } from '../../utils/api'
 import ApiExportModal from '../../components/ApiExportModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
@@ -774,7 +776,7 @@ import CronSettingsTab from './_cron.vue'
 
 const route = useRoute()
 const router = useRouter()
-const $q = useQuasar()
+const ui = useBuefyUi()
 const collectionsStore = useCollectionsStore()
 
 const settingTabs = [
@@ -790,6 +792,13 @@ const settingTabs = [
 const validTabIds = new Set(settingTabs.map((t) => t.id))
 const initialTab = route.params.tab && validTabIds.has(String(route.params.tab)) ? String(route.params.tab) : 'app'
 const activeTab = ref(initialTab)
+const contentScrollRef = ref(null)
+
+watch(activeTab, () => {
+  nextTick(() => {
+    contentScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  })
+})
 const tabSearch = ref('')
 const showExportApiModal = ref(false)
 const mobileSidebarOpen = ref(false)
@@ -894,7 +903,7 @@ async function saveSettings() {
       ...current,
       ...appSettings.value,
       meta: {
-        ...(current?.meta || {}),
+        ...current?.meta,
         appName: appSettings.value.app_name,
         appUrl: appSettings.value.app_url,
         hideControls: Boolean(appSettings.value.hide_controls),
@@ -908,9 +917,9 @@ async function saveSettings() {
       body: JSON.stringify(payload),
     })
     rawSettingsCache.value = payload
-    $q.notify({ type: 'positive', message: 'System settings saved successfully' })
+    ui.notify({ type: 'positive', message: 'System settings saved successfully' })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   }
 }
 
@@ -924,11 +933,11 @@ function openTestEmailDialog() {
 async function sendTestEmail() {
   const recipient = (testEmailForm.value.email || '').trim()
   if (!recipient || !recipient.includes('@')) {
-    $q.notify({ type: 'warning', message: 'Please enter a valid recipient email address.' })
+    ui.notify({ type: 'warning', message: 'Please enter a valid recipient email address.' })
     return
   }
   if (!runtimeEnv.value?.smtp?.enabled) {
-    $q.notify({ type: 'warning', message: 'Set SMTP_ENABLED=true in .env and restart padiBase before sending a test email.' })
+    ui.notify({ type: 'warning', message: 'Set SMTP_ENABLED=true in .env and restart padiBase before sending a test email.' })
     return
   }
   sendingTestEmail.value = true
@@ -941,9 +950,9 @@ async function sendTestEmail() {
       }),
     })
     showTestEmailDialog.value = false
-    $q.notify({ type: 'positive', message: res?.message || `Test email sent to ${recipient}!` })
+    ui.notify({ type: 'positive', message: res?.message || `Test email sent to ${recipient}!` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to send test email' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to send test email' })
   } finally {
     sendingTestEmail.value = false
   }
@@ -972,9 +981,9 @@ async function createAdmin() {
     newAdminEmail.value = ''
     newAdminPassword.value = ''
     await loadAdmins()
-    $q.notify({ type: 'positive', message: 'New superuser added successfully' })
+    ui.notify({ type: 'positive', message: 'New superuser added successfully' })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   }
 }
 
@@ -993,11 +1002,11 @@ async function submitChangePassword() {
   const confirm = changePasswordForm.value.confirmPassword
   if (!email) return
   if (password.length < 8) {
-    $q.notify({ type: 'warning', message: 'Password must be at least 8 characters long' })
+    ui.notify({ type: 'warning', message: 'Password must be at least 8 characters long' })
     return
   }
   if (password !== confirm) {
-    $q.notify({ type: 'warning', message: 'Passwords do not match' })
+    ui.notify({ type: 'warning', message: 'Passwords do not match' })
     return
   }
 
@@ -1010,12 +1019,12 @@ async function submitChangePassword() {
     showChangePasswordDialog.value = false
     changePasswordForm.value = { email: '', password: '', confirmPassword: '' }
     await loadAdmins()
-    $q.notify({
+    ui.notify({
       type: 'positive',
       message: 'Superuser password updated. Sign in again if you updated your own account.',
     })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to update password' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to update password' })
   } finally {
     changingPassword.value = false
   }
@@ -1038,9 +1047,9 @@ async function createBackup() {
   try {
     await apiFetch('/api/backups', { method: 'POST' })
     await loadBackups()
-    $q.notify({ type: 'positive', message: 'Backup created successfully!' })
+    ui.notify({ type: 'positive', message: 'Backup created successfully!' })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message })
+    ui.notify({ type: 'negative', message: e.message })
   } finally {
     creatingBackup.value = false
   }
@@ -1058,9 +1067,9 @@ async function handleBackupUpload(event) {
       body: formData,
     })
     await loadBackups()
-    $q.notify({ type: 'positive', message: `Backup "${file.name}" uploaded successfully!` })
+    ui.notify({ type: 'positive', message: `Backup "${file.name}" uploaded successfully!` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to upload backup' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to upload backup' })
   } finally {
     uploadingBackup.value = false
     if (event?.target) event.target.value = ''
@@ -1083,12 +1092,12 @@ async function downloadBackup(key) {
     a.click()
     URL.revokeObjectURL(url)
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to download backup' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to download backup' })
   }
 }
 
 function confirmRestoreBackup(key) {
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: 'Restore Backup',
@@ -1108,16 +1117,16 @@ async function restoreBackup(key) {
       method: 'POST',
     })
     const msg = res?.message || `Restored successfully from ${key}`
-    $q.notify({ type: 'positive', message: msg })
+    ui.notify({ type: 'positive', message: msg })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to restore backup' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to restore backup' })
   } finally {
     restoringKey.value = ''
   }
 }
 
 function confirmDeleteBackup(key) {
-  $q.dialog({
+  ui.dialog({
     component: ConfirmDialog,
     componentProps: {
       title: 'Delete Backup',
@@ -1134,9 +1143,9 @@ async function deleteBackup(key) {
   try {
     await apiFetch(`/api/backups/${encodeURIComponent(key)}`, { method: 'DELETE' })
     await loadBackups()
-    $q.notify({ type: 'positive', message: `Backup "${key}" deleted` })
+    ui.notify({ type: 'positive', message: `Backup "${key}" deleted` })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e.message || 'Failed to delete backup' })
+    ui.notify({ type: 'negative', message: e.message || 'Failed to delete backup' })
   }
 }
 
@@ -1167,7 +1176,7 @@ function exportSchemaJson() {
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .settings-icon-box {
   width: 28px;
   height: 28px;
@@ -1183,15 +1192,18 @@ function exportSchemaJson() {
 }
 
 .settings-container {
-  max-width: 820px;
+  width: 100%;
 }
 
 .settings-container-wide {
-  max-width: 1080px;
+  width: 100%;
 }
 
 .settings-card {
   border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .engine-badge {
@@ -1207,7 +1219,11 @@ function exportSchemaJson() {
 }
 
 .backup-notice-box {
-  border-radius: 12px;
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 10px;
+  line-height: 1.5;
 }
 
 .text-caption-11 {
