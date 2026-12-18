@@ -17,6 +17,8 @@ export default defineConfig({
     },
   },
   build: {
+    outDir: '../src/ui/static',
+    emptyOutDir: true,
     target: 'es2022',
     cssCodeSplit: true,
     rollupOptions: {
