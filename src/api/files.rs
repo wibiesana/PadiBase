@@ -260,13 +260,6 @@ fn is_active_content(mime: &str) -> bool {
         || m.contains("ecmascript")
 }
 
-fn is_public_rule(rule: Option<&str>) -> bool {
-    match rule.map(str::trim) {
-        None | Some("") => true,
-        Some(r) => r.eq_ignore_ascii_case("public") || r == "*" || r.eq_ignore_ascii_case("anyone"),
-    }
-}
-
 /// Evaluates per-bucket storage access rules from system settings (`storage_rules[bucket][action]`).
 /// Returns `Ok(true)` if the action is publicly accessible, `Ok(false)` if authorized via token/admin.
 async fn check_storage_rule(
