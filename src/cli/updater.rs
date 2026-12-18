@@ -33,24 +33,70 @@ fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+/// Human-readable label of the platform this binary is running on.
+fn platform_label() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "Windows",
+        "linux" => "Linux",
+        "macos" => "macOS",
+        other => other,
+    };
+    format!("{} ({})", os, std::env::consts::ARCH)
+}
+
+fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| haystack.contains(n))
+}
+
+const WINDOWS_TOKENS: &[&str] = &["windows", "win64", "win32", "-win-", "_win_", "pc-windows"];
+const LINUX_TOKENS: &[&str] = &["linux"];
+const MACOS_TOKENS: &[&str] = &["macos", "darwin", "apple", "osx", "-mac-", "_mac_"];
+const X86_64_TOKENS: &[&str] = &["x86_64", "x86-64", "amd64", "x64"];
+const AARCH64_TOKENS: &[&str] = &["aarch64", "arm64"];
+
+/// Scores a release asset for the current OS/arch. Returns -1 when the asset
+/// must not be used on this platform (different OS, different architecture,
+/// or a checksum/signature file).
 fn score_asset(asset_name: &str) -> i32 {
     let lower = asset_name.to_lowercase();
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
 
+    // Skip checksum / signature / metadata files
+    if contains_any(&lower, &[".sha256", ".sha512", ".sig", ".asc", ".md5", "checksums", ".txt", ".json"]) {
+        return -1;
+    }
+
+    let is_windows_asset = contains_any(&lower, WINDOWS_TOKENS) || lower.ends_with(".exe");
+    let is_linux_asset = contains_any(&lower, LINUX_TOKENS);
+    let is_macos_asset = contains_any(&lower, MACOS_TOKENS);
+
     let os_match = match os {
-        "windows" => lower.contains("windows") || lower.contains("win64") || lower.contains("win32") || lower.ends_with(".exe"),
-        "linux" => lower.contains("linux"),
-        "macos" => lower.contains("macos") || lower.contains("darwin") || lower.contains("apple"),
+        "windows" => is_windows_asset && !is_linux_asset && !is_macos_asset,
+        "linux" => is_linux_asset && !is_windows_asset && !is_macos_asset,
+        "macos" => is_macos_asset && !is_windows_asset && !is_linux_asset,
         _ => lower.contains(os),
     };
     if !os_match {
         return -1;
     }
 
+    let is_x86_64_asset = contains_any(&lower, X86_64_TOKENS);
+    let is_aarch64_asset = contains_any(&lower, AARCH64_TOKENS);
+
+    // Reject assets explicitly built for a different CPU architecture
+    let arch_conflict = match arch {
+        "x86_64" => is_aarch64_asset && !is_x86_64_asset,
+        "aarch64" => is_x86_64_asset && !is_aarch64_asset,
+        _ => false,
+    };
+    if arch_conflict {
+        return -1;
+    }
+
     let arch_match = match arch {
-        "x86_64" => lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x64"),
-        "aarch64" => lower.contains("aarch64") || lower.contains("arm64"),
+        "x86_64" => is_x86_64_asset,
+        "aarch64" => is_aarch64_asset,
         _ => lower.contains(arch),
     };
 
@@ -58,12 +104,15 @@ fn score_asset(asset_name: &str) -> i32 {
     if arch_match {
         score += 20;
     }
+    if lower.contains("universal") && os == "macos" {
+        score += 15;
+    }
     if lower.ends_with(".zip") {
         score += 10;
     } else if os == "windows" && lower.ends_with(".exe") {
         score += 8;
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        score += 5;
+        score += if os == "windows" { 2 } else { 12 };
     }
     score
 }
@@ -100,7 +149,10 @@ fn extract_binary_from_zip(zip_bytes: &[u8], dest_path: &Path) -> Result<()> {
             chosen_idx = Some(i);
             break;
         }
-        if chosen_idx.is_none() && (!cfg!(windows) || file_name.ends_with(".exe")) {
+        if chosen_idx.is_none()
+            && file_name.starts_with("padibase")
+            && if cfg!(windows) { file_name.ends_with(".exe") } else { !file_name.contains('.') }
+        {
             chosen_idx = Some(i);
         }
     }
@@ -150,7 +202,7 @@ fn extract_binary_from_targz(bytes: &[u8], dest_path: &Path) -> Result<()> {
     }
 
     let res = match found {
-        Some(src) => fs::copy(&src, dest_path).map(|_| ()).map_err(Into::into),
+        Some(src) => fs::copy(&src, dest_path).map(|_| ()).map_err(anyhow::Error::from),
         None => Err(anyhow!("Could not find '{}' inside .tar.gz archive", expected_name)),
     };
     let _ = fs::remove_dir_all(&tmp_dir);
@@ -174,6 +226,7 @@ fn build_backup_path(current_exe: &Path, current_version: &str) -> PathBuf {
 pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     let current_ver_str = env!("CARGO_PKG_VERSION");
     println!("🔍 Checking for updates (current: v{})...", current_ver_str);
+    println!("🖥️  Detected platform: {}", platform_label());
 
     let client = reqwest::Client::builder()
         .user_agent(format!("padiBase/{}", current_ver_str))
@@ -186,6 +239,14 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
         .await
         .context("Failed to connect to GitHub Releases API")?;
 
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!(
+            "No published release found at github.com/wibiesana/PadiBase (repository private or no releases yet)."
+        );
+    }
+    if resp.status() == reqwest::StatusCode::FORBIDDEN {
+        anyhow::bail!("GitHub API rate limit reached. Please try again later.");
+    }
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -229,16 +290,16 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     let asset = select_best_asset(&release.assets).ok_or_else(|| {
         let names: Vec<&str> = release.assets.iter().map(|a| a.name.as_str()).collect();
         anyhow!(
-            "No compatible release asset found for {}/{}. Available assets: {:?}",
-            std::env::consts::OS,
-            std::env::consts::ARCH,
+            "No compatible release asset found for {}. Available assets: {:?}",
+            platform_label(),
             names
         )
     })?;
 
     println!(
-        "⬇️  Downloading {} ({:.2} MB)...",
+        "⬇️  Downloading {} for {} ({:.2} MB)...",
         asset.name,
+        platform_label(),
         (asset.size as f64) / (1024.0 * 1024.0)
     );
 
@@ -258,14 +319,22 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     let tmp_new_exe = exe_dir.join(format!(".padibase_update_{}{}", std::process::id(), tmp_ext));
 
     let lower_asset = asset.name.to_lowercase();
-    if lower_asset.ends_with(".zip") {
+    let extract_res = if lower_asset.ends_with(".zip") {
         println!("📦 Extracting {}...", asset.name);
-        extract_binary_from_zip(&bytes, &tmp_new_exe)?;
+        extract_binary_from_zip(&bytes, &tmp_new_exe)
     } else if lower_asset.ends_with(".tar.gz") || lower_asset.ends_with(".tgz") {
         println!("📦 Extracting {}...", asset.name);
-        extract_binary_from_targz(&bytes, &tmp_new_exe)?;
+        extract_binary_from_targz(&bytes, &tmp_new_exe)
     } else {
-        fs::write(&tmp_new_exe, &bytes)?;
+        fs::write(&tmp_new_exe, &bytes).map_err(anyhow::Error::from)
+    };
+    if let Err(e) = extract_res {
+        let _ = fs::remove_file(&tmp_new_exe);
+        return Err(e);
+    }
+    if fs::metadata(&tmp_new_exe).map(|m| m.len()).unwrap_or(0) == 0 {
+        let _ = fs::remove_file(&tmp_new_exe);
+        anyhow::bail!("Extracted binary is empty; aborting update (current binary untouched).");
     }
 
     #[cfg(unix)]
@@ -319,5 +388,6 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
         remote_ver_str,
         backup_path.display()
     );
+    println!("ℹ️  Restart any running 'padiBase serve' process to use the new version.");
     Ok(())
 }
