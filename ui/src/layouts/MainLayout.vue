@@ -363,9 +363,9 @@ function handleLogout() {
   flex-direction: column;
   padding: 8px;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(15, 27, 51, 0.84) 0%, rgba(9, 17, 31, 0.9) 100%);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  background: linear-gradient(180deg, rgba(15, 27, 51, 0.94) 0%, rgba(9, 17, 31, 0.97) 100%);
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
   border-right: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.32), inset -1px 0 0 rgba(255, 255, 255, 0.08);
   transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
@@ -378,7 +378,7 @@ function handleLogout() {
 @media (hover: hover) and (min-width: 1024px) {
   .padi-glass-sidebar:hover {
     width: 244px;
-    background: linear-gradient(160deg, rgba(16, 30, 56, 0.88) 0%, rgba(9, 17, 31, 0.93) 100%);
+    background: linear-gradient(160deg, rgba(16, 30, 56, 0.95) 0%, rgba(9, 17, 31, 0.98) 100%);
     border-right-color: rgba(251, 191, 36, 0.35);
     box-shadow: 16px 0 48px rgba(0, 0, 0, 0.65), inset -1px 0 0 rgba(255, 255, 255, 0.16);
   }
