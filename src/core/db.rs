@@ -2421,6 +2421,85 @@ pub fn is_system_schema_field(name: &str) -> bool {
 }
 
 /// Automatically inspect physical tables in the database and synchronize them into `_collections`.
+/// Fetch physical database foreign keys only (no convention fallback) for schema sync.
+async fn introspect_physical_foreign_keys(
+    pool: &DbPool,
+    table_name: &str,
+) -> Vec<(String, String, String)> {
+    let fk_rows = if pool.is_sqlite() {
+        let sql = format!("PRAGMA foreign_key_list(`{}`);", table_name);
+        pool.fetch_all(&sql, &[]).await.unwrap_or_default()
+    } else if pool.is_postgres() {
+        let sql = r#"
+            SELECT kcu.column_name AS "from", ccu.table_name AS "table", ccu.column_name AS "to"
+            FROM information_schema.table_constraints AS tc
+            JOIN information_schema.key_column_usage AS kcu
+              ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+            JOIN information_schema.constraint_column_usage AS ccu
+              ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+            WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name = ?
+        "#;
+        pool.fetch_all(sql, &[Val::from(table_name)]).await.unwrap_or_default()
+    } else {
+        // MySQL / MariaDB
+        let sql = r#"
+            SELECT COLUMN_NAME AS `from`, REFERENCED_TABLE_NAME AS `table`, REFERENCED_COLUMN_NAME AS `to`
+            FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL
+        "#;
+        pool.fetch_all(sql, &[Val::from(table_name)]).await.unwrap_or_default()
+    };
+
+    let mut result = Vec::new();
+    for r in fk_rows {
+        let from_col = json_get_str(&r, "from");
+        let from_col = if from_col.is_empty() { json_get_str(&r, "FROM") } else { from_col };
+        let target_tbl = json_get_str(&r, "table");
+        let target_tbl = if target_tbl.is_empty() { json_get_str(&r, "TABLE") } else { target_tbl };
+        let to_col = json_get_str(&r, "to");
+        let to_col = if to_col.is_empty() { json_get_str(&r, "TO") } else { to_col };
+        let to_col = if to_col.is_empty() { "id".to_string() } else { to_col };
+        if !from_col.is_empty() && !target_tbl.is_empty() {
+            result.push((from_col, target_tbl, to_col));
+        }
+    }
+    result
+}
+
+fn apply_fk_to_schema_field(field: &mut SchemaField, target_table: &str, target_field: &str) -> bool {
+    let mut changed = false;
+    if field.field_type != FieldType::Relation {
+        field.field_type = FieldType::Relation;
+        changed = true;
+    }
+    if !field.options.is_object() {
+        field.options = serde_json::json!({});
+    }
+    if let Some(obj) = field.options.as_object_mut() {
+        let existing_target = obj
+            .get("targetTable")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if existing_target.is_empty() || !existing_target.eq_ignore_ascii_case(target_table) {
+            obj.insert("targetTable".into(), serde_json::Value::String(target_table.to_string()));
+            changed = true;
+        }
+        let existing_pk = obj
+            .get("targetField")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if existing_pk.is_empty() || !existing_pk.eq_ignore_ascii_case(target_field) {
+            obj.insert("targetField".into(), serde_json::Value::String(target_field.to_string()));
+            changed = true;
+        }
+        if obj.get("sqlType").and_then(|v| v.as_str()) != Some("FOREIGN KEY") {
+            obj.insert("sqlType".into(), serde_json::Value::String("FOREIGN KEY".to_string()));
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
     let tables = list_physical_tables(pool).await?;
     let mut synced_tables = Vec::new();
@@ -2431,6 +2510,7 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
         if cols.is_empty() {
             continue;
         }
+        let physical_fks = introspect_physical_foreign_keys(pool, table_name).await;
 
         // Check if collection already exists in _collections
         if let Ok(Some(mut existing_col)) = get_collection_by_name_or_id(pool, table_name).await {
@@ -2463,6 +2543,18 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
                 }
             }
 
+            for (from_col, target_tbl, to_col) in &physical_fks {
+                if let Some(field) = existing_col
+                    .schema
+                    .iter_mut()
+                    .find(|f| f.name.eq_ignore_ascii_case(from_col))
+                {
+                    if apply_fk_to_schema_field(field, target_tbl, to_col) {
+                        schema_updated = true;
+                    }
+                }
+            }
+
             let is_auth = (has_email && has_password) || table_name.eq_ignore_ascii_case("users");
             if is_auth && existing_col.collection_type != CollectionType::Auth {
                 existing_col.collection_type = CollectionType::Auth;
@@ -2472,6 +2564,7 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
             if schema_updated {
                 existing_col.updated = now.clone();
                 let _ = save_collection_metadata(pool, &existing_col).await;
+                pool.invalidate_schema_cache(table_name);
                 synced_tables.push(table_name.clone());
             }
             continue;
@@ -2497,6 +2590,15 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
             }
 
             schema_fields.push(map_column_to_schema_field(col_info));
+        }
+
+        for (from_col, target_tbl, to_col) in &physical_fks {
+            if let Some(field) = schema_fields
+                .iter_mut()
+                .find(|f| f.name.eq_ignore_ascii_case(from_col))
+            {
+                apply_fk_to_schema_field(field, target_tbl, to_col);
+            }
         }
 
         let is_auth = (has_email && has_password) || table_name.eq_ignore_ascii_case("users");

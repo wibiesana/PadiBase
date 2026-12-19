@@ -1030,13 +1030,13 @@
     @apply="onRuleBuilderApplied"
   />
 
-  <ApiExportModal v-model="showExportModal" initial-scope="all" :active-collection="collection" />
+  <ApiExportModal v-model="showExportModal" initial-scope="all" :active-table="collection" />
 </template>
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../stores/table'
+import { useTablesStore } from '../stores/table'
 import ApiExportModal from './ApiExportModal.vue'
 import VisualRuleBuilderModal from './VisualRuleBuilderModal.vue'
 import { exportApiCollection, fetchAllExportData } from '../utils/apiExporter'
@@ -1058,7 +1058,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const ui = useBuefyUi()
-const collectionsStore = useCollectionsStore()
+const tablesStore = useTablesStore()
 
 const activeTab = ref(props.initialTab || 'list')
 const contentScrollRef = ref(null)
@@ -1155,7 +1155,7 @@ function onRuleBuilderApplied({ targetKey, expr }) {
   }
 }
 
-const collection = computed(() => collectionsStore.activeCollection)
+const collection = computed(() => tablesStore.activeTable)
 const baseUrl = window.location.origin
 
 const isAuthCollection = computed(() => {
@@ -1230,7 +1230,7 @@ const allColumnNames = computed(() => {
 })
 
 const allTableNames = computed(() => {
-  return (collectionsStore.collections || [])
+  return (tablesStore.tables || [])
     .map((c) => c.name)
     .filter((n) => n !== collection.value?.name)
 })
@@ -1408,7 +1408,7 @@ function toggleResourceCol(colName) {
 function findTargetCollectionForRelation(relName) {
   if (!relName) return null
   const name = relName.toLowerCase()
-  const allCols = collectionsStore.collections || []
+  const allCols = tablesStore.tables || []
   let target = allCols.find((c) => c && c.name && c.name.toLowerCase() === name)
   if (target) return target
   target = allCols.find((c) => c && c.name && c.name.toLowerCase() === name + 's')
@@ -1652,7 +1652,7 @@ async function saveRulesAndResources() {
     updated.allRelations = relationsVal
     updated.viewRelations = relationsVal
 
-    await collectionsStore.patchCollection(collection.value.name, updated)
+    await tablesStore.patchTable(collection.value.name, updated)
     ui.notify({
       type: 'positive',
       message:
@@ -1997,7 +1997,7 @@ function exportSingle(format = 'postman') {
 async function exportAll(format = 'postman') {
   try {
     const data = await fetchAllExportData()
-    const cols = data.collections.length > 0 ? data.collections : collectionsStore.collections
+    const cols = data.collections.length > 0 ? data.collections : tablesStore.tables
     const res = exportApiCollection({
       format,
       baseUrl,

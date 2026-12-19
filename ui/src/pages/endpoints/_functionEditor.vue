@@ -330,14 +330,14 @@
                 <button
                   type="button"
                   class="button is-info is-light is-small"
-                  @click="setQuickRoute(`/api/${collectionsStore.collections[0]?.name || 'orders'}`)"
+                  @click="setQuickRoute(`/api/${tablesStore.tables[0]?.name || 'orders'}`)"
                 >
                   Override Table
                 </button>
                 <button
                   type="button"
                   class="button is-link is-light is-small"
-                  @click="setQuickRoute(`/api/${collectionsStore.collections[0]?.name || 'orders'}/:id`)"
+                  @click="setQuickRoute(`/api/${tablesStore.tables[0]?.name || 'orders'}/:id`)"
                 >
                   Custom /:id
                 </button>
@@ -564,7 +564,7 @@
     <VisualRuleBuilderModal
       v-model="showRuleBuilder"
       mode="function"
-      :target-table="collectionsStore.collections[0]?.name || ''"
+      :target-table="tablesStore.tables[0]?.name || ''"
       :auth-rule="fnConfig.rule"
       :available-roles="availableRoles"
       @apply="onRuleApplied"
@@ -578,7 +578,7 @@ import { useRouter } from 'vue-router'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { apiFetch } from '../../utils/api'
 import { buildSampleParamValue } from '../../utils/sampleParams'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import ApiExampleCard from './_apiExampleCard.vue'
 import {
@@ -603,7 +603,7 @@ const emit = defineEmits(['saved', 'deleted', 'created', 'renamed', 'sync-types'
 
 const router = useRouter()
 const ui = useBuefyUi()
-const collectionsStore = useCollectionsStore()
+const tablesStore = useTablesStore()
 
 const httpMethodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
@@ -992,9 +992,9 @@ function parseJsonObjectSafe(raw) {
 const fnExampleParams = computed(() => {
   const src = code.value || ''
   const sampleOpts = {
-    collections: collectionsStore.collections,
-    tableNames: collectionsStore.collections.map((c) => c.name).filter(Boolean).slice(0, 1),
-    dbEngine: collectionsStore.dbEngine,
+    collections: tablesStore.tables,
+    tableNames: tablesStore.tables.map((c) => c.name).filter(Boolean).slice(0, 1),
+    dbEngine: tablesStore.dbEngine,
   }
 
   const queryParams = {}
@@ -1171,9 +1171,9 @@ onMounted(() => {
 function syncTestFormFromCode({ reset = false } = {}) {
   const src = code.value || ''
   const sampleOpts = {
-    collections: collectionsStore.collections,
-    tableNames: collectionsStore.collections.map((c) => c.name).filter(Boolean).slice(0, 1),
-    dbEngine: collectionsStore.dbEngine,
+    collections: tablesStore.tables,
+    tableNames: tablesStore.tables.map((c) => c.name).filter(Boolean).slice(0, 1),
+    dbEngine: tablesStore.dbEngine,
   }
 
   const detectedQuery = {}
@@ -1463,7 +1463,7 @@ function handleTabKey(e) {
 }
 
 function copyAiPrompt() {
-  const tablesSummary = (collectionsStore.collections || [])
+  const tablesSummary = (tablesStore.tables || [])
     .map((c) => {
       const cols = ['id', ...(c.schema || []).map((f) => f.name).filter((n) => n !== 'id')]
       return `- ${c.name} (${c.type || 'base'}): ${cols.join(', ')}`

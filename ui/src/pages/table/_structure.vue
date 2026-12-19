@@ -139,13 +139,19 @@
                     @change="(e) => onRelationTargetTableChange(fld, e.target.value, idx)"
                   >
                     <option value="">-- Target Table --</option>
-                    <option v-for="c in store.collections" :key="c.name" :value="c.name">
-                      {{ c.name }}
+                    <option
+                      v-if="fld.options?.targetTable && !hasTableByName(fld.options.targetTable)"
+                      :value="fld.options.targetTable"
+                    >
+                      {{ fld.options.targetTable }} (not found)
+                    </option>
+                    <option v-for="t in store.tables" :key="t.name" :value="t.name">
+                      {{ t.name }}
                     </option>
                   </select>
                   <span class="has-text-info font-weight-bold">.</span>
                   <select
-                    :value="fld.options?.targetField || 'id'"
+                    :value="fld.options?.targetField || fld.options?.target_field || 'id'"
                     class="padi-col-ref-select"
                     @change="(e) => fld.options = { ...fld.options, targetField: e.target.value }"
                   >
@@ -388,7 +394,7 @@
             v-if="!isNewTable"
             type="button"
             class="button is-danger is-small"
-            @click="confirmDeleteCollection"
+            @click="confirmDeleteTable"
           >
             <i class="fa-solid fa-trash-can text-caption-11"></i>
             <span>Drop Table</span>
@@ -409,7 +415,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useBuefyUi } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 
 const props = defineProps({
@@ -419,7 +425,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue'])
 
-const store = useCollectionsStore()
+const store = useTablesStore()
 const ui = useBuefyUi()
 
 const schemaForm = ref({
@@ -456,6 +462,28 @@ function isAuthCollection(col) {
   return t === 'auth' || String(col.name || '').toLowerCase() === 'users'
 }
 
+function resolveRelationTargetTable(options = {}) {
+  const raw = String(options.targetTable || '').trim()
+  if (!raw) return ''
+  const matched = store.tables.find(
+    (t) =>
+      t.name === raw ||
+      t.name.toLowerCase() === raw.toLowerCase() ||
+      t.id === raw
+  )
+  return matched ? matched.name : raw
+}
+
+function getRelationTargetValue(fld) {
+  return resolveRelationTargetTable(fld?.options || {})
+}
+
+function hasTableByName(name) {
+  if (!name) return false
+  const lower = String(name).toLowerCase()
+  return store.tables.some((t) => t.name.toLowerCase() === lower)
+}
+
 watch(
   () => props.modelValue,
   (open) => {
@@ -476,7 +504,7 @@ watch(
       }
       return
     }
-    const c = store.activeCollection
+    const c = store.activeTable
     if (!c) return
     schemaForm.value = {
       name: c.name,
@@ -488,28 +516,36 @@ watch(
         .filter((f) => !isSystemField(f?.name))
         .map((f) => {
           const rawType = (f.field_type || f.type || 'text').toLowerCase()
-        const opts = f.options ? JSON.parse(JSON.stringify(f.options)) : {}
-        let ft = rawType
-        if (opts.sqlType && opts.sqlType.toUpperCase().startsWith('VARCHAR')) {
-          ft = 'varchar'
-        }
-        return {
-          _uid: f._uid || `fld_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          name: f.name,
-          field_type: ft,
-          type: ft,
-          required: !!f.required,
-          unique: !!f.unique,
-          options: opts,
-        }
-      }),
+          const opts = f.options ? JSON.parse(JSON.stringify(f.options)) : {}
+          let ft = rawType
+          if (opts.sqlType && opts.sqlType.toUpperCase().startsWith('VARCHAR')) {
+            ft = 'varchar'
+          }
+          if (ft === 'relation' || ft === 'fk' || opts.targetTable) {
+            const resolvedTarget = resolveRelationTargetTable(opts)
+            if (resolvedTarget) {
+              opts.targetTable = resolvedTarget
+            }
+            opts.targetField = opts.targetField || opts.target_field || 'id'
+          }
+          return {
+            _uid: f._uid || `fld_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            name: f.name,
+            field_type: ft,
+            type: ft,
+            required: !!f.required,
+            unique: !!f.unique,
+            options: opts,
+          }
+        }),
       list_rule: c.listRule ?? c.list_rule ?? 'public',
       view_rule: c.viewRule ?? c.view_rule ?? 'public',
       create_rule: c.createRule ?? c.create_rule ?? '@request.auth.id != ""',
       update_rule: c.updateRule ?? c.update_rule ?? '@request.auth.id != ""',
       delete_rule: c.deleteRule ?? c.delete_rule ?? '@request.auth.id != ""',
     }
-  }
+  },
+  { immediate: true }
 )
 
 const DB_ENGINE_TYPES = {
@@ -622,7 +658,7 @@ function formatRelationFieldName(targetTable, existingFields = [], currentIdx = 
 
 function getTargetTableColumns(tableName) {
   if (!tableName) return []
-  const col = store.collections.find((c) => c.name.toLowerCase() === tableName.toLowerCase())
+  const col = store.tables.find((t) => t.name.toLowerCase() === tableName.toLowerCase())
   if (!col || !Array.isArray(col.schema)) return []
   return col.schema.map((f) => f.name).filter((n) => n && n !== 'id')
 }
@@ -630,7 +666,7 @@ function getTargetTableColumns(tableName) {
 function isRelationField(fld) {
   if (!fld) return false
   const t = (fld.field_type || fld.type || '').toLowerCase()
-  return t === 'relation' || t === 'fk' || !!fld.options?.targetTable
+  return t === 'relation' || t === 'fk' || !!getRelationTargetValue(fld)
 }
 
 function isVarcharField(fld) {
@@ -657,10 +693,9 @@ function addSchemaFieldByType(t) {
 
   if (t.type === 'relation') {
     const defaultTarget =
-      store.collections.find((c) => c.name !== schemaForm.value.name)?.name ||
-      (store.collections[0]?.name || '')
+      store.tables.find((c) => c.name !== schemaForm.value.name)?.name ||
+      (store.tables[0]?.name || '')
     options.targetTable = defaultTarget
-    options.collectionId = defaultTarget
     options.targetField = 'id'
     options.sqlType = 'FOREIGN KEY'
     colName = formatRelationFieldName(defaultTarget, schemaForm.value.schema)
@@ -686,7 +721,6 @@ function addSchemaFieldByType(t) {
 function onRelationTargetTableChange(fld, targetTable, idx) {
   fld.options = fld.options || {}
   fld.options.targetTable = targetTable
-  fld.options.collectionId = targetTable
   fld.options.targetField = 'id'
   if (targetTable) {
     fld.name = formatRelationFieldName(targetTable, schemaForm.value.schema, idx)
@@ -702,10 +736,9 @@ function onFieldTypeChange(fld, newType, idx) {
   if (newType === 'relation') {
     const defaultTarget =
       fld.options.targetTable ||
-      store.collections.find((c) => c.name !== schemaForm.value.name)?.name ||
-      (store.collections[0]?.name || '')
+      store.tables.find((c) => c.name !== schemaForm.value.name)?.name ||
+      (store.tables[0]?.name || '')
     fld.options.targetTable = defaultTarget
-    fld.options.collectionId = defaultTarget
     fld.options.targetField = 'id'
     fld.options.sqlType = 'FOREIGN KEY'
     if (defaultTarget) {
@@ -796,8 +829,8 @@ async function handleSaveSchema() {
   try {
     const colType = schemaForm.value.collection_type || schemaForm.value.type || 'base'
     const base =
-      !props.isNewTable && store.activeCollection
-        ? JSON.parse(JSON.stringify(store.activeCollection))
+      !props.isNewTable && store.activeTable
+        ? JSON.parse(JSON.stringify(store.activeTable))
         : {}
     const payload = {
       ...base,
@@ -835,7 +868,7 @@ async function handleSaveSchema() {
         }
       }),
     }
-    await store.saveCollectionSchema(payload, props.isNewTable)
+    await store.saveTableSchema(payload, props.isNewTable)
     emit('update:modelValue', false)
     ui.notify({ type: 'positive', message: 'Table structure saved successfully!' })
   } catch (e) {
@@ -843,7 +876,7 @@ async function handleSaveSchema() {
   }
 }
 
-function confirmDeleteCollection() {
+function confirmDeleteTable() {
   const name = schemaForm.value.name
   ui.dialog({
     component: ConfirmDialog,
@@ -867,7 +900,7 @@ function confirmDeleteCollection() {
       return
     }
     try {
-      await store.deleteCollection(name)
+      await store.deleteTable(name)
       emit('update:modelValue', false)
       ui.notify({ type: 'positive', message: `Table "${name}" deleted successfully` })
     } catch (e) {

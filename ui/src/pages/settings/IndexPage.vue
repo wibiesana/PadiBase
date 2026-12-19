@@ -111,7 +111,7 @@
                 </div>
               </div>
               <span class="engine-badge tag is-warning is-light is-family-monospace is-uppercase rounded-borders text-caption-11">
-                {{ collectionsStore.dbEngine || 'SQLITE' }}
+                {{ tablesStore.dbEngine || 'SQLITE' }}
               </span>
             </div>
 
@@ -768,7 +768,7 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useBuefyUi } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import { apiFetch, getAdminToken } from '../../utils/api'
 import ApiExportModal from '../../components/ApiExportModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
@@ -777,7 +777,7 @@ import CronSettingsTab from './_cron.vue'
 const route = useRoute()
 const router = useRouter()
 const ui = useBuefyUi()
-const collectionsStore = useCollectionsStore()
+const tablesStore = useTablesStore()
 
 const settingTabs = [
   { id: 'app', title: 'Application & DB', sub: 'engine • tokens', badge: 'system', icon: 'fa-solid fa-server' },
@@ -1164,7 +1164,7 @@ function formatBackupDate(iso) {
 }
 
 function exportSchemaJson() {
-  const blob = new Blob([JSON.stringify(collectionsStore.collections, null, 2)], {
+  const blob = new Blob([JSON.stringify(tablesStore.tables, null, 2)], {
     type: 'application/json',
   })
   const url = URL.createObjectURL(blob)

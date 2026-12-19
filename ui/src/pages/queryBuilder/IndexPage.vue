@@ -228,7 +228,7 @@
                     class="input is-small is-family-monospace rounded-borders is-size-7 has-text-weight-bold"
                     @change="onInsertTableChange(item)"
                   >
-                    <option v-for="c in collectionsStore.collections" :key="c.name" :value="c.name">
+                    <option v-for="c in tablesStore.tables" :key="c.name" :value="c.name">
                       {{ c.name }}
                     </option>
                   </select>
@@ -975,7 +975,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import { apiFetch } from '../../utils/api'
 import SearchableSelect from '../../components/SearchableSelect.vue'
 import {
@@ -985,15 +985,15 @@ import {
 
 const router = useRouter()
 const ui = useBuefyUi()
-const collectionsStore = useCollectionsStore()
-const tableNames = computed(() => collectionsStore.collections.map((c) => c.name))
+const tablesStore = useTablesStore()
+const tableNames = computed(() => tablesStore.tables.map((c) => c.name))
 
 // Output Mode ('ar' = Active Record JS, 'sql' = Raw SQL JS)
 const outputMode = ref('ar')
 const previewTab = ref('ar_js')
 
 // Primary Table & Query Operation
-const selectedTable = ref(collectionsStore.activeCollection?.name || 'users')
+const selectedTable = ref(tablesStore.activeTable?.name || 'users')
 const tableAlias = ref('')
 const queryOp = ref('SELECT')
 const isDistinct = ref(false)
@@ -1042,12 +1042,12 @@ const queryError = ref(false)
 const queryResult = ref('-- Click "Run Query" or "Execute Live" to test query --')
 
 onMounted(async () => {
-  if (collectionsStore.collections.length === 0) {
-    await collectionsStore.fetchCollections()
+  if (tablesStore.tables.length === 0) {
+    await tablesStore.fetchTables()
     selectAllColumns()
   }
-  if (!selectedTable.value && collectionsStore.collections.length > 0) {
-    selectedTable.value = collectionsStore.collections[0].name
+  if (!selectedTable.value && tablesStore.tables.length > 0) {
+    selectedTable.value = tablesStore.tables[0].name
   }
   dynamicSortColumns.value = getDefaultDynamicSortColumns()
 })
@@ -1055,7 +1055,7 @@ onMounted(async () => {
 // Helper to get columns strictly from the actual table schema
 function getTableColumns(tableName) {
   if (!tableName) return ['id']
-  const col = collectionsStore.collections.find((c) => c.name === tableName)
+  const col = tablesStore.tables.find((c) => c.name === tableName)
   if (!col) return ['id']
   const fields = (col.schema || [])
     .map((f) => (typeof f === 'string' ? f : f?.name))
@@ -1354,7 +1354,7 @@ function removeBatchRow(item, rIdx) {
 }
 
 function addInsertTable() {
-  const avail = collectionsStore.collections.filter((c) => c.name !== selectedTable.value)
+  const avail = tablesStore.tables.filter((c) => c.name !== selectedTable.value)
   const defaultTarget = avail.length > 0 ? avail[0].name : selectedTable.value
   const cols = getInsertableColumns(defaultTarget)
   const fkColumn = detectFkColumn(defaultTarget, selectedTable.value)
@@ -1422,7 +1422,7 @@ function generateTableAlias(tableName, currentJoin = null) {
 }
 
 function addJoin() {
-  const avail = collectionsStore.collections.filter((c) => c.name !== selectedTable.value)
+  const avail = tablesStore.tables.filter((c) => c.name !== selectedTable.value)
   const defaultTarget = avail.length > 0 ? avail[0].name : selectedTable.value
   const pPrefix = tableAlias.value.trim() || selectedTable.value
   const jAlias = generateTableAlias(defaultTarget)
@@ -1560,10 +1560,10 @@ function getSampleParamOptions() {
     : dynamicSortColumns.value[0] || 'id'
 
   return {
-    collections: collectionsStore.collections,
+    collections: tablesStore.tables,
     tableNames,
     defaultSortCol,
-    dbEngine: collectionsStore.dbEngine,
+    dbEngine: tablesStore.dbEngine,
   }
 }
 

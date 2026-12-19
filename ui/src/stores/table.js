@@ -2,23 +2,34 @@ import { defineStore } from 'pinia'
 import { apiFetch } from '../utils/api.js'
 
 /**
- * Normalize a collection payload to canonical Rust `Collection` JSON keys without
+ * Normalize a table payload to canonical Rust `Collection` JSON keys without
  * sending duplicate Serde alias fields (e.g. `type` + `collection_type`) that
  * cause Axum 422 Unprocessable Entity deserialization errors.
  */
-export function sanitizeCollectionPayload(raw = {}) {
+export function sanitizeTablePayload(raw = {}) {
   const name = String(raw.name || '').trim().toLowerCase()
   const rawType = String(raw.type || raw.collection_type || 'base').toLowerCase()
   const type = name === 'users' || rawType === 'auth' ? 'auth' : rawType === 'view' ? 'view' : 'base'
 
   const schema = Array.isArray(raw.schema)
-    ? raw.schema.map((f) => ({
-        name: String(f?.name || '').trim(),
-        type: String(f?.type || f?.field_type || 'text').toLowerCase(),
-        required: Boolean(f?.required),
-        unique: Boolean(f?.unique),
-        options: f?.options && typeof f.options === 'object' ? f.options : {},
-      }))
+    ? raw.schema.map((f) => {
+        const rawOpts = f?.options && typeof f.options === 'object' ? { ...f.options } : {}
+        const fieldType = String(f?.type || f?.field_type || 'text').toLowerCase()
+        if (fieldType === 'relation' || fieldType === 'fk') {
+          const target = rawOpts.targetTable || rawOpts.target_table || rawOpts.collectionId || rawOpts.collection_id || ''
+          if (target) rawOpts.targetTable = target
+          delete rawOpts.target_table
+          delete rawOpts.collectionId
+          delete rawOpts.collection_id
+        }
+        return {
+          name: String(f?.name || '').trim(),
+          type: fieldType,
+          required: Boolean(f?.required),
+          unique: Boolean(f?.unique),
+          options: rawOpts,
+        }
+      })
     : []
 
   return {
@@ -53,10 +64,10 @@ export function sanitizeCollectionPayload(raw = {}) {
   }
 }
 
-export const useCollectionsStore = defineStore('collections', {
+export const useTablesStore = defineStore('tables', {
   state: () => ({
-    collections: [],
-    activeCollection: null,
+    tables: [],
+    activeTable: null,
     records: [],
     totalRecords: 0,
     page: 1,
@@ -71,7 +82,7 @@ export const useCollectionsStore = defineStore('collections', {
   }),
 
   actions: {
-    async fetchCollections() {
+    async fetchTables() {
       try {
         // Query backend health once for real-time database engine detection
         if (!this._healthChecked) {
@@ -99,30 +110,56 @@ export const useCollectionsStore = defineStore('collections', {
         }
 
         const res = await apiFetch('/api/collections')
-        const rawList = Array.isArray(res) ? res : res?.collections || res?.items || []
+        const rawList = Array.isArray(res) ? res : res?.tables || res?.collections || res?.items || []
         const list = rawList.map((c) => {
           const typeVal = String(c.type || c.collection_type || '').toLowerCase()
           const isAuth = typeVal === 'auth' || String(c.name || '').toLowerCase() === 'users'
           const resolvedType = isAuth ? 'auth' : (typeVal || 'base')
+          const normalizedSchema = Array.isArray(c.schema)
+            ? c.schema.map((f) => {
+                const fType = String(f?.field_type || f?.type || 'text').toLowerCase()
+                const fOpts = f?.options && typeof f.options === 'object' ? { ...f.options } : {}
+                const rawTarget = String(
+                  fOpts.targetTable || fOpts.target_table || fOpts.collectionId || fOpts.collection_id || ''
+                ).trim()
+                if (rawTarget) {
+                  const matched = rawList.find(
+                    (t) =>
+                      t.name === rawTarget ||
+                      t.name.toLowerCase() === rawTarget.toLowerCase() ||
+                      t.id === rawTarget
+                  )
+                  fOpts.targetTable = matched ? matched.name : rawTarget
+                }
+                if (fType === 'relation' || fType === 'fk') {
+                  fOpts.targetField = fOpts.targetField || fOpts.target_field || 'id'
+                }
+                delete fOpts.target_table
+                delete fOpts.collectionId
+                delete fOpts.collection_id
+                return { ...f, options: fOpts }
+              })
+            : []
           return {
             ...c,
             type: resolvedType,
             collection_type: resolvedType,
+            schema: normalizedSchema,
           }
         })
-        this.collections = list
+        this.tables = list
         if (res?.engine) {
           this.dbEngine = String(res.engine).toUpperCase()
           localStorage.setItem('padi_db_engine', this.dbEngine)
         }
-        if (!this.activeCollection && this.collections.length > 0) {
-          await this.selectCollection(this.collections[0].name)
-        } else if (this.activeCollection) {
-          const updated = this.collections.find((c) => c.name === this.activeCollection.name)
-          if (updated) this.activeCollection = updated
+        if (!this.activeTable && this.tables.length > 0) {
+          await this.selectTable(this.tables[0].name)
+        } else if (this.activeTable) {
+          const updated = this.tables.find((c) => c.name === this.activeTable.name)
+          if (updated) this.activeTable = updated
         }
       } catch {
-        this.collections = []
+        this.tables = []
       }
     },
 
@@ -132,10 +169,10 @@ export const useCollectionsStore = defineStore('collections', {
       localStorage.setItem('padi_db_engine', this.dbEngine)
     },
 
-    async selectCollection(name) {
-      const col = this.collections.find((c) => c.name === name)
+    async selectTable(name) {
+      const col = this.tables.find((c) => c.name === name)
       if (!col) return
-      this.activeCollection = col
+      this.activeTable = col
       this.page = 1
       this.filterQuery = ''
       this.sortField = ''
@@ -169,7 +206,7 @@ export const useCollectionsStore = defineStore('collections', {
     },
 
     async fetchRecords() {
-      if (!this.activeCollection) return
+      if (!this.activeTable) return
       if (this._recordsAbort) {
         this._recordsAbort.abort()
       }
@@ -178,7 +215,7 @@ export const useCollectionsStore = defineStore('collections', {
       const seq = (this._recordsFetchSeq = (this._recordsFetchSeq || 0) + 1)
       this.loadingRecords = true
       try {
-        const name = encodeURIComponent(this.activeCollection.name)
+        const name = encodeURIComponent(this.activeTable.name)
         let url = `/api/${name}?page=${this.page}&per_page=${this.perPage}`
         if (this.filterQuery.trim()) {
           url += `&filter=${encodeURIComponent(this.filterQuery.trim())}`
@@ -218,34 +255,34 @@ export const useCollectionsStore = defineStore('collections', {
 
     async syncDatabase() {
       await apiFetch('/api/collections/sync', { method: 'POST' })
-      await this.fetchCollections()
+      await this.fetchTables()
     },
 
-    async createRecord(collectionName, payload) {
-      await apiFetch(`/api/${encodeURIComponent(collectionName)}`, {
+    async createRecord(tableName, payload) {
+      await apiFetch(`/api/${encodeURIComponent(tableName)}`, {
         method: 'POST',
         body: payload,
       })
       await this.fetchRecords()
     },
 
-    async updateRecord(collectionName, id, payload) {
-      await apiFetch(`/api/${encodeURIComponent(collectionName)}/${encodeURIComponent(id)}`, {
+    async updateRecord(tableName, id, payload) {
+      await apiFetch(`/api/${encodeURIComponent(tableName)}/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: payload,
       })
       await this.fetchRecords()
     },
 
-    async deleteRecord(collectionName, id) {
-      await apiFetch(`/api/${encodeURIComponent(collectionName)}/${encodeURIComponent(id)}`, {
+    async deleteRecord(tableName, id) {
+      await apiFetch(`/api/${encodeURIComponent(tableName)}/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       })
       await this.fetchRecords()
     },
 
-    async saveCollectionSchema(schemaData, isNew) {
-      const cleanPayload = sanitizeCollectionPayload(schemaData)
+    async saveTableSchema(schemaData, isNew) {
+      const cleanPayload = sanitizeTablePayload(schemaData)
       if (isNew) {
         await apiFetch('/api/collections', {
           method: 'POST',
@@ -257,25 +294,25 @@ export const useCollectionsStore = defineStore('collections', {
           body: cleanPayload,
         })
       }
-      await this.fetchCollections()
-      await this.selectCollection(cleanPayload.name)
+      await this.fetchTables()
+      await this.selectTable(cleanPayload.name)
     },
 
-    async patchCollection(name, payload) {
-      const cleanPayload = sanitizeCollectionPayload({ ...payload, name: payload?.name || name })
+    async patchTable(name, payload) {
+      const cleanPayload = sanitizeTablePayload({ ...payload, name: payload?.name || name })
       await apiFetch(`/api/collections/${encodeURIComponent(name)}`, {
         method: 'PATCH',
         body: cleanPayload,
       })
-      await this.fetchCollections()
+      await this.fetchTables()
     },
 
-    async deleteCollection(name) {
+    async deleteTable(name) {
       await apiFetch(`/api/collections/${encodeURIComponent(name)}`, {
         method: 'DELETE',
       })
-      this.activeCollection = null
-      await this.fetchCollections()
+      this.activeTable = null
+      await this.fetchTables()
     },
   },
 })

@@ -287,7 +287,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useBuefyUi } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import { apiFetch } from '../../utils/api'
 
 const props = defineProps({
@@ -298,7 +298,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue'])
 
-const store = useCollectionsStore()
+const store = useTablesStore()
 const ui = useBuefyUi()
 
 const recordFormRef = ref(null)
@@ -310,7 +310,7 @@ const relationOptions = ref({})
 const relationFilteredOptions = ref({})
 const loadingRelations = ref({})
 
-const collectionName = computed(() => store.activeCollection?.name || '')
+const collectionName = computed(() => store.activeTable?.name || '')
 
 const SYSTEM_HIDDEN_FIELDS = new Set([
   'id',
@@ -339,9 +339,9 @@ function isAuthCollection(col) {
 }
 
 const editableFields = computed(() => {
-  if (!store.activeCollection) return []
-  const isAuth = isAuthCollection(store.activeCollection)
-  const fields = (store.activeCollection.schema || [])
+  if (!store.activeTable) return []
+  const isAuth = isAuthCollection(store.activeTable)
+  const fields = (store.activeTable.schema || [])
     .filter((f) => {
       const lower = String(f?.name || '').trim().toLowerCase()
       if (SYSTEM_HIDDEN_FIELDS.has(lower)) return false
@@ -393,13 +393,11 @@ function getRelationTargetTable(field) {
 
   if (field.options && typeof field.options === 'object') {
     const optTable = field.options.targetTable || field.options.table || field.options.relationTable
-    if (optTable) return optTable
-    if (field.options.collectionId) {
-      const matchCol = store.collections.find(
-        (c) => c.id === field.options.collectionId || c.name === field.options.collectionId
+    if (optTable) {
+      const matchTable = store.tables.find(
+        (t) => t.id === optTable || t.name === optTable || t.name.toLowerCase() === String(optTable).toLowerCase()
       )
-      if (matchCol) return matchCol.name
-      return field.options.collectionId
+      return matchTable ? matchTable.name : optTable
     }
   }
 
@@ -407,11 +405,11 @@ function getRelationTargetTable(field) {
   const isExplicitRelation = ['relation', 'fk', 'foreign_key'].includes(typeLower)
 
   const fieldNameLower = String(field.name || '').toLowerCase()
-  const collections = store.collections || []
-  const allTableNames = collections.map((c) => c.name)
+  const tables = store.tables || []
+  const allTableNames = tables.map((c) => c.name)
 
-  if (['parent', 'parent_id', 'id_parent'].includes(fieldNameLower) && store.activeCollection) {
-    return store.activeCollection.name
+  if (['parent', 'parent_id', 'id_parent'].includes(fieldNameLower) && store.activeTable) {
+    return store.activeTable.name
   }
 
   if (
@@ -589,7 +587,7 @@ function getRecordDisplayName(rec) {
 let relLoadSeq = 0
 
 watch(
-  () => store.activeCollection?.name,
+  () => store.activeTable?.name,
   () => {
     relLoadSeq++
     relationOptions.value = {}
@@ -655,7 +653,7 @@ watch(
     fieldErrors.value = {}
     showPassword.value = false
     const form = {}
-    const isAuth = isAuthCollection(store.activeCollection)
+    const isAuth = isAuthCollection(store.activeTable)
     if (props.editingRecordId && props.recordRow) {
       editableFields.value.forEach((f) => {
         if (f.name === 'password') {
@@ -762,10 +760,10 @@ async function handleSaveRecord() {
       delete payload.password
     }
     if (props.editingRecordId) {
-      await store.updateRecord(store.activeCollection.name, props.editingRecordId, payload)
+      await store.updateRecord(store.activeTable.name, props.editingRecordId, payload)
       ui.notify({ type: 'positive', message: 'Record updated successfully' })
     } else {
-      await store.createRecord(store.activeCollection.name, payload)
+      await store.createRecord(store.activeTable.name, payload)
       ui.notify({ type: 'positive', message: 'New record created successfully' })
     }
     emit('update:modelValue', false)

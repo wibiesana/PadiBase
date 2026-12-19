@@ -160,13 +160,13 @@ import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useBuefyUi } from '@/utils/buefyUi'
 import { apiFetch } from '../../utils/api'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import FunctionEditor from './_functionEditor.vue'
 
 const ui = useBuefyUi()
 const route = useRoute()
 const router = useRouter()
-const collectionsStore = useCollectionsStore()
+const tablesStore = useTablesStore()
 
 const jsFunctions = ref([])
 const selectedFunctionName = ref('')
@@ -331,7 +331,7 @@ function buildFunctionDraftFromQueryBuilder(q) {
 }
 
 onMounted(async () => {
-  await Promise.all([collectionsStore.fetchCollections(), loadJsFunctions()])
+  await Promise.all([tablesStore.fetchTables(), loadJsFunctions()])
 
   if (route.query.fromQueryBuilder === '1') {
     const rawDraft = sessionStorage.getItem('padi_qb_draft')

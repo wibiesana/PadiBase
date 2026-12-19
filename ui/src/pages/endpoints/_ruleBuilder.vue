@@ -290,7 +290,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import { evaluateRuleSafely } from '../../utils/ruleEvaluator'
 
 const props = defineProps({
@@ -305,7 +305,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'apply'])
 
 const ui = useBuefyUi()
-const collectionsStore = useCollectionsStore()
+const tablesStore = useTablesStore()
 
 const rbExpression = ref('')
 const rbConditions = ref([])
@@ -390,7 +390,7 @@ const availableFieldOptions = computed(() => {
     'role',
     'id',
   ]
-  const targetCol = collectionsStore.collections.find((c) => c.name === props.targetTable)
+  const targetCol = tablesStore.tables.find((c) => c.name === props.targetTable)
   if (targetCol && targetCol.schema) {
     const colFields = targetCol.schema.map((f) => f.name).filter(Boolean)
     return Array.from(new Set([...defaults, ...colFields]))

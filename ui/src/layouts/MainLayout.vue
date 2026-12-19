@@ -121,14 +121,14 @@
         <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
           <span
             class="padi-env-pill is-family-monospace"
-            :class="collectionsStore.isProduction ? 'padi-env-pill--prod' : 'padi-env-pill--dev'"
-            :title="`Server Environment: ${collectionsStore.appEnv} · DB: ${collectionsStore.dbEngine || 'SQLITE'}`"
+            :class="tablesStore.isProduction ? 'padi-env-pill--prod' : 'padi-env-pill--dev'"
+            :title="`Server Environment: ${tablesStore.appEnv} · DB: ${tablesStore.dbEngine || 'SQLITE'}`"
           >
-            <span class="env-dot" :class="collectionsStore.isProduction ? 'env-dot--prod' : 'env-dot--dev'"></span>
-            <span class="is-hidden-mobile">{{ collectionsStore.isProduction ? 'PRODUCTION' : 'DEVELOPMENT' }}</span>
-            <span class="is-hidden-tablet">{{ collectionsStore.isProduction ? 'PROD' : 'DEV' }}</span>
+            <span class="env-dot" :class="tablesStore.isProduction ? 'env-dot--prod' : 'env-dot--dev'"></span>
+            <span class="is-hidden-mobile">{{ tablesStore.isProduction ? 'PRODUCTION' : 'DEVELOPMENT' }}</span>
+            <span class="is-hidden-tablet">{{ tablesStore.isProduction ? 'PROD' : 'DEV' }}</span>
             <span class="opacity-75">&bull;</span>
-            <span>{{ (collectionsStore.dbEngine || 'SQLITE').toUpperCase() }}</span>
+            <span>{{ (tablesStore.dbEngine || 'SQLITE').toUpperCase() }}</span>
           </span>
 
           <b-dropdown position="is-bottom-left" :mobile-modal="false" aria-role="menu">
@@ -254,13 +254,13 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
-import { useCollectionsStore } from '../stores/table'
+import { useTablesStore } from '../stores/table'
 import ApiExportModal from '../components/ApiExportModal.vue'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
-const collectionsStore = useCollectionsStore()
+const tablesStore = useTablesStore()
 
 const showGuideDialog = ref(false)
 const showExportApiModal = ref(false)
@@ -335,7 +335,7 @@ onMounted(async () => {
     router.replace('/login')
     return
   }
-  await collectionsStore.fetchCollections()
+  await tablesStore.fetchTables()
 })
 
 function handleLogout() {

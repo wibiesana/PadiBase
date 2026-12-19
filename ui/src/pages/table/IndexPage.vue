@@ -16,7 +16,7 @@
                 Tables
               </span>
               <span class="tag is-primary is-light is-family-monospace badge-count rounded-borders text-caption-10">
-                {{ store.collections.length }}
+                {{ store.tables.length }}
               </span>
             </div>
             <div class="has-text-grey ellipsis text-caption-10">Database &amp; Tables</div>
@@ -24,7 +24,7 @@
         </div>
 
         <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
-          <b-button size="is-small" outlined type="is-light" title="Refresh Tables" icon-left="rotate" :loading="store.loadingRecords" @click="store.fetchCollections()" />
+          <b-button size="is-small" outlined type="is-light" title="Refresh Tables" icon-left="rotate" :loading="store.loadingRecords" @click="store.fetchTables()" />
           <b-button size="is-small" outlined type="is-info" title="Sync from Database" icon-left="database" :loading="syncing" @click="handleSyncTables" />
           <b-button type="is-primary" size="is-small" expanded icon-left="plus" title="Create New Table" @click="openNewTableModal">
             New Table
@@ -39,7 +39,7 @@
 
       <!-- Collections List -->
       <nav class="is-flex-grow-1 overflow-auto p-2">
-        <div class="padi-sub-item" :class="{ 'padi-sub-item-active': store.activeCollection?.name === col.name }" v-for="col in filteredCollections" :key="col.name" @click="handleSelectCollection(col.name)">
+        <div class="padi-sub-item" :class="{ 'padi-sub-item-active': store.activeTable?.name === col.name }" v-for="col in filteredCollections" :key="col.name" @click="handleSelectTable(col.name)">
           <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 ellipsis">
             <span class="sub-item-icon">
               <i
@@ -69,7 +69,7 @@
     </aside>
 
     <!-- ================= MAIN WORKSPACE: TABLE DATA & SCHEMA ================= -->
-    <main v-if="store.activeCollection" class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped padi-bg-surface">
+    <main v-if="store.activeTable" class="is-flex-grow-1 min-width-0 is-flex is-flex-direction-column is-flex-wrap-nowrap is-clipped padi-bg-surface">
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
@@ -77,10 +77,10 @@
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
           <i class="fa-solid fa-layer-group has-text-primary"></i>
-          <span>Tables ({{ store.collections.length }})</span>
+          <span>Tables ({{ store.tables.length }})</span>
         </button>
         <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
-          {{ store.activeCollection.name }}
+          {{ store.activeTable.name }}
         </span>
       </div>
       <!-- 1. Table Top Header Bar -->
@@ -91,28 +91,28 @@
           <div
             class="padi-icon-box-34 padi-bg-card padi-border is-flex-shrink-0"
           >
-            <i :class="isAuthCollection(store.activeCollection) ? 'fa-solid fa-user-shield has-text-warning' : 'fa-solid fa-table has-text-grey'" class="text-body2"></i>
+            <i :class="isAuthCollection(store.activeTable) ? 'fa-solid fa-user-shield has-text-warning' : 'fa-solid fa-table has-text-grey'" class="text-body2"></i>
           </div>
 
           <div class="ellipsis">
             <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
               <span class="has-text-weight-bold is-family-monospace ellipsis is-size-6">
-                {{ store.activeCollection.name }}
+                {{ store.activeTable.name }}
               </span>
-              <span class="sub-item-badge is-family-monospace is-uppercase text-caption-9" :class="isAuthCollection(store.activeCollection) ? 'sub-item-badge-auth' : 'sub-item-badge-base'">
-                {{ isAuthCollection(store.activeCollection) ? 'auth' : (store.activeCollection.collection_type || store.activeCollection.type || 'base') }}
+              <span class="sub-item-badge is-family-monospace is-uppercase text-caption-9" :class="isAuthCollection(store.activeTable) ? 'sub-item-badge-auth' : 'sub-item-badge-base'">
+                {{ isAuthCollection(store.activeTable) ? 'auth' : (store.activeTable.collection_type || store.activeTable.type || 'base') }}
               </span>
             </div>
             <div class="has-text-grey-light ellipsis is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 text-caption-11">
-              <span v-if="store.activeCollection.description" class="ellipsis has-text-grey-light" :title="store.activeCollection.description">
-                {{ store.activeCollection.description }}
+              <span v-if="store.activeTable.description" class="ellipsis has-text-grey-light" :title="store.activeTable.description">
+                {{ store.activeTable.description }}
               </span>
               <template v-else>
-                <span class="is-family-monospace has-text-grey">{{ (store.activeCollection.schema || []).length }} columns</span>
+                <span class="is-family-monospace has-text-grey">{{ (store.activeTable.schema || []).length }} columns</span>
                 <span>&bull;</span>
                 <span class="is-family-monospace has-text-grey">{{ store.totalRecords ?? store.records.length }} records</span>
                 <span>&bull;</span>
-                <span>{{ isAuthCollection(store.activeCollection) ? 'Auth &amp; User Table' : 'Base SQL Table' }}</span>
+                <span>{{ isAuthCollection(store.activeTable) ? 'Auth &amp; User Table' : 'Base SQL Table' }}</span>
               </template>
             </div>
           </div>
@@ -121,13 +121,13 @@
         <!-- Right Action Buttons -->
         <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-2 min-width-0">
           <b-tag
-            :type="store.activeCollection.realtime !== false ? 'is-success' : 'is-light'"
+            :type="store.activeTable.realtime !== false ? 'is-success' : 'is-light'"
             class="is-family-monospace is-light"
             title="SSE Realtime Broadcast Status"
           >
-            <span v-if="store.activeCollection.realtime !== false" class="padi-dot-realtime mr-1"></span>
+            <span v-if="store.activeTable.realtime !== false" class="padi-dot-realtime mr-1"></span>
             <span v-else class="padi-dot-offline mr-1"></span>
-            Realtime: <strong>{{ store.activeCollection.realtime !== false ? 'ON' : 'OFF' }}</strong>
+            Realtime: <strong>{{ store.activeTable.realtime !== false ? 'ON' : 'OFF' }}</strong>
           </b-tag>
 
           <b-button size="is-small" type="is-info" outlined icon-left="shield-halved" title="API Endpoints, RBAC Rules & Settings" @click="openApiDrawer('resources')">
@@ -266,7 +266,7 @@
           <template #empty>
             <div class="is-flex is-align-items-center is-justify-content-center py-6 has-text-grey-light">
               <span>No records found in</span>
-              <code class="has-text-primary ml-1">{{ store.activeCollection?.name }}</code>
+              <code class="has-text-primary ml-1">{{ store.activeTable?.name }}</code>
             </div>
           </template>
         </b-table>
@@ -357,7 +357,7 @@
 import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
-import { useCollectionsStore } from '../../stores/table'
+import { useTablesStore } from '../../stores/table'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 
 const ApiEndpointsDrawer = defineAsyncComponent(() => import('../../components/ApiEndpointsDrawer.vue'))
@@ -366,26 +366,26 @@ const StructureDrawerModal = defineAsyncComponent(() => import('./_structure.vue
 
 const route = useRoute()
 const router = useRouter()
-const store = useCollectionsStore()
+const store = useTablesStore()
 const ui = useBuefyUi()
 
 const mobileSidebarOpen = ref(false)
 
-function handleSelectCollection(name) {
+function handleSelectTable(name) {
   mobileSidebarOpen.value = false
-  store.selectCollection(name)
+  store.selectTable(name)
   if (name) {
     router.replace(`/tables/${encodeURIComponent(name)}`)
   }
 }
 
 watch(
-  () => [route.params.name, store.collections.length],
+  () => [route.params.name, store.tables.length],
   ([paramName]) => {
     const target = paramName ? String(paramName) : ''
-    if (target && store.collections.some((c) => c.name === target)) {
-      if (store.activeCollection?.name !== target) {
-        store.selectCollection(target)
+    if (target && store.tables.some((c) => c.name === target)) {
+      if (store.activeTable?.name !== target) {
+        store.selectTable(target)
       }
     }
   },
@@ -393,7 +393,7 @@ watch(
 )
 
 watch(
-  () => store.activeCollection?.name,
+  () => store.activeTable?.name,
   (activeName) => {
     if (activeName && !route.params.name) {
       router.replace(`/tables/${encodeURIComponent(activeName)}`)
@@ -450,8 +450,8 @@ const isNewTable = ref(false)
 
 const filteredCollections = computed(() => {
   const q = tableSearch.value.trim().toLowerCase()
-  if (!q) return store.collections
-  return store.collections.filter((c) => c.name.toLowerCase().includes(q))
+  if (!q) return store.tables
+  return store.tables.filter((c) => c.name.toLowerCase().includes(q))
 })
 
 const pagination = ref({
@@ -530,8 +530,8 @@ async function onBuefySort(field, order) {
 }
 
 const tableColumns = computed(() => {
-  if (!store.activeCollection) return []
-  const schemaCols = (store.activeCollection.schema || []).map((f) => f.name)
+  if (!store.activeTable) return []
+  const schemaCols = (store.activeTable.schema || []).map((f) => f.name)
   const cols = new Set(['id', ...schemaCols])
   if (store.records.length > 0) {
     Object.keys(store.records[0]).forEach((k) => cols.add(k))
@@ -563,7 +563,7 @@ function isBooleanField(field) {
 
 function isColBoolean(colName) {
   if (!colName) return false
-  const fld = (store.activeCollection?.schema || []).find((f) => f.name === colName)
+  const fld = (store.activeTable?.schema || []).find((f) => f.name === colName)
   if (fld) return isBooleanField(fld)
   const n = colName.toLowerCase()
   return ['verified', 'emailvisibility', 'email_visibility', 'active', 'enabled'].includes(n) || n.startsWith('is_')
@@ -619,7 +619,7 @@ function openNewTableModal() {
 }
 
 function openEditSchemaModal() {
-  if (!store.activeCollection) return
+  if (!store.activeTable) return
   isNewTable.value = false
   schemaModalOpen.value = true
 }
@@ -629,7 +629,7 @@ function confirmDeleteRecord(row) {
     component: ConfirmDialog,
     componentProps: {
       title: 'Delete Record',
-      message: `Delete record #${row.id} from table "${store.activeCollection.name}"?`,
+      message: `Delete record #${row.id} from table "${store.activeTable.name}"?`,
       warningNote: 'This record will be permanently removed and cannot be recovered.',
       variant: 'danger',
       okLabel: 'Delete',
@@ -639,7 +639,7 @@ function confirmDeleteRecord(row) {
     },
   }).onOk(async () => {
     try {
-      await store.deleteRecord(store.activeCollection.name, row.id)
+      await store.deleteRecord(store.activeTable.name, row.id)
       ui.notify({ type: 'positive', message: `Record #${row.id} deleted` })
     } catch (e) {
       ui.notify({ type: 'negative', message: e.message })
@@ -652,7 +652,7 @@ function exportCollectionJson() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `${store.activeCollection?.name || 'records'}.json`
+  a.download = `${store.activeTable?.name || 'records'}.json`
   a.click()
   URL.revokeObjectURL(url)
 }

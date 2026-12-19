@@ -38,7 +38,7 @@
         </div>
 
         <!-- Scope Switcher -->
-        <div v-if="activeCollection" class="is-flex is-flex-wrap-wrap is-gap-1">
+        <div v-if="activeTable" class="is-flex is-flex-wrap-wrap is-gap-1">
           <b-button
             class="is-flex-grow-1"
             size="is-small"
@@ -57,7 +57,7 @@
             @click="scope = 'single'"
           >
             <i class="fa-solid fa-table mr-1"></i>
-            <span class="is-family-monospace">Only Table: {{ activeCollection.name }}</span>
+            <span class="is-family-monospace">Only Table: {{ activeTable.name }}</span>
           </b-button>
         </div>
 
@@ -156,7 +156,7 @@ import {
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   initialScope: { type: String, default: 'all' },
-  activeCollection: { type: Object, default: null },
+  activeTable: { type: Object, default: null },
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -180,7 +180,7 @@ const exportOptions = computed(() => ({
   storageBuckets: storageBuckets.value,
   baseUrl: baseUrl.value,
   scope: scope.value,
-  singleCollection: props.activeCollection,
+  singleCollection: props.activeTable,
   includeSystem: includeSystem.value,
   includeTables: includeTables.value,
   includeCustomApis: includeCustomApis.value,
@@ -205,7 +205,7 @@ watch(
   () => props.modelValue,
   (isOpen) => {
     if (!isOpen) return
-    scope.value = props.initialScope === 'single' && props.activeCollection ? 'single' : 'all'
+    scope.value = props.initialScope === 'single' && props.activeTable ? 'single' : 'all'
     if (typeof window !== 'undefined' && window.location?.origin) {
       baseUrl.value = window.location.origin
     }
