@@ -1864,8 +1864,9 @@ export default function handler(req, ctx) {
       const item = customers.getOne(req.query.id);
       return item || ctx.error("Customer not found", 404);
     }
+    const q = String(req.query.q || "").replace(/['\\]/g, "");
     return customers
-      .where(req.query.q ? `name LIKE '%${req.query.q}%'` : "")
+      .where(q ? `name LIKE '%${q}%'` : "")
       .sort("-id")
       .page(req.query.page || 1)
       .perPage(req.query.perPage || 30)
@@ -1974,8 +1975,9 @@ export default function handler(req, ctx) {
     const row = items.getOne(req.query.id);
     return row || ctx.error("Item not found", 404);
   }
+  const q = String(req.query.q || "").replace(/['\\]/g, "");
   return items
-    .where(req.query.q ? `name LIKE '%${req.query.q}%'` : "")
+    .where(q ? `name LIKE '%${q}%'` : "")
     .sort("name")
     .page(Number(req.query.page || 1))
     .perPage(Number(req.query.perPage || 20))
@@ -2630,22 +2632,33 @@ fn generate_security_perf_md() -> &'static str {
   - Require login: `rule: '@request.auth.id != ""'`
   - Admin or cron only: `rule: 'admin'` or `rule: 'locked'`
   - Never leave mutations or private data endpoints without a rule.
+  - Braced route parameters (e.g. `route: "/api/orders/{id}"`) are safely supported by `parse_function_config`.
+  - Protected system route prefixes cannot be overridden: `api/auth`, `api/cron`, `api/sql`, `api/storage`, `api/realtime`, `api/api-collection`, `api/export`, `api/health`, `api/admins`, `api/functions`, `api/settings`, `api/backups`, `_padibase`, `dashboard`.
 - **Always parameterize SQL**: pass values in the parameter array (`ctx.db.query("SELECT * FROM orders WHERE user_id = ? LIMIT ?", [uid, 50])`), never concatenate `req.query` or `req.body` into SQL strings.
 - **Prefer `ctx.db.paginate(...)` or `LIMIT`** over unbounded `ctx.db.query(...)` on large tables, and wrap multi-step writes in `ctx.db.transaction((tx) => { ... })`.
-- **Keep memory & timeouts lean**: QuickJS enforces a **64 MB** heap, **2 MB** stack, and `timeoutMs` (100–60,000 ms). `ctx.http` has a **30s** timeout, max 3 redirects, and a **5 MiB** response body cap; never pass unvalidated user URLs directly to `ctx.http` (SSRF risk).
+- **Sensitive env protection**: `ctx.env()` blocks core secrets (`JWT_SECRET`, `DATABASE_URL`, `DB_PASSWORD`, `REDIS_URL`, `SMTP_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `ADMIN_PASSWORD`) unless `FUNCTIONS_ALLOW_SENSITIVE_ENV=true`.
+- **Keep memory & timeouts lean**: QuickJS enforces a **64 MB** heap, **2 MB** stack, `timeoutMs` (100–60,000 ms), and a bounded shared MPMC worker queue (**256** queued jobs; already-cancelled requests are skipped). `ctx.log()` is capped at **200 entries / 64 KiB** (4 KiB/line), responses at **10 MiB**, and `ctx.http` enforces a **30s** timeout, max 3 redirects, and a **5 MiB** response body cap; never pass unvalidated user URLs directly to `ctx.http` (SSRF risk).
 - **Cache expensive reads** with `ctx.cache.remember(key, ttlSeconds, () => ...)`.
 
-## 2. Authentication & Session Safety
+## 2. Authentication, Queries & Session Safety
 - **Session lifetimes & `remember`**:
   - User login (`/api/auth/login` or `/api/{table}/auth-with-password`) accepts optional `remember?: boolean`: `false` = **1 day**, `true` = `JWT_REMEMBER_DAYS` (default **30 days**), omitted = `JWT_EXPIRY_DAYS` (default **14 days**).
   - Admin login (`/api/admins/auth-with-password`) uses `ADMIN_JWT_EXPIRY_DAYS` (default **7 days**), or **1 day** when `remember: false`.
-  - `auth-refresh` preserves the initial session duration; logout, password change/reset, and admin deletion rotate `tokenKey` and revoke sessions immediately.
+  - `auth-refresh` preserves the initial session duration. Session JWTs require a valid `tk` claim; logout, password change/reset, and admin deletion rotate `tokenKey` and revoke sessions immediately across all CRUD, batch, import, and live `/api/realtime` SSE streams.
+- **Role isolation & Realtime SSE**: Non-admin auth-collection users with `role = "admin"` are **not** superusers (`_admins` only) and do not bypass role-specific rules. `/api/realtime` SSE re-validates JWT expiry and session state per event and enforces `list` `resourceFields` projection for non-admins.
+- **Query, relation & write safety**:
+  - REST filter expressions enforce balanced parentheses (max depth 16); `?sort=` rejects hidden sensitive columns (`passwordHash`, `password`, `tokenKey`, `remember_token`) and emits canonical column names.
+  - Custom record `id` values must be safe path segments (no traversal characters).
+  - `?with=`/`?expand=` is deduplicated (max 16) and intersected with admin `resourceRelations`.
+  - `POST /api/{table}/create-batch` runs atomically inside a single DB transaction (`BEGIN IMMEDIATE` on SQLite); `GET /api/{table}/export` outputs compact projected JSON without auto-loaded relations.
 - **One-time tokens**: password-reset and verification tokens are never returned in HTTP responses in production or when `APP_HOST` is not loopback. Verification JWTs (`role: "verification"`) are rejected as Bearer session tokens.
 - **Email identity priority**: logins and reset lookups match exact `email` before `username` so usernames cannot shadow another user's email.
 
-## 3. Storage, Backups & Cron
+## 3. Storage, Cache, Backups & Cron
+- **Bucket normalization & S3 streaming**: Bucket names are normalized to lowercase (`storage_rules` matched case-insensitively) with canonical path containment checks on deletion. S3 clients are pooled/cached and S3 downloads stream directly without buffering the entire file in RAM.
 - **Upload limits & quota**: single files default to `MAX_UPLOAD_MB=50`. Set `STORAGE_MAX_TOTAL_MB` in `.env` (0 = unlimited) when public registration is enabled so local disk cannot be exhausted.
-- **Active content sandbox**: `.html`, `.svg`, `.xml`, and `.js` uploads are served as `attachment` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`.
+- **Active content sandbox**: `.html`, `.svg`, `.xml`, and `.js` uploads are stored as `application/octet-stream` on S3 and served as `attachment` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`.
+- **Bounded cache & safe backups**: In-memory cache is capped at **10,000 entries** (`1 MiB`/value, oldest-25% eviction), and Redis commands enforce a **5s** timeout with escaped glob patterns. `.json` backup upload validation streams via `IgnoredAny` (no DOM OOM), symlinks are skipped on zipping, and backup downloads set `Cache-Control: private, no-store` + `nosniff`.
 - **Cron reliability**: slow jobs will not overlap on the same node; keep `CRON_DISTRIBUTED_LOCK=true` in multi-node setups. HTTP cron previews are capped at 8 KiB.
   ```bash
   # Scheduled SQL cleanup
@@ -2662,7 +2675,8 @@ fn generate_security_perf_md() -> &'static str {
 - Restrict `CORS_ALLOWED_ORIGINS` (avoid `*`), enable `RATE_LIMIT_PER_MINUTE`, and keep `AUTH_RATE_LIMIT_PER_MINUTE` tight (e.g. `15`).
 - Restrict Studio/admin access via `ADMIN_UI_ENABLED=false` or `ADMIN_ALLOWED_IPS=...`.
 - If hosting a frontend at `/`, set `PADI_PUBLIC_ENABLED=true` and place built static/SPA assets in `PADI_PUBLIC_DIR` (`./padi_public`); keep `PADI_PUBLIC_ENABLED=false` for API-only servers.
-- Behind reverse proxies (e.g. Cloudflare → Nginx), ensure Nginx appends `$proxy_add_x_forwarded_for` and set `TRUST_PROXY=true` + `TRUST_PROXY_HOPS=<proxy_count>` (PadiBase reads `X-Forwarded-For` from the **right**).
+- Behind **any** reverse proxy (including same-host `127.0.0.1` Nginx/Caddy/FrankenPHP — loopback peers no longer auto-trust `X-Forwarded-For`), ensure the proxy appends `$proxy_add_x_forwarded_for` and set `TRUST_PROXY=true` + `TRUST_PROXY_HOPS=<proxy_count>` (PadiBase reads `X-Forwarded-For` from the **right**).
+- Database pool defaults: `SQLITE_CACHE_SIZE_KB=8000` (120s `idle_timeout`, 10s `acquire_timeout`); graceful shutdown handles both `Ctrl+C` and Unix `SIGTERM` with SQLite `PRAGMA wal_checkpoint(TRUNCATE)`.
 "#
 }
 
@@ -2674,10 +2688,9 @@ fn generate_reverse_proxy_md() -> &'static str {
 ---
 
 ## 1. Client IP Resolution (`TRUST_PROXY` & `TRUST_PROXY_HOPS`)
-PadiBase's `resolve_client_ip` only trusts `X-Forwarded-For` / `X-Real-IP` when **`TRUST_PROXY=true`** OR the TCP peer IP is loopback (`127.0.0.1` / `::1`).
+PadiBase's `resolve_client_ip` **only** trusts `X-Forwarded-For` / `X-Real-IP` when **`TRUST_PROXY=true`** (loopback peers `127.0.0.1` / `::1` no longer auto-trust forwarding headers).
 
-- **Same-host proxy (`127.0.0.1` / `::1`)**: When Nginx, Caddy, or FrankenPHP runs on the same machine and proxies to `127.0.0.1:<port>`, `X-Forwarded-For` is trusted automatically even with `TRUST_PROXY=false`.
-- **Separate container or VPS (non-loopback peer IP, e.g. Docker `172.x.x.x` or another host)**: You **must** set `TRUST_PROXY=true` in `.env`. Otherwise PadiBase ignores forwarding headers and sees every user as the proxy's IP—causing shared `429 Too Many Requests` rate limits across all users or `403` / allowlist mismatches on `ADMIN_ALLOWED_IPS`.
+- **Any reverse proxy (including same-host `127.0.0.1` Nginx/Caddy/FrankenPHP, Docker `172.x.x.x`, or separate VPS)**: You **must** set `TRUST_PROXY=true` in `.env`. Otherwise PadiBase ignores forwarding headers and sees every user as the proxy's IP—causing shared `429 Too Many Requests` rate limits across all users or `403` / allowlist mismatches on `ADMIN_ALLOWED_IPS`.
 - **Proxy + CDN chains (`TRUST_PROXY_HOPS`)**: PadiBase reads `X-Forwarded-For` from the **right** so clients cannot spoof their IP:
   - Single proxy (`User -> FrankenPHP/Caddy/Nginx -> PadiBase`): `TRUST_PROXY_HOPS=1`
   - CDN + proxy (`User -> Cloudflare -> FrankenPHP/Nginx -> PadiBase`): `TRUST_PROXY_HOPS=2`
