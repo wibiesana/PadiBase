@@ -16,9 +16,14 @@ use tokio::sync::Mutex;
 use super::env::Env;
 use super::realtime::{connect_redis, encode_resp_cmd, read_resp_value, RespValue};
 
+const MAX_MEMORY_ENTRIES: usize = 10_000;
+const MAX_MEMORY_VALUE_BYTES: usize = 1024 * 1024;
+const REDIS_IO_TIMEOUT: Duration = Duration::from_secs(5);
+
 struct MemoryEntry {
     value: String,
     expires_at: Option<Instant>,
+    inserted_at: Instant,
 }
 
 static MEMORY_CACHE: LazyLock<RwLock<HashMap<String, MemoryEntry>>> =
@@ -52,16 +57,21 @@ async fn exec_redis_cmd(args: &[&str]) -> Result<RespValue> {
 
     for attempt in 0..2 {
         if guard.is_none() {
-            *guard = Some(connect_redis(&url).await?);
+            let conn = tokio::time::timeout(REDIS_IO_TIMEOUT, connect_redis(&url))
+                .await
+                .map_err(|_| anyhow!("Redis connect timed out"))??;
+            *guard = Some(conn);
         }
         if let Some(ref mut reader) = *guard {
             let cmd = encode_resp_cmd(args);
-            let res = async {
+            let res = tokio::time::timeout(REDIS_IO_TIMEOUT, async {
                 reader.get_mut().write_all(&cmd).await?;
                 reader.get_mut().flush().await?;
                 read_resp_value(reader).await
-            }
-            .await;
+            })
+            .await
+            .map_err(|_| anyhow!("Redis command timed out"))
+            .and_then(|r| r);
 
             match res {
                 Ok(RespValue::Error(e)) => return Err(anyhow!("Redis error: {}", e)),
@@ -131,23 +141,39 @@ impl Cache {
                 exec_redis_cmd(&["SET", &fkey, value]).await?;
             }
         } else {
+            if value.len() > MAX_MEMORY_VALUE_BYTES {
+                return Ok(());
+            }
+            let now = Instant::now();
             let expires_at = if ttl_secs > 0 {
-                Some(Instant::now() + Duration::from_secs(ttl_secs))
+                Some(now + Duration::from_secs(ttl_secs))
             } else {
                 None
             };
             let mut cache = MEMORY_CACHE
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if cache.len() >= 10_000 {
-                let now = Instant::now();
+            if cache.len() >= MAX_MEMORY_ENTRIES {
                 cache.retain(|_, v| v.expires_at.map_or(true, |exp| exp > now));
+                if cache.len() >= MAX_MEMORY_ENTRIES {
+                    let evict_count = (cache.len() / 4).max(1);
+                    let mut entries: Vec<(String, Instant)> = cache
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.inserted_at))
+                        .collect();
+                    entries.sort_by_key(|(_, ts)| *ts);
+                    for (k, _) in entries.into_iter().take(evict_count) {
+                        cache.remove(&k);
+                    }
+                    cache.shrink_to(MAX_MEMORY_ENTRIES);
+                }
             }
             cache.insert(
                 fkey,
                 MemoryEntry {
                     value: value.to_string(),
                     expires_at,
+                    inserted_at: now,
                 },
             );
         }
@@ -172,7 +198,14 @@ impl Cache {
     pub async fn del_prefix(prefix: &str) -> Result<usize> {
         let fprefix = full_key(prefix);
         if Self::is_redis_enabled() {
-            let pattern = format!("{}*", fprefix);
+            let mut escaped = String::with_capacity(fprefix.len() + 1);
+            for ch in fprefix.chars() {
+                if matches!(ch, '\\' | '*' | '?' | '[' | ']') {
+                    escaped.push('\\');
+                }
+                escaped.push(ch);
+            }
+            let pattern = format!("{}*", escaped);
             let mut cursor = "0".to_string();
             let mut deleted = 0usize;
 

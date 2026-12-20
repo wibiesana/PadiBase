@@ -640,7 +640,7 @@ impl DbPool {
     pub async fn begin(&self) -> Result<DbTx<'static>> {
         let start = std::time::Instant::now();
         let tx = match &self.driver_pool {
-            DbDriverPool::Sqlite(p) => DbTx::Sqlite(p.begin().await?),
+            DbDriverPool::Sqlite(p) => DbTx::Sqlite(p.begin_with("BEGIN IMMEDIATE").await?),
             DbDriverPool::MySql(p, d) => DbTx::MySql(p.begin().await?, *d),
             DbDriverPool::Postgres(p) => DbTx::Postgres(p.begin().await?),
         };
@@ -876,30 +876,74 @@ fn mysql_row_to_json(row: &sqlx::mysql::MySqlRow) -> Value {
     let cols = row.columns();
     let mut map = Map::with_capacity(cols.len());
     for (i, col) in cols.iter().enumerate() {
-        let v = if let Ok(v) = row.try_get::<Option<i64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<u64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<f64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<bool>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<rust_decimal::Decimal>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDateTime>, _>(i) {
-            v.map(|x| json!(x.format("%Y-%m-%d %H:%M:%S").to_string()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i) {
-            v.map(|x| json!(x.to_rfc3339()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDate>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::NaiveTime>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<String>, _>(i) {
-            v.map(parse_json_str_or_val)
-        } else if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(i) {
-            v.map(|x| String::from_utf8(x).map(parse_json_str_or_val).unwrap_or(Value::Null))
-        } else {
-            None
+        let type_name = col.type_info().name();
+        let v = match type_name {
+            "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" => {
+                row.try_get::<Option<i64>, _>(i)
+                    .ok()
+                    .and_then(|o| o.map(|x| json!(x)))
+            }
+            "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED"
+            | "BIGINT UNSIGNED" => row
+                .try_get::<Option<u64>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x))),
+            "FLOAT" | "DOUBLE" => row
+                .try_get::<Option<f64>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x))),
+            "BOOLEAN" | "BOOL" => row
+                .try_get::<Option<bool>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x))),
+            "DECIMAL" | "NUMERIC" => row
+                .try_get::<Option<rust_decimal::Decimal>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            "VARCHAR" | "CHAR" | "TEXT" | "TINYTEXT" | "MEDIUMTEXT" | "LONGTEXT" | "ENUM"
+            | "SET" => row
+                .try_get::<Option<String>, _>(i)
+                .ok()
+                .and_then(|o| o.map(parse_json_str_or_val)),
+            "DATETIME" | "TIMESTAMP" => row
+                .try_get::<Option<chrono::NaiveDateTime>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.format("%Y-%m-%d %H:%M:%S").to_string()))),
+            "DATE" => row
+                .try_get::<Option<chrono::NaiveDate>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            "TIME" => row
+                .try_get::<Option<chrono::NaiveTime>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            _ => {
+                if let Ok(v) = row.try_get::<Option<i64>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<u64>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<f64>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<bool>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<rust_decimal::Decimal>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDateTime>, _>(i) {
+                    v.map(|x| json!(x.format("%Y-%m-%d %H:%M:%S").to_string()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i) {
+                    v.map(|x| json!(x.to_rfc3339()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDate>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::NaiveTime>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<String>, _>(i) {
+                    v.map(parse_json_str_or_val)
+                } else if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(i) {
+                    v.map(|x| String::from_utf8(x).map(parse_json_str_or_val).unwrap_or(Value::Null))
+                } else {
+                    None
+                }
+            }
         };
         map.insert(col.name().to_string(), v.unwrap_or(Value::Null));
     }
@@ -910,38 +954,99 @@ fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Value {
     let cols = row.columns();
     let mut map = Map::with_capacity(cols.len());
     for (i, col) in cols.iter().enumerate() {
-        let v = if let Ok(v) = row.try_get::<Option<i64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<i32>, _>(i) {
-            v.map(|x| json!(x as i64))
-        } else if let Ok(v) = row.try_get::<Option<i16>, _>(i) {
-            v.map(|x| json!(x as i64))
-        } else if let Ok(v) = row.try_get::<Option<f64>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<f32>, _>(i) {
-            v.map(|x| json!(x as f64))
-        } else if let Ok(v) = row.try_get::<Option<bool>, _>(i) {
-            v.map(|x| json!(x))
-        } else if let Ok(v) = row.try_get::<Option<rust_decimal::Decimal>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<uuid::Uuid>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<serde_json::Value>, _>(i) {
-            v
-        } else if let Ok(v) = row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i) {
-            v.map(|x| json!(x.to_rfc3339()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDateTime>, _>(i) {
-            v.map(|x| json!(x.format("%Y-%m-%d %H:%M:%S").to_string()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDate>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<chrono::NaiveTime>, _>(i) {
-            v.map(|x| json!(x.to_string()))
-        } else if let Ok(v) = row.try_get::<Option<String>, _>(i) {
-            v.map(parse_json_str_or_val)
-        } else if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(i) {
-            v.map(|x| String::from_utf8(x).map(parse_json_str_or_val).unwrap_or(Value::Null))
-        } else {
-            None
+        let type_name = col.type_info().name();
+        let v = match type_name {
+            "INT8" | "BIGINT" => row
+                .try_get::<Option<i64>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x))),
+            "INT4" | "INT" | "INTEGER" => row
+                .try_get::<Option<i32>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x as i64))),
+            "INT2" | "SMALLINT" => row
+                .try_get::<Option<i16>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x as i64))),
+            "FLOAT8" | "DOUBLE PRECISION" => row
+                .try_get::<Option<f64>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x))),
+            "FLOAT4" | "REAL" => row
+                .try_get::<Option<f32>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x as f64))),
+            "BOOL" | "BOOLEAN" => row
+                .try_get::<Option<bool>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x))),
+            "NUMERIC" | "DECIMAL" => row
+                .try_get::<Option<rust_decimal::Decimal>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            "UUID" => row
+                .try_get::<Option<uuid::Uuid>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            "JSON" | "JSONB" => row
+                .try_get::<Option<serde_json::Value>, _>(i)
+                .ok()
+                .flatten(),
+            "VARCHAR" | "TEXT" | "CHAR" | "BPCHAR" | "NAME" => row
+                .try_get::<Option<String>, _>(i)
+                .ok()
+                .and_then(|o| o.map(parse_json_str_or_val)),
+            "TIMESTAMPTZ" => row
+                .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_rfc3339()))),
+            "TIMESTAMP" => row
+                .try_get::<Option<chrono::NaiveDateTime>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.format("%Y-%m-%d %H:%M:%S").to_string()))),
+            "DATE" => row
+                .try_get::<Option<chrono::NaiveDate>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            "TIME" => row
+                .try_get::<Option<chrono::NaiveTime>, _>(i)
+                .ok()
+                .and_then(|o| o.map(|x| json!(x.to_string()))),
+            _ => {
+                if let Ok(v) = row.try_get::<Option<i64>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<i32>, _>(i) {
+                    v.map(|x| json!(x as i64))
+                } else if let Ok(v) = row.try_get::<Option<i16>, _>(i) {
+                    v.map(|x| json!(x as i64))
+                } else if let Ok(v) = row.try_get::<Option<f64>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<f32>, _>(i) {
+                    v.map(|x| json!(x as f64))
+                } else if let Ok(v) = row.try_get::<Option<bool>, _>(i) {
+                    v.map(|x| json!(x))
+                } else if let Ok(v) = row.try_get::<Option<rust_decimal::Decimal>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<uuid::Uuid>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<serde_json::Value>, _>(i) {
+                    v
+                } else if let Ok(v) = row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(i) {
+                    v.map(|x| json!(x.to_rfc3339()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDateTime>, _>(i) {
+                    v.map(|x| json!(x.format("%Y-%m-%d %H:%M:%S").to_string()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::NaiveDate>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<chrono::NaiveTime>, _>(i) {
+                    v.map(|x| json!(x.to_string()))
+                } else if let Ok(v) = row.try_get::<Option<String>, _>(i) {
+                    v.map(parse_json_str_or_val)
+                } else if let Ok(v) = row.try_get::<Option<Vec<u8>>, _>(i) {
+                    v.map(|x| String::from_utf8(x).map(parse_json_str_or_val).unwrap_or(Value::Null))
+                } else {
+                    None
+                }
+            }
         };
         map.insert(col.name().to_string(), v.unwrap_or(Value::Null));
     }
@@ -1062,7 +1167,7 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
                     }
                 }
             }
-            let sqlite_cache_kb = Env::get_int("SQLITE_CACHE_SIZE_KB", 16_000).clamp(4_000, 1_048_576);
+            let sqlite_cache_kb = Env::get_int("SQLITE_CACHE_SIZE_KB", 8_000).clamp(4_000, 1_048_576);
             #[allow(unused_mut)]
             let mut options = SqliteConnectOptions::from_str(&db_url)?
                 .create_if_missing(true)
@@ -1080,6 +1185,8 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
 
             let p = SqlitePoolOptions::new()
                 .max_connections(max_conn)
+                .acquire_timeout(std::time::Duration::from_secs(10))
+                .idle_timeout(std::time::Duration::from_secs(120))
                 .test_before_acquire(false)
                 .connect_with(options)
                 .await?;
@@ -1089,8 +1196,9 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
         DbDriver::MySql | DbDriver::MariaDb => {
             let p = MySqlPoolOptions::new()
                 .max_connections(max_conn)
+                .acquire_timeout(std::time::Duration::from_secs(10))
                 .test_before_acquire(false)
-                .idle_timeout(std::time::Duration::from_secs(300))
+                .idle_timeout(std::time::Duration::from_secs(120))
                 .max_lifetime(Some(std::time::Duration::from_secs(1800)))
                 .connect(&db_url)
                 .await?;
@@ -1105,8 +1213,9 @@ pub async fn init_db_with_url<P: AsRef<Path>>(
         DbDriver::Postgres => {
             let p = PgPoolOptions::new()
                 .max_connections(max_conn)
+                .acquire_timeout(std::time::Duration::from_secs(10))
                 .test_before_acquire(false)
-                .idle_timeout(std::time::Duration::from_secs(300))
+                .idle_timeout(std::time::Duration::from_secs(120))
                 .max_lifetime(Some(std::time::Duration::from_secs(1800)))
                 .connect(&db_url)
                 .await?;

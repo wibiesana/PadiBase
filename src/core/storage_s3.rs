@@ -65,12 +65,28 @@ impl S3Client {
             .trim_matches('/')
             .to_string();
 
+        let cache_key = format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            endpoint, bucket, region, access_key, secret_key, force_path_style, prefix
+        );
+
+        static S3_CLIENT_CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(String, S3Client)>>> =
+            std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
+
+        if let Ok(guard) = S3_CLIENT_CACHE.read() {
+            if let Some((ref k, ref c)) = *guard {
+                if k == &cache_key {
+                    return Some(c.clone());
+                }
+            }
+        }
+
         let http = Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .ok()?;
 
-        Some(Self {
+        let client = Self {
             endpoint,
             bucket,
             region: if region.is_empty() { "us-east-1".to_string() } else { region },
@@ -79,7 +95,13 @@ impl S3Client {
             force_path_style,
             prefix,
             http,
-        })
+        };
+
+        if let Ok(mut guard) = S3_CLIENT_CACHE.write() {
+            *guard = Some((cache_key, client.clone()));
+        }
+
+        Some(client)
     }
 
     fn full_key(&self, key: &str) -> String {
@@ -230,6 +252,48 @@ impl S3Client {
             .map(String::from);
         let bytes = resp.bytes().await?.to_vec();
         Ok(Some((bytes, ct)))
+    }
+
+    pub async fn get_object_stream(
+        &self,
+        key: &str,
+    ) -> Result<Option<(axum::body::Body, Option<String>, Option<u64>)>> {
+        let (host, uri, url) = self.build_url_and_uri(key, "")?;
+        let (amz_date, payload_hash, auth) = self.sign_headers("GET", &host, &uri, "", b"");
+
+        let resp = self
+            .http
+            .get(&url)
+            .header("Host", &host)
+            .header("x-amz-date", &amz_date)
+            .header("x-amz-content-sha256", &payload_hash)
+            .header("Authorization", &auth)
+            .send()
+            .await?;
+
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("S3 GET failed ({}): {}", status, text));
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let len = resp.content_length();
+        let stream = futures::stream::unfold(resp, |mut resp| async move {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => Some((Ok::<_, std::io::Error>(chunk), resp)),
+                Ok(None) => None,
+                Err(e) => Some((Err(std::io::Error::other(e)), resp)),
+            }
+        });
+        let body = axum::body::Body::from_stream(stream);
+        Ok(Some((body, ct, len)))
     }
 
     pub async fn delete_object(&self, key: &str) -> Result<()> {

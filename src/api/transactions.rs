@@ -32,8 +32,12 @@ fn strip_tx_privileged_fields(
             "role",
             "status",
             "verified",
+            "email_verified_at",
             "tokenKey",
             "passwordHash",
+            "password_hash",
+            "token_key",
+            "reset_token",
             "remember_token",
             "last_login_at",
         ];
@@ -475,8 +479,12 @@ pub async fn execute_transaction(
         )
     })?;
 
-    // Publish all realtime events after successful commit
+    // Publish all realtime events and invalidate search cache after successful commit
+    let mut invalidated = std::collections::HashSet::new();
     for ev in pending_realtime_events {
+        if invalidated.insert(ev.table.clone()) {
+            crate::api::records::invalidate_table_search_cache(&ev.table).await;
+        }
         state.realtime.broadcast(ev);
     }
 

@@ -587,7 +587,6 @@ async fn handle_forgot_password(
     let Some(row) = row else {
         // Production: never reveal whether an account exists (user enumeration).
         if Env::is_production() {
-            burn_dummy_verify(identity);
             return Ok(Json(json!({
                 "message": "If the account exists, password reset instructions have been sent."
             })));
@@ -1341,9 +1340,8 @@ async fn handle_request_verification(
     let Some(row) = row else {
         // Production: never reveal whether an account exists (user enumeration).
         if Env::is_production() {
-            burn_dummy_verify(identity);
             return Ok(Json(json!({
-                "message": "If the account exists, password reset instructions have been sent."
+                "message": "If the account exists and is not verified, verification instructions have been sent to your email."
             })));
         }
         return Err((
@@ -1380,7 +1378,7 @@ async fn handle_request_verification(
         &user_id,
         &email,
         "verification",
-        Some(col.name.clone()),
+        Some(col.id.clone()),
         7,
         Some(&token_key),
     )
@@ -1796,7 +1794,7 @@ async fn handle_admin_send_verification(
         id,
         &email,
         "verification",
-        Some(col.name.clone()),
+        Some(col.id.clone()),
         7,
         Some(&token_key),
     )
@@ -1872,7 +1870,8 @@ pub(crate) fn strip_privileged_fields_ci(
         if !is_admin
             && (k.eq_ignore_ascii_case("role")
                 || k.eq_ignore_ascii_case("status")
-                || k.eq_ignore_ascii_case("verified"))
+                || k.eq_ignore_ascii_case("verified")
+                || k.eq_ignore_ascii_case("email_verified_at"))
         {
             return false;
         }

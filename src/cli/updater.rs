@@ -161,7 +161,7 @@ fn extract_binary_from_zip(zip_bytes: &[u8], dest_path: &Path) -> Result<()> {
     let mut entry = archive.by_index(idx)?;
     let mut out_file = fs::File::create(dest_path)
         .with_context(|| format!("Failed to create temp binary at {}", dest_path.display()))?;
-    io::copy(&mut entry, &mut out_file)?;
+    io::copy(&mut io::Read::take(&mut entry, 256 * 1024 * 1024), &mut out_file)?;
     Ok(())
 }
 
@@ -169,7 +169,7 @@ fn extract_binary_from_targz(bytes: &[u8], dest_path: &Path) -> Result<()> {
     let tmp_dir = dest_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join(format!(".padibase_extract_{}", std::process::id()));
+        .join(format!(".padibase_extract_{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&tmp_dir)?;
 
     let archive_path = tmp_dir.join("release.tar.gz");
@@ -229,6 +229,9 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     println!("🖥️  Detected platform: {}", platform_label());
 
     let client = reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(120))
         .user_agent(format!("padiBase/{}", current_ver_str))
         .build()?;
 
@@ -303,6 +306,15 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
         (asset.size as f64) / (1024.0 * 1024.0)
     );
 
+    if !(asset.browser_download_url.starts_with("https://github.com/")
+        || asset.browser_download_url.starts_with("https://objects.githubusercontent.com/"))
+    {
+        anyhow::bail!(
+            "Refusing to download release asset from unexpected URL: {}",
+            asset.browser_download_url
+        );
+    }
+
     let dl_resp = client
         .get(&asset.browser_download_url)
         .send()
@@ -311,12 +323,19 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     if !dl_resp.status().is_success() {
         anyhow::bail!("Download failed with HTTP {}", dl_resp.status());
     }
+    const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
+    if dl_resp.content_length().map(|l| l > MAX_ASSET_BYTES).unwrap_or(false) {
+        anyhow::bail!("Release asset exceeds maximum allowed size (256 MiB).");
+    }
     let bytes = dl_resp.bytes().await.context("Failed to read asset bytes")?;
+    if bytes.len() as u64 > MAX_ASSET_BYTES {
+        anyhow::bail!("Release asset exceeds maximum allowed size (256 MiB).");
+    }
 
     let current_exe = std::env::current_exe().context("Cannot locate current executable path")?;
     let exe_dir = current_exe.parent().unwrap_or_else(|| Path::new("."));
     let tmp_ext = if cfg!(windows) { ".exe" } else { "" };
-    let tmp_new_exe = exe_dir.join(format!(".padibase_update_{}{}", std::process::id(), tmp_ext));
+    let tmp_new_exe = exe_dir.join(format!(".padibase_update_{}{}", uuid::Uuid::new_v4().simple(), tmp_ext));
 
     let lower_asset = asset.name.to_lowercase();
     let extract_res = if lower_asset.ends_with(".zip") {

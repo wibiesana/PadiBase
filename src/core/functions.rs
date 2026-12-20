@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::runtime::Handle;
@@ -271,61 +271,58 @@ pub fn parse_function_config(code: &str) -> FunctionConfig {
         .or_else(|| code.find("const config"))
     {
         let slice = &code[cfg_idx..];
-        if let (Some(open), Some(close)) = (slice.find('{'), slice.find('}')) {
-            if close > open {
-                let block = &slice[open + 1..close];
-                for entry in split_top_level_config_entries(block) {
-                    if let Some((k, v)) = entry.split_once(':') {
-                        let key = k.trim().trim_matches('"').trim_matches('\'');
-                        let val = v.trim();
-                        match key {
-                            "rule" => {
-                                let unquoted = val.trim_matches('"').trim_matches('\'').trim();
-                                if !unquoted.is_empty() {
-                                    cfg.rule = unquoted.to_string();
-                                }
+        if let Some(block) = extract_braced_object(slice) {
+            for entry in split_top_level_config_entries(block) {
+                if let Some((k, v)) = entry.split_once(':') {
+                    let key = k.trim().trim_matches('"').trim_matches('\'');
+                    let val = v.trim();
+                    match key {
+                        "rule" => {
+                            let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+                            if !unquoted.is_empty() {
+                                cfg.rule = unquoted.to_string();
                             }
-                            "timeoutMs" | "timeout_ms" => {
-                                if let Ok(ms) = val.parse::<u64>() {
-                                    cfg.timeout_ms = ms.clamp(100, 60_000);
-                                }
-                            }
-                            "route" => {
-                                let unquoted = val.trim_matches('"').trim_matches('\'').trim();
-                                if unquoted.is_empty() || unquoted == "null" || unquoted == "undefined" {
-                                    cfg.route = None;
-                                } else {
-                                    let norm = unquoted.trim_matches('/');
-                                    cfg.route = if norm.is_empty() {
-                                        None
-                                    } else {
-                                        Some(format!("/{}", norm))
-                                    };
-                                }
-                            }
-                            "description" => {
-                                let unquoted = val.trim_matches('"').trim_matches('\'').trim();
-                                cfg.description = unquoted.to_string();
-                            }
-                            "methods" => {
-                                let inner = val.trim_start_matches('[').trim_end_matches(']');
-                                let methods: Vec<String> = inner
-                                    .split(',')
-                                    .map(|m| {
-                                        m.trim()
-                                            .trim_matches('"')
-                                            .trim_matches('\'')
-                                            .trim()
-                                            .to_uppercase()
-                                    })
-                                    .filter(|m| !m.is_empty())
-                                    .collect();
-                                if !methods.is_empty() {
-                                    cfg.methods = methods;
-                                }
-                            }
-                            _ => {}
                         }
+                        "timeoutMs" | "timeout_ms" => {
+                            if let Ok(ms) = val.parse::<u64>() {
+                                cfg.timeout_ms = ms.clamp(100, 60_000);
+                            }
+                        }
+                        "route" => {
+                            let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+                            if unquoted.is_empty() || unquoted == "null" || unquoted == "undefined" {
+                                cfg.route = None;
+                            } else {
+                                let norm = unquoted.trim_matches('/');
+                                cfg.route = if norm.is_empty() {
+                                    None
+                                } else {
+                                    Some(format!("/{}", norm))
+                                };
+                            }
+                        }
+                        "description" => {
+                            let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+                            cfg.description = unquoted.to_string();
+                        }
+                        "methods" => {
+                            let inner = val.trim_start_matches('[').trim_end_matches(']');
+                            let methods: Vec<String> = inner
+                                .split(',')
+                                .map(|m| {
+                                    m.trim()
+                                        .trim_matches('"')
+                                        .trim_matches('\'')
+                                        .trim()
+                                        .to_uppercase()
+                                })
+                                .filter(|m| !m.is_empty())
+                                .collect();
+                            if !methods.is_empty() {
+                                cfg.methods = methods;
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -333,6 +330,61 @@ pub fn parse_function_config(code: &str) -> FunctionConfig {
     }
 
     cfg
+}
+
+/// Extract the body of the first `{ ... }` object literal in `slice`, respecting
+/// string literals (`'...'`, `"..."`, `` `...` `` with `\` escapes) and JS comments.
+fn extract_braced_object(slice: &str) -> Option<&str> {
+    let bytes = slice.as_bytes();
+    let open = slice.find('{')?;
+    let mut i = open + 1;
+    let mut depth: i32 = 1;
+    let mut in_str: Option<u8> = None;
+    let mut escape = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_str {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == q {
+                in_str = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            } else if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+        }
+        match b {
+            b'\'' | b'"' | b'`' => in_str = Some(b),
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&slice[open + 1..i]);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn collect_js_files_recursive(
@@ -542,7 +594,7 @@ pub fn match_override_function(
     let norm = request_path.trim().trim_matches('/');
     let lower = norm.to_lowercase();
 
-    // Never override core admin/function management routes so the Dashboard cannot be locked out
+    // Never override core admin/function/system management routes so the Dashboard and API cannot be hijacked
     if lower.is_empty()
         || lower.starts_with("_padibase")
         || lower.starts_with("dashboard")
@@ -550,6 +602,14 @@ pub fn match_override_function(
         || lower.starts_with("api/admins")
         || lower.starts_with("api/settings")
         || lower.starts_with("api/backups")
+        || lower.starts_with("api/auth")
+        || lower.starts_with("api/cron")
+        || lower.starts_with("api/sql")
+        || lower.starts_with("api/storage")
+        || lower.starts_with("api/realtime")
+        || lower.starts_with("api/api-collection")
+        || lower.starts_with("api/export")
+        || lower.starts_with("api/health")
     {
         return None;
     }
@@ -808,6 +868,7 @@ pub fn save_function_source(functions_dir: &Path, name: &str, code: &str) -> Res
     if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
         guard.remove(&file_path);
     }
+    HANDLER_GENERATION.fetch_add(1, Ordering::Relaxed);
     let (meta, _) = read_function_source(functions_dir, &clean)?;
     refresh_override_routes(functions_dir);
     Ok(meta)
@@ -818,6 +879,7 @@ pub fn delete_function(functions_dir: &Path, name: &str) -> Result<bool> {
     if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
         guard.remove(&file_path);
     }
+    HANDLER_GENERATION.fetch_add(1, Ordering::Relaxed);
     if file_path.exists() {
         std::fs::remove_file(&file_path)?;
         refresh_override_routes(functions_dir);
@@ -2874,6 +2936,11 @@ fn format_caught(err: CaughtError<'_>) -> anyhow::Error {
     }
 }
 
+const MAX_FUNCTION_LOGS: usize = 200;
+const MAX_FUNCTION_LOG_BYTES: usize = 64 * 1024;
+const MAX_FUNCTION_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+static HANDLER_GENERATION: AtomicU64 = AtomicU64::new(0);
+
 struct InvocationState {
     pool: DbPool,
     handle: Handle,
@@ -2881,6 +2948,9 @@ struct InvocationState {
     pending_realtime_events: Vec<RealtimeMessage>,
     tx: Option<DbTx<'static>>,
     logs: Vec<String>,
+    logs_bytes: usize,
+    #[allow(dead_code)]
+    deadline: Instant,
     resp_status: u16,
     resp_headers_json: String,
     resp_body_json: String,
@@ -2921,17 +2991,59 @@ struct WorkerJob {
     reply: tokio::sync::oneshot::Sender<Result<FunctionRawResult>>,
 }
 
+const MAX_JS_QUEUED_JOBS: usize = 256;
+
+struct SharedJobQueue {
+    queue: std::sync::Mutex<std::collections::VecDeque<WorkerJob>>,
+    cvar: std::sync::Condvar,
+}
+
+impl SharedJobQueue {
+    fn new() -> Self {
+        Self {
+            queue: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(64)),
+            cvar: std::sync::Condvar::new(),
+        }
+    }
+
+    fn push(&self, job: WorkerJob) -> Result<()> {
+        let mut q = self
+            .queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if q.len() >= MAX_JS_QUEUED_JOBS {
+            return Err(anyhow!("JS worker pool saturated (queue full)"));
+        }
+        q.push_back(job);
+        drop(q);
+        self.cvar.notify_one();
+        Ok(())
+    }
+
+    fn pop(&self) -> WorkerJob {
+        let mut q = self
+            .queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            if let Some(job) = q.pop_front() {
+                return job;
+            }
+            q = self
+                .cvar
+                .wait(q)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+}
+
 struct JsWorkerPool {
-    senders: Vec<std::sync::mpsc::Sender<WorkerJob>>,
-    next: AtomicUsize,
+    queue: Arc<SharedJobQueue>,
 }
 
 impl JsWorkerPool {
     fn dispatch(&self, job: WorkerJob) -> Result<()> {
-        let idx = self.next.fetch_add(1, Ordering::Relaxed) % self.senders.len();
-        self.senders[idx]
-            .send(job)
-            .map_err(|_| anyhow!("JS worker pool is unavailable"))
+        self.queue.push(job)
     }
 }
 
@@ -2940,20 +3052,16 @@ static JS_WORKER_POOL: LazyLock<JsWorkerPool> = LazyLock::new(|| {
         .map(|n| n.get().clamp(4, 16))
         .unwrap_or(8);
 
-    let mut senders = Vec::with_capacity(workers);
+    let queue = Arc::new(SharedJobQueue::new());
     for idx in 0..workers {
-        let (tx, rx) = std::sync::mpsc::channel::<WorkerJob>();
+        let q = queue.clone();
         std::thread::Builder::new()
             .name(format!("padi-js-worker-{}", idx))
-            .spawn(move || run_js_worker_loop(rx))
+            .spawn(move || run_js_worker_loop(q))
             .expect("Failed to spawn padi-js-worker thread");
-        senders.push(tx);
     }
 
-    JsWorkerPool {
-        senders,
-        next: AtomicUsize::new(0),
-    }
+    JsWorkerPool { queue }
 });
 
 fn parse_expand_list(opts: &Map<String, Value>) -> Option<Vec<String>> {
@@ -3904,7 +4012,25 @@ fn init_worker_context(
 
         // __padi_env(key, fallback)
         {
+            const SENSITIVE_ENV_KEYS: &[&str] = &[
+                "JWT_SECRET",
+                "DATABASE_URL",
+                "DB_PASSWORD",
+                "REDIS_URL",
+                "SMTP_PASSWORD",
+                "S3_SECRET_KEY",
+                "S3_ACCESS_KEY",
+                "ADMIN_PASSWORD",
+            ];
             let f = Function::new(ctx.clone(), |key: String, fallback: String| -> rquickjs::Result<String> {
+                let allow_sensitive = Env::get("FUNCTIONS_ALLOW_SENSITIVE_ENV")
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
+                    .unwrap_or(false);
+                if !allow_sensitive
+                    && SENSITIVE_ENV_KEYS.iter().any(|s| key.trim().eq_ignore_ascii_case(s))
+                {
+                    return Ok(fallback);
+                }
                 Ok(Env::get(&key).unwrap_or(fallback))
             })
             .map_err(|e| anyhow!("Failed to create __padi_env: {}", e))?;
@@ -3916,7 +4042,13 @@ fn init_worker_context(
         // __padi_set_response(status, headersJson, bodyJson)
         {
             let st = state_cell.clone();
-            let f = Function::new(ctx.clone(), move |status: i32, headers_json: String, body_json: String| -> rquickjs::Result<()> {
+            let f = Function::new(ctx.clone(), move |ctx: Ctx<'_>, status: i32, headers_json: String, body_json: String| -> rquickjs::Result<()> {
+                if body_json.len() > MAX_FUNCTION_RESPONSE_BYTES {
+                    return Err(throw_js(
+                        &ctx,
+                        "Function response exceeds maximum size limit (10 MiB)",
+                    ));
+                }
                 let status_u16 = u16::try_from(status).unwrap_or(200);
                 if let Some(inv) = st.borrow_mut().as_mut() {
                     inv.resp_status = status_u16;
@@ -3940,7 +4072,22 @@ fn init_worker_context(
             let st = state_cell.clone();
             let f = Function::new(ctx.clone(), move |msg: String| -> rquickjs::Result<()> {
                 if let Some(inv) = st.borrow_mut().as_mut() {
-                    inv.logs.push(msg);
+                    if inv.logs.len() >= MAX_FUNCTION_LOGS || inv.logs_bytes >= MAX_FUNCTION_LOG_BYTES {
+                        return Ok(());
+                    }
+                    let remaining = MAX_FUNCTION_LOG_BYTES - inv.logs_bytes;
+                    let limit = remaining.min(4096);
+                    let entry = if msg.len() > limit {
+                        let mut end = limit;
+                        while end > 0 && !msg.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        format!("{}...(truncated)", &msg[..end])
+                    } else {
+                        msg
+                    };
+                    inv.logs_bytes += entry.len();
+                    inv.logs.push(entry);
                 }
                 Ok(())
             })
@@ -4173,9 +4320,9 @@ globalThis.__padi_invoke = function(cacheKey, reqJson, authJson) {
     Ok((rt, context, deadline_ms))
 }
 
-fn run_js_worker_loop(rx: std::sync::mpsc::Receiver<WorkerJob>) {
+fn run_js_worker_loop(queue: Arc<SharedJobQueue>) {
     let state_cell: Rc<RefCell<Option<InvocationState>>> = Rc::new(RefCell::new(None));
-    let (_rt, context, deadline_ms) = match init_worker_context(state_cell.clone()) {
+    let (rt, context, deadline_ms) = match init_worker_context(state_cell.clone()) {
         Ok(triple) => triple,
         Err(e) => {
             tracing::error!("JS worker initialization failed: {}", e);
@@ -4183,8 +4330,22 @@ fn run_js_worker_loop(rx: std::sync::mpsc::Receiver<WorkerJob>) {
         }
     };
     let mut compiled_versions: HashMap<String, (u128, u64)> = HashMap::new();
+    let mut local_gen: u64 = HANDLER_GENERATION.load(Ordering::Relaxed);
 
-    while let Ok(job) = rx.recv() {
+    loop {
+        let job = queue.pop();
+        if job.reply.is_closed() {
+            continue;
+        }
+        let current_gen = HANDLER_GENERATION.load(Ordering::Relaxed);
+        if current_gen != local_gen {
+            compiled_versions.clear();
+            let _ = context.with(|ctx| {
+                ctx.eval::<(), _>("globalThis.__padi_handlers = Object.create(null);")
+            });
+            rt.run_gc();
+            local_gen = current_gen;
+        }
         let start = Instant::now();
         let version = (job.mtime_nanos, job.size_bytes);
         let timeout_ms = job.timeout_ms.clamp(100, 60_000);
@@ -4253,6 +4414,8 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
             pending_realtime_events: Vec::new(),
             tx: None,
             logs: Vec::new(),
+            logs_bytes: 0,
+            deadline: start + Duration::from_millis(timeout_ms),
             resp_status: 200,
             resp_headers_json: String::new(),
             resp_body_json: "null".to_string(),

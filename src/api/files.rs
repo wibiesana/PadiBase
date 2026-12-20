@@ -272,9 +272,15 @@ async fn check_storage_rule(
         .await
         .unwrap_or_else(|_| json!({}));
 
+    let bucket_lower = bucket.trim().to_ascii_lowercase();
     let configured_rule = settings
         .get("storage_rules")
-        .and_then(|r| r.get(bucket))
+        .and_then(|r| r.as_object())
+        .and_then(|obj| {
+            obj.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&bucket_lower))
+                .map(|(_, v)| v)
+        })
         .and_then(|b| b.get(action))
         .and_then(|v| v.as_str())
         .map(str::trim);
@@ -364,6 +370,7 @@ pub async fn upload_to_bucket(
     headers: axum::http::HeaderMap,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
+    let bucket = bucket.trim().to_ascii_lowercase();
     if !is_safe_segment(&bucket) {
         return Err(invalid_path());
     }
@@ -402,7 +409,12 @@ pub async fn upload_to_bucket(
             let size = if let Some(ref s3) = s3_client {
                 let bytes = read_field_bytes(&mut field, max_bytes).await?;
                 let sz = bytes.len();
-                s3.put_object(&key, &bytes, &mime)
+                let s3_mime = if is_active_content(&mime) {
+                    "application/octet-stream"
+                } else {
+                    mime.as_str()
+                };
+                s3.put_object(&key, &bytes, s3_mime)
                     .await
                     .map_err(|e| internal("Failed to upload file to S3", e))?;
                 sz
@@ -460,6 +472,7 @@ pub async fn get_storage_file(
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
+    let bucket = bucket.trim().to_ascii_lowercase();
     if !is_safe_segment(&bucket) || !is_safe_segment(&filename) {
         return Err(invalid_path());
     }
@@ -476,13 +489,13 @@ pub async fn get_storage_file(
             .unwrap_or(false);
         let key = format!("{}/{}", bucket, filename);
         let obj = s3
-            .get_object(&key)
+            .get_object_stream(&key)
             .await
             .map_err(|e| internal("Failed to fetch storage file from S3", e))?;
-        let Some((bytes, _)) = obj else {
+        let Some((body, _, _)) = obj else {
             return Err(err(StatusCode::NOT_FOUND, "File not found."));
         };
-        return build_file_response(Body::from(bytes), &filename, is_download, is_public);
+        return build_file_response(body, &filename, is_download, is_public);
     }
 
     let file_path = state.storage_dir.join(&bucket).join(&filename);
@@ -559,6 +572,7 @@ pub async fn delete_storage_file(
     Path((bucket, filename)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
+    let bucket = bucket.trim().to_ascii_lowercase();
     if !is_safe_segment(&bucket) || !is_safe_segment(&filename) {
         return Err(invalid_path());
     }
@@ -574,7 +588,16 @@ pub async fn delete_storage_file(
     } else {
         let file_path = state.storage_dir.join(&bucket).join(&filename);
         if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
-            tokio::fs::remove_file(&file_path)
+            let storage_root = tokio::fs::canonicalize(&state.storage_dir)
+                .await
+                .map_err(|e| internal("Storage directory unavailable", e))?;
+            let canonical = tokio::fs::canonicalize(&file_path)
+                .await
+                .map_err(|_| err(StatusCode::NOT_FOUND, "File not found."))?;
+            if !canonical.starts_with(&storage_root) || !canonical.is_file() {
+                return Err(err(StatusCode::FORBIDDEN, "Invalid storage file path."));
+            }
+            tokio::fs::remove_file(&canonical)
                 .await
                 .map_err(|e| internal("Failed to delete storage file", e))?;
         }
@@ -693,8 +716,17 @@ pub async fn delete_bucket(
     if !tokio::fs::try_exists(&bucket_dir).await.unwrap_or(false) {
         return Err(err(StatusCode::NOT_FOUND, format!("Bucket '{}' does not exist.", bucket)));
     }
+    let storage_root = tokio::fs::canonicalize(&state.storage_dir)
+        .await
+        .map_err(|e| internal("Storage directory unavailable", e))?;
+    let canonical = tokio::fs::canonicalize(&bucket_dir)
+        .await
+        .map_err(|_| err(StatusCode::NOT_FOUND, format!("Bucket '{}' does not exist.", bucket)))?;
+    if !canonical.starts_with(&storage_root) || canonical == storage_root || !canonical.is_dir() {
+        return Err(err(StatusCode::FORBIDDEN, "Invalid storage bucket path."));
+    }
 
-    tokio::fs::remove_dir_all(&bucket_dir)
+    tokio::fs::remove_dir_all(&canonical)
         .await
         .map_err(|e| internal("Failed to delete storage bucket directory", e))?;
 
@@ -712,12 +744,12 @@ pub async fn list_storage(
 ) -> Result<impl IntoResponse, ApiError> {
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
     if let Some(ref b) = query.bucket {
-        let trimmed = b.trim();
+        let trimmed = b.trim().to_ascii_lowercase();
         if !trimmed.is_empty() && trimmed != "__all__" {
-            if !is_safe_segment(trimmed) {
+            if !is_safe_segment(&trimmed) {
                 return Err(invalid_path());
             }
-            check_storage_rule(&state, trimmed, "list", auth.as_ref()).await?;
+            check_storage_rule(&state, &trimmed, "list", auth.as_ref()).await?;
         } else {
             let Some(ref claims) = auth else {
                 return Err(err(StatusCode::UNAUTHORIZED, "Authentication required."));

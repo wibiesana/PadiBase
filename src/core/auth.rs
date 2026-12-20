@@ -74,6 +74,54 @@ static ARGON2_LIMITER: LazyLock<Argon2Limiter> = LazyLock::new(|| {
     }
 });
 
+static ARGON2_SEMAPHORE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
+    let max = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 16);
+    tokio::sync::Semaphore::new(max)
+});
+
+/// Async Argon2 password hashing using `tokio::sync::Semaphore` + `spawn_blocking`
+/// so queued requests never block Tokio worker threads.
+pub async fn hash_password_async(password: String) -> Result<String> {
+    if password.len() > MAX_PASSWORD_LEN {
+        return Err(anyhow!("Password is too long (max {} bytes).", MAX_PASSWORD_LEN));
+    }
+    let _permit = ARGON2_SEMAPHORE
+        .acquire()
+        .await
+        .map_err(|_| anyhow!("Argon2 limiter closed"))?;
+    tokio::task::spawn_blocking(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|h| h.to_string())
+            .map_err(|e| anyhow!("Failed to hash password: {}", e))
+    })
+    .await
+    .map_err(|e| anyhow!("Password hashing task failed: {}", e))?
+}
+
+/// Async Argon2 password verification using `tokio::sync::Semaphore` + `spawn_blocking`.
+pub async fn verify_password_async(password: String, password_hash: String) -> bool {
+    let trimmed = password_hash.trim().to_string();
+    if trimmed.is_empty() || password.len() > MAX_PASSWORD_LEN {
+        return false;
+    }
+    let Ok(_permit) = ARGON2_SEMAPHORE.acquire().await else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || match PasswordHash::new(&trimmed) {
+        Ok(parsed_hash) => Argon2::default()
+            .verify_password(password.as_bytes(), &parsed_hash)
+            .is_ok(),
+        Err(_) => false,
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Run CPU-heavy work (Argon2) without starving the async executor, bounded by `ARGON2_LIMITER`.
 fn run_blocking<T>(f: impl FnOnce() -> T) -> T {
     let work = || {
@@ -387,6 +435,9 @@ pub async fn check_claims_session(
     claims: &Claims,
 ) -> Result<(), (StatusCode, Json<Value>)> {
     let Some(tk) = claims.tk.clone() else {
+        if is_session_role(claims) {
+            return Err(unauthorized("Session expired or revoked. Please sign in again."));
+        }
         return Ok(());
     };
 
@@ -460,7 +511,7 @@ pub async fn require_admin(
             Json(json!({ "code": 403, "message": "Only administrators can perform this action." })),
         ));
     }
-    check_session(state, headers).await?;
+    check_claims_session(state, &claims).await?;
     Ok(claims)
 }
 
@@ -562,11 +613,6 @@ pub fn check_record_ownership(rule: &str, user_id: &str, existing_record: Option
 pub fn check_role_rule(rule: &str, user_role: &str) -> bool {
     let lower_rule = rule.to_lowercase();
     let lower_user_role = user_role.trim().to_lowercase();
-
-    // Admin / superadmin always passes any authorized role check
-    if lower_user_role == "admin" || lower_user_role == "superadmin" {
-        return true;
-    }
 
     // Direct token matching in rule
     if lower_rule.contains(&format!("'{}'", lower_user_role))
@@ -1016,11 +1062,52 @@ pub fn build_row_level_security_filter(
     if let Some(cf) = client_filter {
         let trimmed_cf = cf.trim();
         if !trimmed_cf.is_empty() {
+            if !has_balanced_parens(trimmed_cf) {
+                return Some("1 = 0".to_string());
+            }
             return Some(format!("({}) && ({})", sql_filter, trimmed_cf));
         }
     }
 
     Some(sql_filter)
+}
+
+fn has_balanced_parens(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    let mut depth: i32 = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' {
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == quote {
+                    if i + 1 < bytes.len() && bytes[i + 1] == quote {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+            if depth > 16 {
+                return false;
+            }
+        } else if b == b')' {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+        }
+        i += 1;
+    }
+    depth == 0
 }
 
 pub fn check_permission(

@@ -46,17 +46,18 @@ pub fn resolve_client_ip(req: &Request) -> Option<IpAddr> {
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
-    let trusted = Env::trust_proxy() || peer_ip.map(|ip| ip.is_loopback()).unwrap_or(false);
+    let trusted = Env::trust_proxy();
 
     if trusted {
         let headers = req.headers();
         if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
             let hops = Env::get_int("TRUST_PROXY_HOPS", 1).clamp(1, 10) as usize;
-            let parts: Vec<&str> = xff.split(',').collect();
-            if parts.len() >= hops {
-                if let Ok(ip) = parts[parts.len() - hops].trim().parse::<IpAddr>() {
-                    return Some(ip);
-                }
+            if let Some(ip) = xff
+                .rsplit(',')
+                .nth(hops - 1)
+                .and_then(|s| s.trim().parse::<IpAddr>().ok())
+            {
+                return Some(ip);
             }
         }
         if let Some(xri) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
@@ -488,7 +489,7 @@ pub async fn padi_response_middleware(
     }
 
     let format = Env::response_format();
-    if format == ResponseFormat::Raw && !debug_enabled {
+    if format == ResponseFormat::Raw {
         apply_security_headers(res.headers_mut(), rate_info);
         return res;
     }

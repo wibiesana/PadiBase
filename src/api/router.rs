@@ -33,19 +33,32 @@ fn is_admin_ui_route(path: &str) -> bool {
 }
 
 fn is_admin_api_route(path: &str) -> bool {
-    path.starts_with("/api/admins")
+    if path.starts_with("/api/admins")
         || path.starts_with("/api/settings")
-        || path.starts_with("/api/collections")
         || path.starts_with("/api/tables")
         || path.starts_with("/api/functions")
         || path.starts_with("/api/backups")
         || path.starts_with("/api/cron")
+        || path.starts_with("/api/auth/verify-user/")
+        || path.starts_with("/api/auth/send-verification/")
         || path == "/api/sql"
         || path.starts_with("/api/sql/")
         || path.starts_with("/api/api-collection")
         || path.starts_with("/api/export/api-collection")
         || path.ends_with("/api-collection")
         || path.ends_with("/export-api-collection")
+    {
+        return true;
+    }
+    if path == "/api/collections" || path.starts_with("/api/collections/") {
+        let rest = path.strip_prefix("/api/collections").unwrap_or("");
+        let segs: Vec<&str> = rest.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
+        if segs.len() <= 1 {
+            return true;
+        }
+        return matches!(segs.get(1).copied(), Some("schema") | Some("sync") | Some("fields") | Some("truncate"));
+    }
+    false
 }
 
 fn parse_client_ip(req: &Request) -> Option<IpAddr> {
@@ -678,7 +691,7 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/backups/upload",
             post(backups::upload_backup)
-                .layer(DefaultBodyLimit::max(backups::max_upload_bytes())),
+                .layer(DefaultBodyLimit::max(backups::max_upload_bytes() + 2 * 1024 * 1024)),
         )
         .route(
             "/api/backups/{filename}",
@@ -728,11 +741,11 @@ pub fn create_router(state: AppState) -> Router {
             get(serve_padi_public),
         )
         .fallback(serve_padi_public)
-        .layer(middleware::from_fn(admin_access_guard))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             padi_response_middleware,
         ))
+        .layer(middleware::from_fn(admin_access_guard))
         .layer(DefaultBodyLimit::max(files::max_file_bytes() + 2 * 1024 * 1024))
         .layer(
             CompressionLayer::new().compress_when(

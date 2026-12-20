@@ -95,6 +95,11 @@ fn apply_schema_defaults(col: &Collection, payload: &mut Map<String, Value>) {
     }
 }
 
+fn remove_key_ci(map: &mut Map<String, Value>, target: &str) -> Option<Value> {
+    let key = map.keys().find(|k| k.eq_ignore_ascii_case(target)).cloned()?;
+    map.remove(&key)
+}
+
 pub async fn create_record(
     pool: &DbPool,
     col: &Collection,
@@ -118,6 +123,12 @@ pub async fn create_record(
                 || v.as_i64() == Some(0))
         })
         .cloned();
+
+    if let Some(Value::String(ref cid)) = custom_id {
+        if !crate::api::files::is_safe_segment(cid) {
+            return Err(anyhow!("Invalid record id."));
+        }
+    }
 
     let generated_str_id = if !meta.pk_is_auto_increment && custom_id.is_none() {
         Some(generate_id())
@@ -146,7 +157,7 @@ pub async fn create_record(
     }
 
     if col.collection_type == CollectionType::Auth {
-        if let Some(pass_val) = payload.remove("password") {
+        if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
             if let Some(pass_str) = pass_val.as_str() {
                 let hash = crate::core::auth::hash_password(pass_str)?;
                 if meta.has_column("passwordHash") {
@@ -323,13 +334,15 @@ pub async fn update_record(
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
     let now = Utc::now().to_rfc3339();
 
-    payload.remove(&meta.pk_column);
-    payload.remove("id");
-    payload.remove("created");
-    payload.remove("created_at");
-    payload.remove("created_by");
-    payload.remove("collectionId");
-    payload.remove("collectionName");
+    payload.retain(|k, _| {
+        !(k.eq_ignore_ascii_case(&meta.pk_column)
+            || k.eq_ignore_ascii_case("id")
+            || k.eq_ignore_ascii_case("created")
+            || k.eq_ignore_ascii_case("created_at")
+            || k.eq_ignore_ascii_case("created_by")
+            || k.eq_ignore_ascii_case("collectionId")
+            || k.eq_ignore_ascii_case("collectionName"))
+    });
 
     if meta.has_updated {
         payload.insert("updated".to_string(), Value::String(now.clone()));
@@ -339,7 +352,7 @@ pub async fn update_record(
     }
 
     if col.collection_type == CollectionType::Auth {
-        if let Some(pass_val) = payload.remove("password") {
+        if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
             if let Some(pass_str) = pass_val.as_str() {
                 if !pass_str.trim().is_empty() {
                     let hash = crate::core::auth::hash_password(pass_str)?;
@@ -447,7 +460,21 @@ pub async fn create_record_tx(
     let custom_id = payload
         .get(&meta.pk_column)
         .or_else(|| payload.get("id"))
+        .filter(|v| {
+            if !meta.pk_is_auto_increment {
+                return !v.is_null();
+            }
+            !(v.is_null()
+                || v.as_str().map(|s| s.trim().is_empty()).unwrap_or(false)
+                || v.as_i64() == Some(0))
+        })
         .cloned();
+
+    if let Some(Value::String(ref cid)) = custom_id {
+        if !crate::api::files::is_safe_segment(cid) {
+            return Err(anyhow!("Invalid record id."));
+        }
+    }
 
     let generated_str_id = if !meta.pk_is_auto_increment && custom_id.is_none() {
         Some(generate_id())
@@ -476,7 +503,7 @@ pub async fn create_record_tx(
     }
 
     if col.collection_type == CollectionType::Auth {
-        if let Some(pass_val) = payload.remove("password") {
+        if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
             if let Some(pass_str) = pass_val.as_str() {
                 let hash = crate::core::auth::hash_password(pass_str)?;
                 if meta.has_column("passwordHash") {
@@ -600,13 +627,15 @@ pub async fn update_record_tx(
     let meta = super::db::get_table_metadata(pool, &col.name).await?;
     let now = Utc::now().to_rfc3339();
 
-    payload.remove(&meta.pk_column);
-    payload.remove("id");
-    payload.remove("created");
-    payload.remove("created_at");
-    payload.remove("created_by");
-    payload.remove("collectionId");
-    payload.remove("collectionName");
+    payload.retain(|k, _| {
+        !(k.eq_ignore_ascii_case(&meta.pk_column)
+            || k.eq_ignore_ascii_case("id")
+            || k.eq_ignore_ascii_case("created")
+            || k.eq_ignore_ascii_case("created_at")
+            || k.eq_ignore_ascii_case("created_by")
+            || k.eq_ignore_ascii_case("collectionId")
+            || k.eq_ignore_ascii_case("collectionName"))
+    });
 
     if meta.has_updated {
         payload.insert("updated".to_string(), Value::String(now.clone()));
@@ -616,7 +645,7 @@ pub async fn update_record_tx(
     }
 
     if col.collection_type == CollectionType::Auth {
-        if let Some(pass_val) = payload.remove("password") {
+        if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
             if let Some(pass_str) = pass_val.as_str() {
                 if !pass_str.trim().is_empty() {
                     let hash = crate::core::auth::hash_password(pass_str)?;
@@ -728,6 +757,7 @@ fn tokenize_filter(f: &str) -> Option<String> {
     let mut i = 0;
     let mut out: Vec<String> = Vec::new();
 
+    let mut paren_depth: i32 = 0;
     while i < n {
         let c = chars[i];
         if c.is_whitespace() {
@@ -738,8 +768,24 @@ fn tokenize_filter(f: &str) -> Option<String> {
             return None;
         }
         match c {
-            '(' | ')' | ',' => {
-                out.push(c.to_string());
+            '(' => {
+                paren_depth += 1;
+                if paren_depth > 16 {
+                    return None;
+                }
+                out.push("(".to_string());
+                i += 1;
+            }
+            ')' => {
+                if paren_depth == 0 {
+                    return None;
+                }
+                paren_depth -= 1;
+                out.push(")".to_string());
+                i += 1;
+            }
+            ',' => {
+                out.push(",".to_string());
                 i += 1;
             }
             '\'' | '"' => {
@@ -886,7 +932,7 @@ fn tokenize_filter(f: &str) -> Option<String> {
         }
     }
 
-    if out.is_empty() {
+    if out.is_empty() || paren_depth != 0 {
         None
     } else {
         Some(out.join(" "))
@@ -978,17 +1024,29 @@ fn build_filter_and_sort_sql(
                     (item, false)
                 };
 
-                let target_col = if meta.has_column(raw_col) {
-                    Some(raw_col.to_string())
-                } else if raw_col.eq_ignore_ascii_case("created") && meta.has_created_at {
-                    Some("created_at".to_string())
-                } else if raw_col.eq_ignore_ascii_case("updated") && meta.has_updated_at {
-                    Some("updated_at".to_string())
-                } else if raw_col.eq_ignore_ascii_case("id") && meta.pk_column != "id" {
-                    Some(meta.pk_column.clone())
-                } else {
-                    None
-                };
+                if HIDDEN_FILTER_COLUMNS
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(raw_col))
+                {
+                    continue;
+                }
+
+                let target_col = meta
+                    .columns
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(raw_col))
+                    .map(|c| c.name.clone())
+                    .or_else(|| {
+                        if raw_col.eq_ignore_ascii_case("created") && meta.has_created_at {
+                            Some("created_at".to_string())
+                        } else if raw_col.eq_ignore_ascii_case("updated") && meta.has_updated_at {
+                            Some("updated_at".to_string())
+                        } else if raw_col.eq_ignore_ascii_case("id") && meta.pk_column != "id" {
+                            Some(meta.pk_column.clone())
+                        } else {
+                            None
+                        }
+                    });
 
                 if let Some(c) = target_col {
                     if is_desc {

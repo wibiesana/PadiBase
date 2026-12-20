@@ -34,8 +34,12 @@ const PRIVILEGED_AUTH_FIELDS: &[&str] = &[
     "role",
     "status",
     "verified",
+    "email_verified_at",
     "tokenKey",
     "passwordHash",
+    "password_hash",
+    "token_key",
+    "reset_token",
     "remember_token",
     "last_login_at",
 ];
@@ -69,8 +73,9 @@ fn strip_privileged_fields(col: &Collection, auth: Option<&Claims>, payload: &mu
     }
     if col.blameable || col.collection_type == CollectionType::Auth {
         // Blame columns are set by the server from the authenticated identity.
-        payload.remove("created_by");
-        payload.remove("updated_by");
+        payload.retain(|k, _| {
+            !k.eq_ignore_ascii_case("created_by") && !k.eq_ignore_ascii_case("updated_by")
+        });
     }
 }
 
@@ -206,7 +211,23 @@ pub fn parse_with_param(
                 list.push(t);
             }
             if !list.is_empty() {
-                return Some(list);
+                let mut seen = std::collections::HashSet::new();
+                let mut deduped = Vec::new();
+                for item in list {
+                    let base = item
+                        .split('(')
+                        .next()
+                        .unwrap_or(&item)
+                        .trim()
+                        .to_ascii_lowercase();
+                    if seen.insert(base) {
+                        deduped.push(item);
+                        if deduped.len() >= 16 {
+                            break;
+                        }
+                    }
+                }
+                return Some(deduped);
             }
         }
     }
@@ -264,24 +285,47 @@ pub fn resolve_resource_relations(
     admin_resource_relations: Option<&[String]>,
     client_with: Option<Vec<String>>,
 ) -> Option<Vec<String>> {
-    if client_with.is_some() {
-        return client_with;
-    }
-
-    if let Some(rels) = admin_resource_relations {
-        let clean: Vec<String> = rels
-            .iter()
+    let clean_admin = admin_resource_relations.map(|rels| {
+        rels.iter()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .collect();
-        if !clean.is_empty() {
-            return Some(clean);
-        } else {
-            return Some(vec!["none".to_string()]);
-        }
-    }
+            .collect::<Vec<String>>()
+    });
 
-    None
+    match (clean_admin, client_with) {
+        (Some(admin_r), Some(client_r)) => {
+            if admin_r.iter().any(|r| r == "*") {
+                return Some(client_r);
+            }
+            if admin_r.is_empty() || admin_r.iter().any(|r| r.eq_ignore_ascii_case("none")) {
+                return Some(vec!["none".to_string()]);
+            }
+            let intersected: Vec<String> = client_r
+                .into_iter()
+                .filter(|cr| {
+                    let base = cr.split('(').next().unwrap_or(cr).trim();
+                    admin_r.iter().any(|ar| {
+                        let abase = ar.split('(').next().unwrap_or(ar).trim();
+                        abase.eq_ignore_ascii_case(base)
+                    })
+                })
+                .collect();
+            if intersected.is_empty() {
+                Some(vec!["none".to_string()])
+            } else {
+                Some(intersected)
+            }
+        }
+        (Some(admin_r), None) => {
+            if !admin_r.is_empty() {
+                Some(admin_r)
+            } else {
+                Some(vec!["none".to_string()])
+            }
+        }
+        (None, Some(client_r)) => Some(client_r),
+        (None, None) => None,
+    }
 }
 
 pub fn validate_role_against_list(
@@ -431,7 +475,7 @@ pub async fn list(
     Path(collection_name): Path<String>,
     Query(params): Query<ListParams>,
     headers: axum::http::HeaderMap,
-) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+) -> Result<Response, (StatusCode, Json<Value>)> {
     let col = get_collection_by_name_or_id(&state.db, &collection_name)
         .await
         .map_err(|e| {
@@ -484,7 +528,7 @@ pub async fn list(
     if let Some(ref key) = cache_key {
         if let Some(cached) = crate::core::cache::Cache::get(key).await {
             if let Ok(val) = serde_json::from_str::<Value>(&cached) {
-                return Ok(Json(val));
+                return Ok(Json(val).into_response());
             }
         }
     }
@@ -537,7 +581,7 @@ pub async fn list(
         if let Some(ref key) = cache_key {
             let _ = crate::core::cache::Cache::set(key, &payload.to_string(), search_ttl).await;
         }
-        return Ok(Json(payload));
+        return Ok(Json(payload).into_response());
     }
 
     let skip_total = params.skip_total.or(params.skip_total_snake).unwrap_or(false);
@@ -566,12 +610,13 @@ pub async fn list(
         }
     }
 
-    let payload = serde_json::to_value(&res).unwrap_or_default();
     if let Some(ref key) = cache_key {
+        let payload = serde_json::to_value(&res).unwrap_or_default();
         let _ = crate::core::cache::Cache::set(key, &payload.to_string(), search_ttl).await;
+        return Ok(Json(payload).into_response());
     }
 
-    Ok(Json(payload))
+    Ok(Json(res).into_response())
 }
 
 fn build_search_cache_key(
@@ -586,10 +631,19 @@ fn build_search_cache_key(
     use sha2::{Digest, Sha256};
 
     let auth_key = auth
-        .map(|a| format!("{}:{}", a.sub, a.role))
+        .map(|a| {
+            format!(
+                "{}:{}:{}:{}",
+                a.sub,
+                a.role,
+                if a.is_admin() { "1" } else { "0" },
+                a.collection_id.as_deref().unwrap_or("_admins")
+            )
+        })
         .unwrap_or_else(|| "anon".to_string());
     let raw = serde_json::json!({
         "auth": auth_key,
+        "all": params.all,
         "page": params.page,
         "per_page": params.per_page,
         "perPage": params.per_page_snake,
@@ -605,7 +659,7 @@ fn build_search_cache_key(
     format!("search:{}:{}", table, &digest[..24])
 }
 
-async fn invalidate_table_search_cache(table: &str) {
+pub(crate) async fn invalidate_table_search_cache(table: &str) {
     if crate::core::cache::Cache::record_search_ttl_secs() > 0 {
         let _ = crate::core::cache::Cache::del_prefix(&format!("search:{}:", table)).await;
     }
@@ -765,17 +819,16 @@ pub async fn first(
     check_permission(RecordAction::View, &col, auth.as_ref(), None)?;
 
     let (sort_clause, client_filter) = resolve_all_sort_and_filter(&params);
-    let all_or_list_rule = col.all_rule.as_deref().or(col.list_rule.as_deref());
     let filter_clause = build_row_level_security_filter(
-        all_or_list_rule,
+        col.view_rule.as_deref(),
         auth.as_ref(),
         client_filter.as_deref(),
     );
     let client_with = parse_with_param(params.with.as_deref(), params.expand.as_deref(), params.auto_load);
-    let with_vec = resolve_resource_relations(col.effective_resource_relations(Some("all")), client_with);
+    let with_vec = resolve_resource_relations(col.effective_resource_relations(Some("view")), client_with);
     let with_refs: Option<Vec<&str>> = with_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
     let client_fields = parse_fields_param(params.fields.as_deref(), params.select.as_deref());
-    let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("all")), client_fields.as_deref());
+    let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("view")), client_fields.as_deref());
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
     let mut records = get_all_records_with_limit_auth(
@@ -797,6 +850,7 @@ pub async fn first(
     })?;
 
     if let Some(mut record) = records.pop() {
+        check_permission(RecordAction::View, &col, auth.as_ref(), Some(&record.data))?;
         if let Some(ref f_refs) = fields_refs {
             project_record_fields(&mut record, Some(f_refs));
         }
@@ -1139,6 +1193,12 @@ pub async fn create(
     if !pending_files.is_empty() {
         crate::api::files::enforce_storage_quota(&state).await?;
         let rec_id = record.id.clone();
+        if !crate::api::files::is_safe_segment(&rec_id) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Invalid record id for file upload." })),
+            ));
+        }
         let rec_dir = state.storage_dir.join(&col.name).join(&rec_id);
         tokio::fs::create_dir_all(&rec_dir).await.map_err(|e| {
             (
@@ -1345,6 +1405,9 @@ pub async fn delete(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
 
     let existing = get_record(&state.db, &col, &id)
         .await
@@ -1441,7 +1504,7 @@ pub async fn export_records(
         &col,
         Some("+created"),
         filter_clause.as_deref(),
-        None,
+        Some(&["none"]),
         Some(MAX_EXPORT_ROWS),
         None,
         auth.as_ref(),
@@ -1454,7 +1517,15 @@ pub async fn export_records(
             )
         })?;
 
-    let json_bytes = serde_json::to_vec_pretty(&items).map_err(|e| {
+    let mut items = items;
+    if let Some(fields_vec) = resolve_resource_fields(col.effective_resource_fields(Some("all")), None) {
+        let f_refs: Vec<&str> = fields_vec.iter().map(String::as_str).collect();
+        for rec in &mut items {
+            project_record_fields(rec, Some(&f_refs));
+        }
+    }
+
+    let json_bytes = serde_json::to_vec(&items).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "code": 500, "message": e.to_string() })),
@@ -1469,6 +1540,14 @@ pub async fn export_records(
         .header(
             header::CONTENT_DISPOSITION,
             HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
+        )
+        .header(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        )
+        .header(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
         )
         .body(Body::from(json_bytes))
         .map_err(|e| {
@@ -1503,6 +1582,9 @@ pub async fn import_records(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::Create, &col, auth.as_ref(), None)?;
 
     if items.len() > MAX_BATCH_ITEMS {
@@ -1578,6 +1660,9 @@ pub async fn delete_batch(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     let raw_ids = match payload {
         BatchIdsPayload::Object { ids } => ids,
         BatchIdsPayload::Array(ids) => ids,
@@ -1690,6 +1775,9 @@ pub async fn create_batch(
         })?;
 
     let auth = authenticate_headers(&headers)?;
+    if auth.is_some() {
+        check_session(&state, &headers).await?;
+    }
     check_permission(RecordAction::Create, &col, auth.as_ref(), None)?;
 
     let items = match payload {
@@ -1714,6 +1802,13 @@ pub async fn create_batch(
     let valid_roles = crate::core::db::get_available_roles(&state.db).await;
     let mut created_records = Vec::with_capacity(items.len());
 
+    let mut tx = state.db.begin().await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": format!("Failed to start batch transaction: {}", e) })),
+        )
+    })?;
+
     for mut item in items {
         strip_privileged_fields(&col, auth.as_ref(), &mut item);
         validate_role_against_list(&valid_roles, auth.as_ref(), &item)?;
@@ -1727,20 +1822,32 @@ pub async fn create_batch(
                 }
             }
         }
-        let rec = create_record(&state.db, &col, item).await.map_err(|e| {
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "code": 400, "message": format!("Failed to create record in batch: {}", e) })),
-            )
-        })?;
-        if col.realtime {
+        let rec = crate::core::record::create_record_tx(&mut tx, &state.db, &col, item)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "code": 400, "message": format!("Failed to create record in batch: {}", e) })),
+                )
+            })?;
+        created_records.push(rec);
+    }
+
+    tx.commit().await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": format!("Failed to commit batch transaction: {}", e) })),
+        )
+    })?;
+
+    if col.realtime {
+        for rec in &created_records {
             state.realtime.broadcast(RealtimeMessage::new(
                 "create",
                 &col.name,
-                serde_json::to_value(&rec).unwrap_or_default(),
+                serde_json::to_value(rec).unwrap_or_default(),
             ));
         }
-        created_records.push(rec);
     }
 
     invalidate_table_search_cache(&col.name).await;

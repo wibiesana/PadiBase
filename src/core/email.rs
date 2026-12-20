@@ -259,6 +259,11 @@ pub async fn send_email_with_config(
 
     let transport = builder.build();
 
+    let _permit = EMAIL_SEMAPHORE
+        .acquire()
+        .await
+        .map_err(|_| anyhow!("Email semaphore closed"))?;
+
     transport
         .send(email)
         .await
@@ -290,9 +295,6 @@ pub fn spawn_send_email(
     html_body: String,
 ) {
     tokio::spawn(async move {
-        let Ok(_permit) = EMAIL_SEMAPHORE.acquire().await else {
-            return;
-        };
         if let Err(e) = send_email(&pool, &to, &subject, &html_body).await {
             error!("Failed to send background email to {}: {}", to, e);
         }
@@ -430,7 +432,7 @@ pub fn render_html_layout(title: &str, body_content: &str, app_name: &str, app_u
   <div class="wrapper">
     <div class="card">
       <div class="header">
-        <a href="{app_url}" class="header-logo">
+        <a href="{app_url_href}" class="header-logo">
           <span>{app_name}</span>
           <span class="header-badge">Notification</span>
         </a>
@@ -439,7 +441,7 @@ pub fn render_html_layout(title: &str, body_content: &str, app_name: &str, app_u
         {body_content}
       </div>
       <div class="footer">
-        <p>Sent by <strong>{app_name}</strong> &bull; <a href="{app_url}">{app_url}</a></p>
+        <p>Sent by <strong>{app_name}</strong> &bull; <a href="{app_url_href}">{app_url}</a></p>
         <p style="margin-top: 6px; font-size: 11px;">&copy; {year} {app_name}. All rights reserved.</p>
       </div>
     </div>
@@ -449,6 +451,14 @@ pub fn render_html_layout(title: &str, body_content: &str, app_name: &str, app_u
         title = escape_html(title),
         app_name = escape_html(app_name),
         app_url = escape_html(app_url),
+        app_url_href = {
+            let trimmed = app_url.trim();
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                escape_html(trimmed)
+            } else {
+                "#".to_string()
+            }
+        },
         body_content = body_content,
         year = year
     )
@@ -588,7 +598,7 @@ pub fn render_verification_email(
         (def.subject, def.body)
     };
 
-    let pairs = [
+    let pairs_subj = [
         ("{email}", email),
         ("{token}", verify_token),
         ("{verifyUrl}", verify_url),
@@ -596,9 +606,22 @@ pub fn render_verification_email(
         ("{appUrl}", app_url),
         ("{date}", &now),
     ];
+    let esc_email = escape_html(email);
+    let esc_token = escape_html(verify_token);
+    let esc_verify_url = escape_html(verify_url);
+    let esc_app_name = escape_html(app_name);
+    let esc_app_url = escape_html(app_url);
+    let pairs_html = [
+        ("{email}", esc_email.as_str()),
+        ("{token}", esc_token.as_str()),
+        ("{verifyUrl}", esc_verify_url.as_str()),
+        ("{appName}", esc_app_name.as_str()),
+        ("{appUrl}", esc_app_url.as_str()),
+        ("{date}", &now),
+    ];
 
-    let subject = replace_placeholders(&raw_subj, &pairs);
-    let body = replace_placeholders(&raw_body, &pairs);
+    let subject = replace_placeholders(&raw_subj, &pairs_subj);
+    let body = replace_placeholders(&raw_body, &pairs_html);
 
     let html = if body.contains("<!DOCTYPE") || body.contains("<html") {
         body
@@ -741,15 +764,24 @@ pub fn render_password_changed_email(
         (def.subject, def.body)
     };
 
-    let pairs = [
+    let pairs_subj = [
         ("{email}", email),
         ("{appName}", app_name),
         ("{appUrl}", app_url),
         ("{date}", &now),
     ];
+    let esc_email = escape_html(email);
+    let esc_app_name = escape_html(app_name);
+    let esc_app_url = escape_html(app_url);
+    let pairs_html = [
+        ("{email}", esc_email.as_str()),
+        ("{appName}", esc_app_name.as_str()),
+        ("{appUrl}", esc_app_url.as_str()),
+        ("{date}", &now),
+    ];
 
-    let subject = replace_placeholders(&raw_subj, &pairs);
-    let body = replace_placeholders(&raw_body, &pairs);
+    let subject = replace_placeholders(&raw_subj, &pairs_subj);
+    let body = replace_placeholders(&raw_body, &pairs_html);
 
     let html = if body.contains("<!DOCTYPE") || body.contains("<html") {
         body
@@ -781,15 +813,24 @@ pub fn render_admin_created_email(
         (def.subject, def.body)
     };
 
-    let pairs = [
+    let pairs_subj = [
         ("{email}", email),
         ("{appName}", app_name),
         ("{appUrl}", app_url),
         ("{date}", &now),
     ];
+    let esc_email = escape_html(email);
+    let esc_app_name = escape_html(app_name);
+    let esc_app_url = escape_html(app_url);
+    let pairs_html = [
+        ("{email}", esc_email.as_str()),
+        ("{appName}", esc_app_name.as_str()),
+        ("{appUrl}", esc_app_url.as_str()),
+        ("{date}", &now),
+    ];
 
-    let subject = replace_placeholders(&raw_subj, &pairs);
-    let body = replace_placeholders(&raw_body, &pairs);
+    let subject = replace_placeholders(&raw_subj, &pairs_subj);
+    let body = replace_placeholders(&raw_body, &pairs_html);
 
     let html = if body.contains("<!DOCTYPE") || body.contains("<html") {
         body

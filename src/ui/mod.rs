@@ -34,7 +34,9 @@ fn build_embedded_response(
     }
 
     let mime = mime_guess::from_path(resolved).first_or_octet_stream();
-    let cache_control = if resolved == "index.html"
+    let cache_control = if resolved.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else if resolved == "index.html"
         || resolved.ends_with(".js")
         || resolved.ends_with(".css")
     {
@@ -78,30 +80,33 @@ pub async fn serve_admin_ui(
     }
 
     // 1. In local development, prioritize live files from disk so UI updates are instant
+    let is_dev = crate::core::env::Env::is_development();
     let base_dir = std::path::Path::new("src/ui/static");
-    if let Ok(canon_base) = tokio::fs::canonicalize(base_dir).await {
-        let candidate = canon_base.join(target);
-        if let Ok(canon_file) = tokio::fs::canonicalize(&candidate).await {
-            let is_file = tokio::fs::metadata(&canon_file)
-                .await
-                .map(|m| m.is_file())
-                .unwrap_or(false);
-            if canon_file.starts_with(&canon_base) && is_file {
-                if let Ok(bytes) = tokio::fs::read(&canon_file).await {
-                    let mime = mime_guess::from_path(target).first_or_octet_stream();
-                    let builder = Response::builder()
-                        .header(
-                            header::CONTENT_TYPE,
-                            HeaderValue::from_str(mime.as_ref())
-                                .unwrap_or(HeaderValue::from_static("text/html")),
-                        )
-                        .header(
-                            header::CACHE_CONTROL,
-                            HeaderValue::from_static("no-cache, no-store, must-revalidate"),
-                        );
-                    return builder
-                        .body(Body::from(bytes))
-                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    if is_dev {
+        if let Ok(canon_base) = tokio::fs::canonicalize(base_dir).await {
+            let candidate = canon_base.join(target);
+            if let Ok(canon_file) = tokio::fs::canonicalize(&candidate).await {
+                let is_file = tokio::fs::metadata(&canon_file)
+                    .await
+                    .map(|m| m.is_file())
+                    .unwrap_or(false);
+                if canon_file.starts_with(&canon_base) && is_file {
+                    if let Ok(bytes) = tokio::fs::read(&canon_file).await {
+                        let mime = mime_guess::from_path(target).first_or_octet_stream();
+                        let builder = Response::builder()
+                            .header(
+                                header::CONTENT_TYPE,
+                                HeaderValue::from_str(mime.as_ref())
+                                    .unwrap_or(HeaderValue::from_static("text/html")),
+                            )
+                            .header(
+                                header::CACHE_CONTROL,
+                                HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+                            );
+                        return builder
+                            .body(Body::from(bytes))
+                            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                    }
                 }
             }
         }
@@ -122,21 +127,23 @@ pub async fn serve_admin_ui(
     }
 
     // 4. SPA Fallback: for routes like /tables, /tables/:name, /monitor, /storage, /settings, serve index.html
-    // Prioritize live disk file if present
-    let disk_index = base_dir.join("index.html");
-    if let Ok(bytes) = tokio::fs::read(&disk_index).await {
-        let builder = Response::builder()
-            .header(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            )
-            .header(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache, no-store, must-revalidate"),
-            );
-        return builder
-            .body(Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    // Prioritize live disk file only in local development
+    if is_dev {
+        let disk_index = base_dir.join("index.html");
+        if let Ok(bytes) = tokio::fs::read(&disk_index).await {
+            let builder = Response::builder()
+                .header(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/html; charset=utf-8"),
+                )
+                .header(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+                );
+            return builder
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
     }
 
     // Fallback to embedded index.html

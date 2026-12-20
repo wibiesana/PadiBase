@@ -84,12 +84,18 @@ fn add_dir_to_zip<W: std::io::Write + std::io::Seek>(
     };
 
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if ft.is_dir() {
             let (sub_count, sub_bytes) = add_dir_to_zip(zip, base_dir, &path, options)?;
             files_count += sub_count;
             total_bytes += sub_bytes;
-        } else if path.is_file() {
+        } else if ft.is_file() {
             if let Ok(rel_path) = path.strip_prefix(base_dir) {
                 let rel_str = rel_path.to_string_lossy().replace('\\', "/");
                 let zip_entry_name = format!("storage/{}", rel_str);
@@ -174,6 +180,9 @@ pub async fn list_backups(
         if path.is_file() {
             if let Ok(metadata) = entry.metadata().await {
                 let file_name = entry.file_name().to_string_lossy().to_string();
+                if file_name.starts_with('.') || file_name.starts_with("temp_snapshot_") {
+                    continue;
+                }
                 let modified = metadata
                     .modified()
                     .ok()
@@ -616,7 +625,10 @@ pub async fn upload_backup(
             tokio::task::spawn_blocking(move || {
                 std::fs::File::open(&check_path)
                     .ok()
-                    .and_then(|f| serde_json::from_reader::<_, serde_json::Value>(std::io::BufReader::new(f)).ok())
+                    .and_then(|f| {
+                        serde_json::from_reader::<_, serde::de::IgnoredAny>(std::io::BufReader::new(f))
+                            .ok()
+                    })
                     .is_some()
             })
             .await
@@ -710,6 +722,14 @@ pub async fn download_backup(
         .header(
             header::CONTENT_DISPOSITION,
             HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
+        )
+        .header(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        )
+        .header(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
         )
         .body(body)
         .map_err(|e| {

@@ -94,9 +94,11 @@ pub async fn realtime_sse(
     let table_filter = parse_table_filter(&query);
     let auth: Option<Arc<Claims>> = auth.map(Arc::new);
     let is_admin = auth.as_deref().map(|c| c.is_admin()).unwrap_or(false);
+    let state_clone = state.clone();
     let db = state.db.clone();
 
     let stream = BroadcastStream::new(rx).then(move |msg| {
+        let state_clone = state_clone.clone();
         let db = db.clone();
         let auth = auth.clone();
         let table_filter = table_filter.clone();
@@ -104,6 +106,18 @@ pub async fn realtime_sse(
         async move {
             match msg {
                 Ok(event) => {
+                    if let Some(ref claims) = auth {
+                        if chrono::Utc::now().timestamp() >= claims.exp {
+                            return None;
+                        }
+                        if crate::core::auth::check_claims_session(&state_clone, claims)
+                            .await
+                            .is_err()
+                        {
+                            return None;
+                        }
+                    }
+
                     if let Some(ref filter) = table_filter {
                         if !filter.contains(&event.table) {
                             return None;
@@ -115,14 +129,43 @@ pub async fn realtime_sse(
                             Some(col) => Some(col),
                             None => get_collection_by_name_or_id(&db, &event.table).await.ok().flatten(),
                         };
-                        let allowed = match col_opt {
-                            Some(col) => {
-                                check_permission(RecordAction::List, &col, auth.as_deref(), event.record.as_object()).is_ok()
-                            }
-                            None => false,
+                        let col = match col_opt {
+                            Some(c) => c,
+                            None => return None,
                         };
-                        if !allowed {
+                        if check_permission(RecordAction::List, &col, auth.as_deref(), event.record.as_object()).is_err() {
                             return None;
+                        }
+                        if let Some(allowed) = col.effective_resource_fields(Some("list")) {
+                            if !allowed.iter().any(|f| f == "*") {
+                                if let Some(obj) = event.record.as_object() {
+                                    let mut projected = serde_json::Map::new();
+                                    for (k, v) in obj {
+                                        if k.eq_ignore_ascii_case("passwordHash")
+                                            || k.eq_ignore_ascii_case("password")
+                                            || k.eq_ignore_ascii_case("tokenKey")
+                                            || k.eq_ignore_ascii_case("remember_token")
+                                        {
+                                            continue;
+                                        }
+                                        if k.eq_ignore_ascii_case("id")
+                                            || allowed.iter().any(|af| af.eq_ignore_ascii_case(k))
+                                        {
+                                            projected.insert(k.clone(), v.clone());
+                                        }
+                                    }
+                                    let payload = serde_json::json!({
+                                        "action": event.action,
+                                        "table": event.table,
+                                        "collection": event.collection,
+                                        "record": serde_json::Value::Object(projected),
+                                    })
+                                    .to_string();
+                                    return Some(Ok::<Event, Infallible>(
+                                        Event::default().data(payload),
+                                    ));
+                                }
+                            }
                         }
                     }
 

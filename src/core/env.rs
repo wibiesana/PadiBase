@@ -424,6 +424,7 @@ impl Env {
     /// Lock-free O(1) read: Metadata/settings RAM cache TTL in milliseconds (`0` = never expire).
     #[inline]
     pub fn schema_cache_ttl_ms() -> u64 {
+        Self::ensure_loaded();
         FAST_SCHEMA_CACHE_TTL_MS.load(Ordering::Relaxed)
     }
 

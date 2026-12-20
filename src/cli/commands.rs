@@ -460,6 +460,7 @@ pub async fn run_cli() -> Result<()> {
             let public_dir_display = state.public_dir.to_string_lossy().to_string();
             // Start background cron scheduler daemon
             crate::core::cron::start_cron_scheduler(state.db.clone());
+            let db_for_shutdown = state.db.clone();
             let app = create_router(state);
 
             let bind_str = http.unwrap_or_else(|| {
@@ -498,20 +499,49 @@ pub async fn run_cli() -> Result<()> {
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async {
-                match tokio::signal::ctrl_c().await {
-                    Ok(()) => {
-                        info!("🛑 Shutdown signal (Ctrl+C) received, draining active requests...");
+                let ctrl_c = async {
+                    match tokio::signal::ctrl_c().await {
+                        Ok(()) => {
+                            info!("🛑 Shutdown signal (Ctrl+C) received, draining active requests...");
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "Ctrl+C signal listener unavailable ({}); keeping server alive in background mode.",
+                                err
+                            );
+                            std::future::pending::<()>().await;
+                        }
                     }
-                    Err(err) => {
-                        tracing::warn!(
-                            "Ctrl+C signal listener unavailable ({}); keeping server alive in background mode.",
-                            err
-                        );
-                        std::future::pending::<()>().await;
+                };
+
+                #[cfg(unix)]
+                let terminate = async {
+                    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                        Ok(mut sig) => {
+                            sig.recv().await;
+                            info!("🛑 Shutdown signal (SIGTERM) received, draining active requests...");
+                        }
+                        Err(_) => {
+                            std::future::pending::<()>().await;
+                        }
                     }
+                };
+
+                #[cfg(not(unix))]
+                let terminate = std::future::pending::<()>();
+
+                tokio::select! {
+                    _ = ctrl_c => {},
+                    _ = terminate => {},
                 }
             })
             .await?;
+
+            if db_for_shutdown.is_sqlite() {
+                let _ = db_for_shutdown
+                    .execute("PRAGMA wal_checkpoint(TRUNCATE);", &[])
+                    .await;
+            }
         }
         Commands::Admin { action } => match action {
             AdminCommands::Create { email, password } => {
