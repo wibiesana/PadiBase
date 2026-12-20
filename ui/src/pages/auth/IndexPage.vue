@@ -1,9 +1,9 @@
 <template>
-  <div class="fullscreen is-flex is-align-items-center is-justify-content-center p-4 padi-bg-sub overflow-auto">
+  <div class="auth-page fullscreen is-flex is-align-items-center is-justify-content-center p-4 padi-bg-sub overflow-auto">
     <div class="auth-card is-clipped">
       <!-- Left Showcase Panel -->
-      <div class="padi-gradient p-6 is-flex is-flex-direction-column is-justify-content-space-between">
-        <div>
+      <div class="auth-showcase padi-gradient p-6 is-flex is-flex-direction-column is-justify-content-space-between">
+        <div class="auth-showcase-top">
           <div class="brand-pill is-flex is-flex-wrap-wrap is-align-items-center is-gap-2 px-3 py-1 mb-5">
             <img src="/logo.webp" alt="PadiBase Logo" class="brand-icon-24" />
             <span class="is-size-7 has-text-weight-bold tracking-wide">Padi<span class="has-text-primary">Base</span> Studio</span>
@@ -13,10 +13,10 @@
             <img src="/logo.webp" alt="PadiBase" class="auth-logo-img" />
           </div>
 
-          <h1 class="is-size-4 has-text-weight-bold mt-0 mb-2 lh-tight">
+          <h1 class="auth-headline is-size-4 has-text-weight-bold mt-0 mb-2 lh-tight">
             Manage Databases &amp; APIs with Ease
           </h1>
-          <p class="is-size-7 has-text-grey-light">
+          <p class="auth-subline is-size-7 has-text-grey-light mb-0">
             High-performance Backend-as-a-Service powered by Rust &amp; Axum.
           </p>
         </div>
@@ -42,7 +42,7 @@
       </div>
 
       <!-- Right Login / Setup Form Panel -->
-      <div class="p-6 is-flex is-flex-direction-column is-justify-content-center padi-bg-surface">
+      <div class="auth-form-panel p-6 is-flex is-flex-direction-column is-justify-content-center padi-bg-surface">
         <div class="mb-5">
           <div class="tagline-sub is-size-7 has-text-weight-bold has-text-primary is-uppercase mb-1">
             {{ auth.needsSetup ? 'FIRST SUPERUSER SETUP' : 'ADMIN AUTHENTICATION' }}
@@ -167,10 +167,17 @@ async function handleSubmit() {
 </script>
 
 <style scoped>
+.auth-page {
+  height: 100vh;
+  height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
 .auth-card {
   width: 100%;
   max-width: 880px;
-  margin: 0 auto;
+  margin: auto;
   display: grid;
   grid-template-columns: 5fr 7fr;
   border: 1px solid var(--bulma-border);
@@ -178,8 +185,42 @@ async function handleSubmit() {
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 }
 @media (max-width: 768px) {
+  .auth-page {
+    padding: 1rem !important;
+    align-items: flex-start !important;
+  }
   .auth-card {
     grid-template-columns: 1fr;
+    max-width: 440px;
+    border-radius: 16px;
+    margin: auto 0;
+  }
+  .auth-showcase {
+    padding: 1.25rem 1.25rem 1rem !important;
+    border-bottom: 1px solid var(--bulma-border);
+  }
+  .auth-showcase .brand-pill {
+    margin-bottom: 0.75rem !important;
+  }
+  .auth-logo-showcase {
+    display: none;
+  }
+  .auth-headline {
+    font-size: 1.125rem !important;
+    margin-bottom: 0.25rem !important;
+  }
+  .auth-subline {
+    font-size: 0.75rem !important;
+  }
+  .feature-list,
+  .version-badge {
+    display: none !important;
+  }
+  .auth-form-panel {
+    padding: 1.5rem 1.25rem !important;
+  }
+  .auth-form-panel .mb-5 {
+    margin-bottom: 1.25rem !important;
   }
 }
 .brand-pill {
