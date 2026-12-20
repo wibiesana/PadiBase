@@ -715,7 +715,7 @@ const DENIED_FILTER_WORDS: &[&str] = &[
     "replace", "truncate", "exec", "execute", "call", "collate", "returning",
 ];
 
-/// Convert a PocketBase-style filter into a SQL boolean expression using a strict whitelist
+/// Convert a filter expression into a SQL boolean expression using a strict whitelist
 /// tokenizer. Only column names, literals, comparison operators, `AND`/`OR`/`NOT`, `LIKE`, `IS NULL`,
 /// `IN (...)`, `BETWEEN` and parentheses survive. Function calls, sub-selects, comments, statement
 /// separators, backslashes and cross-table references are rejected (`None`).
@@ -893,7 +893,7 @@ fn tokenize_filter(f: &str) -> Option<String> {
     }
 }
 
-fn parse_pocketbase_filter(raw: &str, col: &Collection) -> Result<String> {
+fn parse_filter_expression(raw: &str, col: &Collection) -> Result<String> {
     let f = raw.trim();
     if f.is_empty() {
         return Ok(String::new());
@@ -953,7 +953,7 @@ fn build_filter_and_sort_sql(
     filter: Option<&str>,
 ) -> Result<(String, String)> {
     let filter_sql = match filter {
-        Some(f) => parse_pocketbase_filter(f, col)?,
+        Some(f) => parse_filter_expression(f, col)?,
         None => String::new(),
     };
 

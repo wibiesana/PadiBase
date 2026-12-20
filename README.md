@@ -1,6 +1,6 @@
 # 🌾 PadiBase (Backend-as-a-Service in Rust)
 
-**PadiBase** is a modern Backend-as-a-Service (BaaS) inspired by [PocketBase](https://pocketbase.io), built from scratch in **Rust**. PadiBase is designed for high performance, massive concurrency, low memory footprint, and is packaged as a **single executable binary** with zero external runtime dependencies.
+**PadiBase** is a modern Backend-as-a-Service (BaaS) built from scratch in **Rust**. PadiBase is designed for high performance, massive concurrency, low memory footprint, and is packaged as a **single executable binary** with zero external runtime dependencies.
 
 ---
 
@@ -20,7 +20,7 @@
   Online atomic SQLite database snapshots via WAL checkpoint & `VACUUM INTO`. Supports downloading backups, restoring, and deleting snapshots.
 - **💻 Embedded Admin Dashboard**:
   A modern, responsive web dashboard embedded directly inside the binary via `rust-embed` and served at `/_padibase/` (supporting SPA routes such as `/_padibase/tables` and `/_padibase/monitor`).
-- **📁 File Storage System & Supabase-Style Storage Explorer**:
+- **📁 File Storage System & Storage Explorer**:
   Media and attachment storage management with directory traversal protection, automatic cleanup, and an interactive **Storage** dashboard menu (Buckets, File Explorer, Upload Modal, Preview Lightbox, 1-Click Copy URL).
 - **🛠️ Visual SQL Query Builder & Advanced Aggregation**:
   Interactive visual SQL query designer with live preview, live parameter binding, JOINs, atomic multi-table transactions, and full calculation & aggregation support (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COALESCE`, `ROUND`, `GROUP_CONCAT`, `GROUP BY`, `HAVING`, `DISTINCT`).
@@ -453,7 +453,7 @@ const unsubSingle = padi.table('posts').subscribe('105', (e) => console.log('Sin
 unsubSingle();
 ```
 
-### 📁 File Storage & Image Management (PocketBase / Supabase Style)
+### 📁 File Storage & Image Management
 
 PadiBase provides high-performance file and media attachment handling with strict security protections and automatic cleanup (*zero orphaned files*):
 
@@ -482,8 +482,8 @@ PadiBase provides high-performance file and media attachment handling with stric
   - `DELETE /api/files/:table/:record_id/:filename`
   - Deletes the physical file from disk and sets the corresponding column value on the record to `NULL`.
 
-#### 4. "Storage" Dashboard Menu (Supabase-Style Storage Explorer)
-In the Admin Dashboard (`/dashboard/`), the **Storage** menu (`railStorageBtn`) provides an interface inspired by **Supabase Storage**:
+#### 4. "Storage" Dashboard Menu (Storage Explorer)
+In the Admin Dashboard (`/dashboard/`), the **Storage** menu (`railStorageBtn`) provides a bucket-based storage explorer interface:
 * **Buckets / Tables Explorer**: Sub-sidebar listing all buckets/tables with file counts and total disk usage (`KB / MB / GB`).
 * **Dual View Modes (Table vs Grid Cards)**: View file assets in a detailed table or a visual grid with live image thumbnails.
 * **Quick Filter & Search**: Search by filename, table name, or record ID, and filter instantly by file type (*All, Images, Documents/PDF, Video/Audio, Other*).

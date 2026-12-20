@@ -653,7 +653,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/sql/execute", post(transactions::execute_custom_sql))
         // Realtime SSE
         .route("/api/realtime", get(realtime::realtime_sse))
-        // File upload, download & storage explorer (Supabase style)
+        // File upload, download & storage explorer
         .route("/api/storage", get(files::list_storage))
         .route("/api/storage/files", get(files::list_storage))
         .route("/api/storage/buckets", get(files::list_storage).post(files::create_bucket))

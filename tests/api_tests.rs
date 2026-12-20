@@ -135,7 +135,7 @@ async fn test_full_padi_baas_flow() {
     // 6. Insert record baru ke koleksi "posts"
     let record_body = serde_json::to_vec(&json!({
         "title": "Rust BaaS is awesome",
-        "content": "Building PocketBase alternative in Rust with Axum & SQLite",
+        "content": "Building PadiBase BaaS in Rust with Axum & SQLite",
         "views": 42
     }))
     .unwrap();

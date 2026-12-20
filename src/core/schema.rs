@@ -78,7 +78,7 @@ pub struct Collection {
     #[serde(default)]
     pub blameable: bool,
 
-    // API Rules (PocketBase rules)
+    // API Rules
     #[serde(rename = "listRule", default)]
     pub list_rule: Option<String>,
     #[serde(rename = "allRule", default)]
