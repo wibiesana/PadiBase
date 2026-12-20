@@ -5,21 +5,31 @@
     <!-- ================= LEFT SUB-SIDEBAR: BUCKETS LIST ================= -->
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <div class="padi-sub-header">
-        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
-          <div class="storage-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders is-flex-shrink-0">
-            <i class="fa-solid fa-box-archive text-caption-11"></i>
-          </div>
-          <div class="ellipsis">
-            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
-              <span class="storage-title has-text-weight-bold is-uppercase text-caption-11">
-                Storage
-              </span>
-              <span class="badge-count tag is-primary is-light is-family-monospace rounded-borders text-caption-10">
-                {{ storage.buckets.length }}
-              </span>
+        <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap is-gap-1 mb-2">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 min-width-0">
+            <div class="storage-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders is-flex-shrink-0">
+              <i class="fa-solid fa-box-archive text-caption-11"></i>
             </div>
-            <div class="has-text-grey ellipsis text-caption-10">Buckets &amp; Media Assets</div>
+            <div class="ellipsis">
+              <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                <span class="storage-title has-text-weight-bold is-uppercase text-caption-11">
+                  Storage
+                </span>
+                <span class="badge-count tag is-primary is-light is-family-monospace rounded-borders text-caption-10">
+                  {{ storage.buckets.length }}
+                </span>
+              </div>
+              <div class="has-text-grey ellipsis text-caption-10">Buckets &amp; Media Assets</div>
+            </div>
           </div>
+          <button
+            type="button"
+            class="button is-dark is-outlined is-small rounded-borders padi-sub-close-btn is-flex-shrink-0"
+            title="Close list"
+            @click="mobileSidebarOpen = false"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
         </div>
 
         <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
@@ -50,6 +60,15 @@
             placeholder="Search buckets..."
             class="input is-small rounded-borders"
           />
+          <button
+            v-if="storage.bucketSearch"
+            type="button"
+            class="search-clear-icon padi-btn-reset is-clickable has-text-grey"
+            title="Clear search"
+            @click="storage.bucketSearch = ''"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
         </div>
       </div>
 
@@ -166,15 +185,24 @@
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+          class="button is-primary is-light is-small rounded-borders text-caption-11 is-flex-shrink-0"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-box-archive has-text-primary"></i>
+          <i class="fa-solid fa-list-ul"></i>
           <span>Buckets ({{ storage.buckets.length }})</span>
+          <i class="fa-solid fa-chevron-right text-caption-10"></i>
         </button>
-        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
+        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis is-flex-grow-1 has-text-centered px-1">
           {{ storage.selectedBucket === '__all__' ? 'All Buckets' : storage.selectedBucket }}
         </span>
+        <button
+          type="button"
+          class="button is-primary is-small rounded-borders text-caption-11 is-flex-shrink-0"
+          title="Create New Bucket"
+          @click="createBucketDialog = true"
+        >
+          <i class="fa-solid fa-plus"></i>
+        </button>
       </div>
       <header
         class="storage-main-header is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-3 px-4 py-3 padi-border-b padi-bg-surface"
@@ -216,7 +244,17 @@
               type="text"
               placeholder="Search files or bucket..."
               class="input is-small rounded-borders"
+              @keyup.enter="applyFileSearch"
             />
+            <button
+              v-if="storage.fileSearch"
+              type="button"
+              class="search-clear-icon padi-btn-reset is-clickable has-text-grey"
+              title="Clear search"
+              @click="clearFileSearch"
+            >
+              <i class="fa-solid fa-xmark"></i>
+            </button>
           </div>
 
           <div class="select is-small">
@@ -295,74 +333,74 @@
           </button>
         </div>
 
-        <div
+        <b-table
           v-else-if="storage.viewMode === 'table'"
-          class="table-wrapper-card padi-border is-clipped rounded-borders"
+          :data="storage.filteredFiles"
+          striped
+          hoverable
+          narrowed
+          mobile-cards
+          class="padi-buefy-table"
         >
-          <table class="padi-spreadsheet-table">
-            <thead>
-              <tr>
-                <th class="th-preview has-text-centered">PREVIEW</th>
-                <th>FILE NAME</th>
-                <th>BUCKET</th>
-                <th>SIZE</th>
-                <th>MIME TYPE</th>
-                <th class="has-text-right">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="file in storage.filteredFiles" :key="file.url">
-                <td class="has-text-centered">
-                  <img v-if="file.is_image" :src="file.url" loading="lazy" decoding="async" class="table-thumb rounded-borders" />
-                  <i v-else class="fa-regular fa-file-lines has-text-grey-light text-body2"></i>
-                </td>
-                <td class="has-text-weight-bold">{{ file.file_name }}</td>
-                <td>
-                  <span class="tag is-primary is-light is-family-monospace rounded-borders">{{ file.collection }}</span>
-                </td>
-                <td>{{ formatBytes(file.size_bytes) }}</td>
-                <td class="has-text-grey-light">{{ file.mime_type }}</td>
-                <td class="has-text-right">
-                  <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
-                    <button
-                      type="button"
-                      class="btn-row-action button is-dark is-outlined is-small rounded-borders"
-                      title="View URL & Code Examples"
-                      @click="openApiPreview(file, 'get_file')"
-                    >
-                      <i class="fa-solid fa-code has-text-info text-caption-11"></i>
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-row-action button is-dark is-outlined is-small rounded-borders"
-                      title="Copy File URL"
-                      @click="copyFileUrl(file.url)"
-                    >
-                      <i class="fa-regular fa-copy has-text-primary text-caption-11"></i>
-                    </button>
-                    <a
-                      :href="file.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="btn-row-action button is-dark is-outlined is-small rounded-borders text-no-decoration"
-                      title="Open in new tab"
-                    >
-                      <i class="fa-solid fa-up-right-from-square has-text-info text-caption-10"></i>
-                    </a>
-                    <button
-                      type="button"
-                      class="btn-row-action button is-danger is-small rounded-borders"
-                      title="Delete File"
-                      @click="confirmDeleteFile(file)"
-                    >
-                      <i class="fa-regular fa-trash-can text-caption-11"></i>
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <b-table-column field="actions" label="ACTIONS" width="155" v-slot="props">
+            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+              <button
+                type="button"
+                class="btn-row-action button is-dark is-outlined is-small rounded-borders"
+                title="View URL & Code Examples"
+                @click="openApiPreview(props.row, 'get_file')"
+              >
+                <i class="fa-solid fa-code has-text-info text-caption-11"></i>
+              </button>
+              <button
+                type="button"
+                class="btn-row-action button is-dark is-outlined is-small rounded-borders"
+                title="Copy File URL"
+                @click="copyFileUrl(props.row.url)"
+              >
+                <i class="fa-regular fa-copy has-text-primary text-caption-11"></i>
+              </button>
+              <a
+                :href="props.row.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-row-action button is-dark is-outlined is-small rounded-borders text-no-decoration"
+                title="Open in new tab"
+              >
+                <i class="fa-solid fa-up-right-from-square has-text-info text-caption-10"></i>
+              </a>
+              <button
+                type="button"
+                class="btn-row-action button is-danger is-small rounded-borders"
+                title="Delete File"
+                @click="confirmDeleteFile(props.row)"
+              >
+                <i class="fa-regular fa-trash-can text-caption-11"></i>
+              </button>
+            </div>
+          </b-table-column>
+
+          <b-table-column field="preview" label="PREVIEW" width="72" centered v-slot="props">
+            <img v-if="props.row.is_image" :src="props.row.url" loading="lazy" decoding="async" class="table-thumb rounded-borders" />
+            <i v-else class="fa-regular fa-file-lines has-text-grey-light text-body2"></i>
+          </b-table-column>
+
+          <b-table-column field="file_name" label="FILE NAME" v-slot="props">
+            <span class="has-text-weight-bold">{{ props.row.file_name }}</span>
+          </b-table-column>
+
+          <b-table-column field="collection" label="BUCKET" v-slot="props">
+            <span class="tag is-primary is-light is-family-monospace rounded-borders">{{ props.row.collection }}</span>
+          </b-table-column>
+
+          <b-table-column field="size_bytes" label="SIZE" v-slot="props">
+            <span class="is-family-monospace">{{ formatBytes(props.row.size_bytes) }}</span>
+          </b-table-column>
+
+          <b-table-column field="mime_type" label="MIME TYPE" v-slot="props">
+            <span class="has-text-grey-light">{{ props.row.mime_type }}</span>
+          </b-table-column>
+        </b-table>
 
         <div v-else class="columns is-multiline is-variable is-2">
           <div
@@ -464,7 +502,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { useStorageStore } from '../../stores/storage'
@@ -514,22 +552,67 @@ function openApiPreview(file = null, tab = 'get_file') {
 }
 
 let searchDebounceTimer = null
+let skipNextFileSearchWatch = false
+let lastExecutedFileSearch = ''
+
 watch(
   () => [storage.selectedBucket, storage.typeFilter],
   () => {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer)
+      searchDebounceTimer = null
+    }
+    lastExecutedFileSearch = String(storage.fileSearch || '').trim()
     storage.fetchStorage(true)
   }
 )
 
 watch(
   () => storage.fileSearch,
-  () => {
+  (val) => {
+    if (skipNextFileSearchWatch) {
+      skipNextFileSearchWatch = false
+      return
+    }
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+    const normalized = String(val || '').trim()
+    if (normalized === lastExecutedFileSearch) return
     searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null
+      lastExecutedFileSearch = String(storage.fileSearch || '').trim()
       storage.fetchStorage(true)
-    }, 250)
+    }, 600)
   }
 )
+
+function applyFileSearch() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  const normalized = String(storage.fileSearch || '').trim()
+  if (normalized === lastExecutedFileSearch) return
+  lastExecutedFileSearch = normalized
+  storage.fetchStorage(true)
+}
+
+function clearFileSearch() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  lastExecutedFileSearch = ''
+  skipNextFileSearchWatch = Boolean(storage.fileSearch)
+  storage.fileSearch = ''
+  storage.fetchStorage(true)
+}
+
+onBeforeUnmount(() => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+})
 
 onMounted(() => {
   storage.fetchStorage(true)

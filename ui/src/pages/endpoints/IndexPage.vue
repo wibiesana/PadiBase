@@ -6,21 +6,31 @@
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <!-- Sub-Sidebar Header -->
       <div class="padi-sub-header">
-        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
-          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light is-flex-shrink-0 mode-icon-box rounded-borders">
-            <i class="fa-solid fa-bolt is-size-7"></i>
-          </div>
-          <div class="ellipsis">
-            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
-              <span class="has-text-weight-bold is-uppercase is-size-7">
-                API Functions
-              </span>
-              <span class="tag is-primary is-light is-family-monospace rounded-borders px-1 is-size-7">
-                {{ jsFunctions.length }}
-              </span>
+        <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap is-gap-1 mb-2">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 min-width-0">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light is-flex-shrink-0 mode-icon-box rounded-borders">
+              <i class="fa-solid fa-bolt is-size-7"></i>
             </div>
-            <div class="has-text-grey ellipsis is-size-7">padi_functions/*.js &amp; Overrides</div>
+            <div class="ellipsis">
+              <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
+                <span class="has-text-weight-bold is-uppercase is-size-7">
+                  API Functions
+                </span>
+                <span class="tag is-primary is-light is-family-monospace rounded-borders px-1 is-size-7">
+                  {{ jsFunctions.length }}
+                </span>
+              </div>
+              <div class="has-text-grey ellipsis is-size-7">padi_functions/*.js &amp; Overrides</div>
+            </div>
           </div>
+          <button
+            type="button"
+            class="button is-dark is-outlined is-small rounded-borders padi-sub-close-btn is-flex-shrink-0"
+            title="Close list"
+            @click="mobileSidebarOpen = false"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
         </div>
 
         <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mb-2">
@@ -132,15 +142,24 @@
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+          class="button is-primary is-light is-small rounded-borders text-caption-11 is-flex-shrink-0"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-bolt has-text-warning"></i>
-          <span>Functions ({{ jsFunctions.length }})</span>
+          <i class="fa-solid fa-list-ul"></i>
+          <span>List API ({{ jsFunctions.length }})</span>
+          <i class="fa-solid fa-chevron-right text-caption-10"></i>
         </button>
-        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
+        <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis is-flex-grow-1 has-text-centered px-1">
           {{ selectedFunctionName ? `${selectedFunctionName}.js` : 'New Function' }}
         </span>
+        <button
+          type="button"
+          class="button is-primary is-small rounded-borders text-caption-11 is-flex-shrink-0"
+          title="Create New API Function"
+          @click="startNewFunction"
+        >
+          <i class="fa-solid fa-plus"></i>
+        </button>
       </div>
       <FunctionEditor
         ref="functionEditorRef"

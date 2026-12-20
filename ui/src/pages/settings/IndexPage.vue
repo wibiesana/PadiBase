@@ -5,12 +5,12 @@
     <!-- ================= LEFT SUB-SIDEBAR: SETTINGS TABS ================= -->
     <aside class="padi-sub-sidebar" :class="{ 'padi-sub-sidebar--open': mobileSidebarOpen }">
       <div class="padi-sub-header">
-        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between mb-2">
-          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
-            <div class="settings-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
+        <div class="is-flex is-flex-wrap-nowrap is-align-items-center is-justify-content-space-between is-gap-1 mb-2">
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 min-width-0">
+            <div class="settings-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders is-flex-shrink-0">
               <i class="fa-solid fa-sliders text-caption-11"></i>
             </div>
-            <div>
+            <div class="ellipsis">
               <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
                 <span class="settings-header-title has-text-weight-bold is-uppercase text-caption-11">
                   Settings
@@ -19,9 +19,17 @@
                   {{ settingTabs.length }}
                 </span>
               </div>
-              <div class="has-text-grey text-caption-10">System &amp; Configuration</div>
+              <div class="has-text-grey ellipsis text-caption-10">System &amp; Configuration</div>
             </div>
           </div>
+          <button
+            type="button"
+            class="button is-dark is-outlined is-small rounded-borders padi-sub-close-btn is-flex-shrink-0"
+            title="Close menu"
+            @click="mobileSidebarOpen = false"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
         </div>
 
         <div class="padi-search-wrap">
@@ -59,152 +67,179 @@
       <div class="padi-sub-toggle-bar">
         <button
           type="button"
-          class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+          class="button is-primary is-light is-small rounded-borders text-caption-11 is-flex-shrink-0"
           @click="mobileSidebarOpen = !mobileSidebarOpen"
         >
-          <i class="fa-solid fa-sliders has-text-link"></i>
-          <span>Settings Menu</span>
+          <i class="fa-solid fa-list-ul"></i>
+          <span>Settings ({{ settingTabs.length }})</span>
+          <i class="fa-solid fa-chevron-right text-caption-10"></i>
         </button>
         <span class="is-family-monospace is-size-7 has-text-weight-bold ellipsis">
           {{ settingTabs.find((t) => t.id === activeTab)?.title || 'Settings' }}
         </span>
       </div>
-      <div ref="contentScrollRef" class="is-flex-grow-1 overflow-auto p-4">
-      <div class="settings-container is-flex is-flex-direction-column is-gap-3" :class="{ 'settings-container-wide': activeTab === 'cron' }">
+      <div ref="contentScrollRef" class="is-flex-grow-1 overflow-auto p-5 settings-scroll-area">
+      <div class="settings-container is-flex is-flex-direction-column" :class="{ 'settings-container-wide': activeTab === 'cron' }">
+        <!-- Active Section Hero Header -->
+        <header v-if="currentTabMeta" class="settings-section-hero">
+          <div class="is-flex is-align-items-center is-gap-3 min-width-0">
+            <div class="settings-hero-icon is-flex-shrink-0">
+              <i :class="currentTabMeta.icon"></i>
+            </div>
+            <div class="min-width-0">
+              <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-2">
+                <h1 class="settings-hero-title">{{ currentTabMeta.title }}</h1>
+                <span class="settings-hero-badge is-family-monospace">{{ currentTabMeta.badge }}</span>
+              </div>
+              <p class="settings-hero-sub">{{ currentTabMeta.sub }}</p>
+            </div>
+          </div>
+          <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+            <span v-if="activeTab === 'app'" class="settings-engine-pill is-family-monospace">
+              <span class="settings-status-dot"></span>
+              {{ tablesStore.dbEngine || 'SQLITE' }}
+            </span>
+            <span v-if="['env', 'email'].includes(activeTab)" class="settings-readonly-pill is-family-monospace">
+              <i class="fa-solid fa-lock"></i> READ-ONLY
+            </span>
+          </div>
+        </header>
+
         <!-- 1. Application & DB -->
-        <div v-if="activeTab === 'app'" class="is-flex is-flex-direction-column is-gap-3">
-          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-            <div class="is-size-6 has-text-weight-bold pb-2 padi-border-b">
-              Application Identity
+        <div v-if="activeTab === 'app'" class="settings-stack">
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--gold">
+                  <i class="fa-solid fa-fingerprint"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Application Identity</div>
+                  <div class="settings-card-sub">Public name, base URL, and dashboard visibility controls.</div>
+                </div>
+              </div>
             </div>
 
-            <div class="columns is-multiline is-variable is-2">
+            <div class="columns is-multiline is-variable is-3 mb-0">
               <div class="column is-12 is-6-tablet">
-                <label class="is-block is-size-7 has-text-weight-bold mb-1">App Name</label>
+                <label class="settings-field-label">App Name</label>
                 <input v-model="appSettings.app_name" class="input is-small is-fullwidth rounded-borders" />
               </div>
               <div class="column is-12 is-6-tablet">
-                <label class="is-block is-size-7 has-text-weight-bold mb-1">
-                  App Public URL
-                </label>
+                <label class="settings-field-label">App Public URL</label>
                 <input v-model="appSettings.app_url" class="input is-small is-fullwidth is-family-monospace rounded-borders" />
               </div>
             </div>
 
-            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pt-2">
-              <label class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-size-7 is-clickable">
+            <div class="settings-card-footer">
+              <label class="is-flex is-align-items-center is-gap-2 is-size-7 is-clickable has-text-grey-lighter">
                 <input v-model="appSettings.hide_controls" type="checkbox" />
                 <span>Hide developer controls on public pages</span>
               </label>
-              <button type="button" class="button is-link is-small rounded-borders" @click="saveSettings">
-                Save App Settings
+              <button type="button" class="button is-primary is-small rounded-borders" @click="saveSettings">
+                <i class="fa-solid fa-floppy-disk text-caption-10"></i>
+                <span>Save App Settings</span>
               </button>
             </div>
           </div>
 
-          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
-              <div>
-                <div class="is-size-6 has-text-weight-bold">Active Database Engine</div>
-                <div class="is-size-7 has-text-grey-light">
-                  Configured via environment variables (<code class="is-family-monospace has-text-primary">PADI_DATABASE_URL</code>).
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--cyan">
+                  <i class="fa-solid fa-database"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Active Database Engine</div>
+                  <div class="settings-card-sub">
+                    Configured via environment variables (<code class="is-family-monospace has-text-primary">PADI_DATABASE_URL</code>).
+                  </div>
                 </div>
               </div>
-              <span class="engine-badge tag is-warning is-light is-family-monospace is-uppercase rounded-borders text-caption-11">
+              <span class="settings-engine-pill is-family-monospace is-uppercase">
                 {{ tablesStore.dbEngine || 'SQLITE' }}
               </span>
             </div>
 
-            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between">
-              <div>
-                <div class="is-size-7 has-text-weight-bold">Schema Blueprint</div>
-                <div class="is-size-7 has-text-grey-light text-caption-11">
-                  Export table structures and field blueprints as JSON.
+            <div class="settings-action-list">
+              <div class="settings-action-row">
+                <div>
+                  <div class="is-size-7 has-text-weight-bold">Schema Blueprint</div>
+                  <div class="settings-card-sub">Export table structures and field blueprints as JSON.</div>
                 </div>
+                <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="exportSchemaJson">
+                  <i class="fa-solid fa-download has-text-primary text-caption-11"></i>
+                  <span>Export schema.json</span>
+                </button>
               </div>
-              <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="exportSchemaJson">
-                <i class="fa-solid fa-download has-text-primary text-caption-11"></i>
-                <span>Export schema.json</span>
-              </button>
-            </div>
 
-            <div class="padi-border-t pt-4 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2">
-              <div>
-                <div class="is-size-7 has-text-weight-bold">API Client Collection</div>
-                <div class="is-size-7 has-text-grey-light text-caption-11">
-                  Export all tables, custom APIs, auth &amp; storage endpoints for Postman, Insomnia, Thunder Client, Bruno &amp; other API clients.
+              <div class="settings-action-row">
+                <div>
+                  <div class="is-size-7 has-text-weight-bold">API Client Collection</div>
+                  <div class="settings-card-sub">
+                    Export all tables, custom APIs, auth &amp; storage endpoints for Postman, Insomnia, Thunder Client, Bruno &amp; other API clients.
+                  </div>
                 </div>
+                <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showExportApiModal = true">
+                  <i class="fa-solid fa-file-arrow-down has-text-info text-caption-11"></i>
+                  <span>Export All API</span>
+                </button>
               </div>
-              <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showExportApiModal = true">
-                <i class="fa-solid fa-file-arrow-down has-text-link text-caption-11"></i>
-                <span>Export All API</span>
-              </button>
             </div>
           </div>
 
-          <div v-if="runtimeEnv" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
-              <div>
-                <div class="is-size-6 has-text-weight-bold">Multi-Node &amp; Security (.env)</div>
-                <div class="is-size-7 has-text-grey-light text-caption-11">
-                  Configured via <code class="is-family-monospace has-text-info">.env</code> / environment variables. Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+          <div v-if="runtimeEnv" class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--blue">
+                  <i class="fa-solid fa-shield-halved"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Multi-Node &amp; Security (.env)</div>
+                  <div class="settings-card-sub">
+                    Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+                  </div>
                 </div>
               </div>
-              <span class="tag is-light is-family-monospace is-uppercase rounded-borders text-caption-10">
-                READ-ONLY
-              </span>
+              <span class="settings-readonly-pill is-family-monospace">READ-ONLY</span>
             </div>
 
-            <div class="columns is-multiline is-variable is-2">
-              <div class="column is-12 is-6-tablet">
-                <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 has-text-grey-light is-family-monospace">APP_ENV</div>
-                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                    {{ runtimeEnv.app_env || 'development' }}
-                  </div>
+            <div class="env-grid">
+              <div class="env-tile">
+                <div class="env-tile-key">APP_ENV</div>
+                <div class="env-tile-val">{{ runtimeEnv.app_env || 'development' }}</div>
+              </div>
+              <div class="env-tile">
+                <div class="env-tile-key">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
+                <div class="env-tile-val" :class="runtimeEnv.admin_ui_enabled ? 'has-text-primary' : 'has-text-danger'">
+                  {{ runtimeEnv.admin_ui_enabled ? 'UI Enabled' : 'UI Disabled (404)' }} •
+                  <span>{{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}</span>
                 </div>
               </div>
-              <div class="column is-12 is-6-tablet">
-                <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 has-text-grey-light is-family-monospace">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
-                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.admin_ui_enabled ? 'has-text-primary' : 'has-text-danger'">
-                    {{ runtimeEnv.admin_ui_enabled ? 'UI Enabled' : 'UI Disabled (404)' }} •
-                    <span>{{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}</span>
-                  </div>
+              <div class="env-tile">
+                <div class="env-tile-key">REALTIME_REDIS_URL</div>
+                <div class="env-tile-val" :class="runtimeEnv.realtime_redis_enabled ? 'has-text-primary' : ''">
+                  {{ runtimeEnv.realtime_redis_enabled ? `Redis Pub/Sub (${runtimeEnv.realtime_redis_channel})` : 'In-Memory (Single-Node)' }}
                 </div>
               </div>
-              <div class="column is-12 is-6-tablet">
-                <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 has-text-grey-light is-family-monospace">REALTIME_REDIS_URL</div>
-                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.realtime_redis_enabled ? 'has-text-primary' : ''">
-                    {{ runtimeEnv.realtime_redis_enabled ? `Redis Pub/Sub (${runtimeEnv.realtime_redis_channel})` : 'In-Memory (Single-Node)' }}
-                  </div>
+              <div class="env-tile">
+                <div class="env-tile-key">STORAGE_DRIVER / STORAGE_DIR</div>
+                <div class="env-tile-val ellipsis" :title="runtimeEnv.storage_dir">
+                  <span class="has-text-primary">{{ (runtimeEnv.storage_driver || 'local').toUpperCase() }}</span> •
+                  {{ runtimeEnv.storage_driver === 's3' ? `${runtimeEnv.s3_bucket || '-'} (${runtimeEnv.s3_endpoint || '-'})` : runtimeEnv.storage_dir }}
                 </div>
               </div>
-              <div class="column is-12 is-6-tablet">
-                <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 has-text-grey-light is-family-monospace">STORAGE_DRIVER / STORAGE_DIR</div>
-                  <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1" :title="runtimeEnv.storage_dir">
-                    <span class="has-text-primary">{{ (runtimeEnv.storage_driver || 'local').toUpperCase() }}</span> •
-                    {{ runtimeEnv.storage_driver === 's3' ? `${runtimeEnv.s3_bucket || '-'} (${runtimeEnv.s3_endpoint || '-'})` : runtimeEnv.storage_dir }}
-                  </div>
+              <div class="env-tile">
+                <div class="env-tile-key">CRON_ENABLED / CRON_DISTRIBUTED_LOCK</div>
+                <div class="env-tile-val">
+                  {{ runtimeEnv.cron_enabled ? 'Cron ON' : 'Cron OFF' }} •
+                  {{ runtimeEnv.cron_distributed_lock ? 'Lock ON (_cron_locks)' : 'Lock OFF' }}
                 </div>
               </div>
-              <div class="column is-12 is-6-tablet">
-                <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 has-text-grey-light is-family-monospace">CRON_ENABLED / CRON_DISTRIBUTED_LOCK</div>
-                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                    {{ runtimeEnv.cron_enabled ? 'Cron ON' : 'Cron OFF' }} •
-                    {{ runtimeEnv.cron_distributed_lock ? 'Lock ON (_cron_locks)' : 'Lock OFF' }}
-                  </div>
-                </div>
-              </div>
-              <div class="column is-12 is-6-tablet">
-                <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                  <div class="text-caption-10 has-text-grey-light is-family-monospace">SCHEMA_CACHE_TTL_SECS</div>
-                  <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                    {{ runtimeEnv.schema_cache_ttl_secs > 0 ? `${runtimeEnv.schema_cache_ttl_secs}s` : 'Never expire (0s)' }}
-                  </div>
+              <div class="env-tile">
+                <div class="env-tile-key">SCHEMA_CACHE_TTL_SECS</div>
+                <div class="env-tile-val">
+                  {{ runtimeEnv.schema_cache_ttl_secs > 0 ? `${runtimeEnv.schema_cache_ttl_secs}s` : 'Never expire (0s)' }}
                 </div>
               </div>
             </div>
@@ -212,35 +247,39 @@
         </div>
 
         <!-- 2. Roles (RBAC) -->
-        <div v-else-if="activeTab === 'roles'" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
-            <div>
-              <div class="is-size-6 has-text-weight-bold">
-                User Roles &amp; RBAC Management
+        <div v-else-if="activeTab === 'roles'" class="settings-card">
+          <div class="settings-card-header">
+            <div class="settings-card-title-wrap">
+              <div class="settings-card-icon settings-card-icon--gold">
+                <i class="fa-solid fa-user-tag"></i>
               </div>
-              <div class="is-size-7 has-text-grey-light text-caption-11">
-                Roles recognized by PadiBase for API Rules authorization (<code class="has-text-primary">@request.auth.role</code>).
+              <div>
+                <div class="settings-card-title">User Roles &amp; RBAC Management</div>
+                <div class="settings-card-sub">
+                  Roles recognized by PadiBase for API Rules authorization (<code class="has-text-primary">@request.auth.role</code>).
+                </div>
               </div>
             </div>
-            <span class="tag is-primary is-light is-family-monospace rounded-borders">{{ roles.length }} active roles</span>
+            <span class="settings-hero-badge is-family-monospace">{{ roles.length }} active</span>
           </div>
 
-          <div class="is-flex is-flex-wrap-wrap is-gap-1 p-4 padi-bg-surface padi-border rounded-borders">
+          <div class="settings-role-pool">
             <span
               v-for="r in roles"
               :key="r"
-              class="role-badge tag is-primary is-light is-family-monospace is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 rounded-borders text-caption-11"
+              class="settings-role-chip is-family-monospace"
             >
+              <i class="fa-solid fa-shield text-caption-10"></i>
               <span>{{ r }}</span>
               <i
                 v-if="!['admin', 'user'].includes(r)"
-                class="fa-solid fa-xmark is-clickable has-text-danger"
+                class="fa-solid fa-xmark is-clickable has-text-danger ml-1"
                 @click="removeRole(r)"
               ></i>
             </span>
           </div>
 
-          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+          <div class="settings-card-footer is-justify-content-flex-start">
             <input
               v-model="newRole"
               placeholder="e.g. cashier, operator, vendor"
@@ -255,68 +294,95 @@
         </div>
 
         <!-- 3. Admin Accounts -->
-        <div v-else-if="activeTab === 'admins'" class="is-gap-2">
-          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-            <div class="is-size-6 has-text-weight-bold pb-2 padi-border-b">
-              Authorized Superusers
+        <div v-else-if="activeTab === 'admins'" class="settings-stack">
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--cyan">
+                  <i class="fa-solid fa-user-shield"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Authorized Superusers</div>
+                  <div class="settings-card-sub">Manage administrator accounts with full PadiBase Studio access.</div>
+                </div>
+              </div>
+              <span class="settings-hero-badge is-family-monospace">{{ admins.length }} admin</span>
             </div>
-            <table class="padi-spreadsheet-table">
-              <thead>
-                <tr>
-                  <th>SUPERUSER EMAIL</th>
-                  <th>CREATED AT</th>
-                  <th class="has-text-right">ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="adm in admins" :key="adm.id || adm.email">
-                  <td class="has-text-primary is-family-monospace">{{ adm.email }}</td>
-                  <td>{{ adm.created_at || '-' }}</td>
-                  <td class="has-text-right">
-                    <button
-                      type="button"
-                      class="button is-dark is-outlined is-small rounded-borders"
-                      @click="openChangePasswordDialog(adm.email)"
-                    >
-                      <i class="fa-solid fa-key text-caption-10"></i>
-                      <span>Change Password</span>
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <b-table
+              :data="admins"
+              striped
+              hoverable
+              narrowed
+              mobile-cards
+              class="padi-buefy-table"
+            >
+              <b-table-column field="email" label="SUPERUSER EMAIL" v-slot="props">
+                <span class="has-text-primary is-family-monospace">{{ props.row.email }}</span>
+              </b-table-column>
+
+              <b-table-column field="created_at" label="CREATED AT" v-slot="props">
+                <span class="has-text-grey-light text-caption-11">{{ props.row.created_at || '-' }}</span>
+              </b-table-column>
+
+              <b-table-column field="actions" label="ACTIONS" v-slot="props">
+                <div class="is-flex is-justify-content-flex-end">
+                  <button
+                    type="button"
+                    class="button is-dark is-outlined is-small rounded-borders"
+                    @click="openChangePasswordDialog(props.row.email)"
+                  >
+                    <i class="fa-solid fa-key text-caption-10"></i>
+                    <span>Change Password</span>
+                  </button>
+                </div>
+              </b-table-column>
+            </b-table>
           </div>
 
-          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-            <div class="is-size-7 has-text-weight-bold is-uppercase">
-              Add New Superuser
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--gold">
+                  <i class="fa-solid fa-user-plus"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Add New Superuser</div>
+                  <div class="settings-card-sub">Create a new administrator login (minimum 8 characters password).</div>
+                </div>
+              </div>
             </div>
-            <div class="columns is-multiline is-variable is-2">
+            <div class="columns is-multiline is-variable is-3 mb-0">
               <div class="column is-12 is-6-tablet">
-                <label class="is-block is-size-7 has-text-weight-bold mb-1">Email</label>
+                <label class="settings-field-label">Email</label>
                 <input v-model="newAdminEmail" type="email" placeholder="ops@domain.local" class="input is-small is-fullwidth rounded-borders" />
               </div>
               <div class="column is-12 is-6-tablet">
-                <label class="is-block is-size-7 has-text-weight-bold mb-1">Password</label>
+                <label class="settings-field-label">Password</label>
                 <input v-model="newAdminPassword" type="password" placeholder="Min 8 characters" class="input is-small is-fullwidth rounded-borders" />
               </div>
             </div>
-            <div class="is-flex is-flex-justify-content-flex-end">
-              <button type="button" class="button is-primary is-small rounded-borders" @click="createAdmin">Add Superuser</button>
+            <div class="settings-card-footer is-justify-content-flex-end">
+              <button type="button" class="button is-primary is-small rounded-borders" @click="createAdmin">
+                <i class="fa-solid fa-plus text-caption-10"></i>
+                <span>Add Superuser</span>
+              </button>
             </div>
           </div>
         </div>
 
         <!-- 4. Backups & Restore -->
-        <div v-else-if="activeTab === 'backups'" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-3 mb-4 padi-border-b is-gap-2">
-            <div>
-              <div class="is-size-6 has-text-weight-bold">Unified Backups &amp; Restore</div>
-              <div class="is-size-7 has-text-grey-light text-caption-11">
-                Point-in-time portable archives bundling database snapshot and physical file uploads.
+        <div v-else-if="activeTab === 'backups'" class="settings-card">
+          <div class="settings-card-header">
+            <div class="settings-card-title-wrap">
+              <div class="settings-card-icon settings-card-icon--gold">
+                <i class="fa-solid fa-box-archive"></i>
+              </div>
+              <div>
+                <div class="settings-card-title">Unified Backups &amp; Restore</div>
+                <div class="settings-card-sub">Point-in-time portable archives bundling database snapshot and physical file uploads.</div>
               </div>
             </div>
-            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-2">
               <input
                 ref="backupFileInput"
                 type="file"
@@ -354,143 +420,138 @@
             </div>
           </div>
 
-          <div class="backup-notice-box p-3 mb-4 is-size-7 has-text-weight-medium rounded-borders">
+          <div class="backup-notice-box p-3 is-size-7 has-text-weight-medium rounded-borders">
             <i class="fa-solid fa-shield-halved mr-2"></i>
             <strong>Production Best Practice:</strong> Atomic WAL Flush &amp; Physical File Bundling into a portable
             <code>.zip</code> archive.
           </div>
 
-          <div v-if="loadingBackups && backups.length === 0" class="is-size-7 has-text-grey-light py-4">
-            Loading backups...
+          <div v-if="loadingBackups && backups.length === 0" class="settings-empty-state">
+            <i class="fa-solid fa-spinner fa-spin mr-2"></i>Loading backups...
           </div>
-          <div v-else-if="backups.length === 0" class="is-size-7 has-text-grey-light py-4">
-            No backups found yet. Click <strong>Create Backup Now</strong> or <strong>Upload Backup</strong> (.zip, .db, .json).
+          <div v-else-if="backups.length === 0" class="settings-empty-state">
+            <i class="fa-solid fa-box-open mb-2 is-size-5 has-text-grey"></i>
+            <div>No backups found yet. Click <strong>Create Backup Now</strong> or <strong>Upload Backup</strong> (.zip, .db, .json).</div>
           </div>
-          <div v-else class="table-wrapper-card padi-border rounded-borders">
-          <table class="padi-spreadsheet-table">
-            <thead>
-              <tr>
-                <th>BACKUP FILE</th>
-                <th>SIZE</th>
-                <th>STORAGE</th>
-                <th>CREATED</th>
-                <th class="has-text-right">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="b in backups" :key="b.key">
-                <td class="is-family-monospace has-text-primary">{{ b.key }}</td>
-                <td class="is-family-monospace">{{ formatBytes(b.size) }}</td>
-                <td class="is-family-monospace">
-                  <span v-if="b.is_zip">{{ b.storage_files || 0 }} files</span>
-                  <span v-else class="has-text-grey">-</span>
-                </td>
-                <td class="has-text-grey-light text-caption-11">{{ formatBackupDate(b.created) }}</td>
-                <td class="has-text-right">
-                  <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
-                    <button
-                      type="button"
-                      class="button is-dark is-outlined is-small rounded-borders text-caption-11"
-                      title="Download backup"
-                      @click="downloadBackup(b.key)"
-                    >
-                      <i class="fa-solid fa-download has-text-primary"></i>
-                    </button>
-                    <button
-                      type="button"
-                      class="button is-dark is-outlined is-small rounded-borders text-caption-11"
-                      title="Restore backup"
-                      :disabled="restoringKey === b.key"
-                      @click="confirmRestoreBackup(b.key)"
-                    >
-                      <i class="fa-solid fa-clock-rotate-left has-text-warning"></i>
-                      <span>Restore</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="button is-danger is-small rounded-borders text-caption-11"
-                      title="Delete backup"
-                      @click="confirmDeleteBackup(b.key)"
-                    >
-                      <i class="fa-solid fa-trash"></i>
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          </div>
+          <b-table
+            v-else
+            :data="backups"
+            striped
+            hoverable
+            narrowed
+            mobile-cards
+            class="padi-buefy-table"
+          >
+            <b-table-column field="key" label="BACKUP FILE" v-slot="props">
+              <span class="is-family-monospace has-text-primary">{{ props.row.key }}</span>
+            </b-table-column>
+
+            <b-table-column field="size" label="SIZE" v-slot="props">
+              <span class="is-family-monospace">{{ formatBytes(props.row.size) }}</span>
+            </b-table-column>
+
+            <b-table-column field="storage_files" label="STORAGE" v-slot="props">
+              <span v-if="props.row.is_zip" class="is-family-monospace">{{ props.row.storage_files || 0 }} files</span>
+              <span v-else class="has-text-grey">-</span>
+            </b-table-column>
+
+            <b-table-column field="created" label="CREATED" v-slot="props">
+              <span class="has-text-grey-light text-caption-11">{{ formatBackupDate(props.row.created) }}</span>
+            </b-table-column>
+
+            <b-table-column field="actions" label="ACTIONS" v-slot="props">
+              <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
+                <button
+                  type="button"
+                  class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+                  title="Download backup"
+                  @click="downloadBackup(props.row.key)"
+                >
+                  <i class="fa-solid fa-download has-text-primary"></i>
+                </button>
+                <button
+                  type="button"
+                  class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+                  title="Restore backup"
+                  :disabled="restoringKey === props.row.key"
+                  @click="confirmRestoreBackup(props.row.key)"
+                >
+                  <i class="fa-solid fa-clock-rotate-left has-text-warning"></i>
+                  <span>Restore</span>
+                </button>
+                <button
+                  type="button"
+                  class="button is-danger is-small rounded-borders text-caption-11"
+                  title="Delete backup"
+                  @click="confirmDeleteBackup(props.row.key)"
+                >
+                  <i class="fa-solid fa-trash"></i>
+                </button>
+              </div>
+            </b-table-column>
+          </b-table>
         </div>
 
         <!-- 5. Mail & SMTP (.env) -->
-        <div v-else-if="activeTab === 'email'" class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
-            <div>
-              <div class="is-size-6 has-text-weight-bold">Mail &amp; SMTP (.env)</div>
-              <div class="is-size-7 has-text-grey-light text-caption-11">
-                Configured via <code class="is-family-monospace has-text-info">.env</code> / environment variables (<code class="is-family-monospace has-text-info">SMTP_*</code>). Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+        <div v-else-if="activeTab === 'email'" class="settings-card">
+          <div class="settings-card-header">
+            <div class="settings-card-title-wrap">
+              <div class="settings-card-icon settings-card-icon--cyan">
+                <i class="fa-regular fa-envelope"></i>
+              </div>
+              <div>
+                <div class="settings-card-title">Mail &amp; SMTP (.env)</div>
+                <div class="settings-card-sub">
+                  Configured via <code class="is-family-monospace has-text-info">.env</code> (<code class="is-family-monospace has-text-info">SMTP_*</code>). Edit and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+                </div>
               </div>
             </div>
-            <span class="tag is-light is-family-monospace is-uppercase rounded-borders text-caption-10">
-              READ-ONLY
-            </span>
+            <span class="settings-readonly-pill is-family-monospace">READ-ONLY</span>
           </div>
 
-          <div v-if="runtimeEnv?.smtp" class="columns is-multiline is-variable is-2">
-            <div class="column is-12 is-6-tablet">
-              <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_ENABLED</div>
-                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.smtp.enabled ? 'has-text-primary' : 'has-text-grey-light'">
-                  {{ runtimeEnv.smtp.enabled ? 'Enabled (true)' : 'Disabled (false)' }}
-                </div>
+          <div v-if="runtimeEnv?.smtp" class="env-grid">
+            <div class="env-tile">
+              <div class="env-tile-key">SMTP_ENABLED</div>
+              <div class="env-tile-val" :class="runtimeEnv.smtp.enabled ? 'has-text-primary' : 'has-text-grey-light'">
+                {{ runtimeEnv.smtp.enabled ? 'Enabled (true)' : 'Disabled (false)' }}
               </div>
             </div>
-            <div class="column is-12 is-6-tablet">
-              <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_HOST : SMTP_PORT</div>
-                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                  {{ runtimeEnv.smtp.host ? `${runtimeEnv.smtp.host}:${runtimeEnv.smtp.port}` : 'Not configured' }}
-                </div>
+            <div class="env-tile">
+              <div class="env-tile-key">SMTP_HOST : SMTP_PORT</div>
+              <div class="env-tile-val">
+                {{ runtimeEnv.smtp.host ? `${runtimeEnv.smtp.host}:${runtimeEnv.smtp.port}` : 'Not configured' }}
               </div>
             </div>
-            <div class="column is-12 is-6-tablet">
-              <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_FROM_NAME / SMTP_FROM_ADDRESS</div>
-                <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1">
-                  {{ runtimeEnv.smtp.from_name }} &lt;{{ runtimeEnv.smtp.from_address }}&gt;
-                </div>
+            <div class="env-tile">
+              <div class="env-tile-key">SMTP_FROM_NAME / SMTP_FROM_ADDRESS</div>
+              <div class="env-tile-val ellipsis">
+                {{ runtimeEnv.smtp.from_name }} &lt;{{ runtimeEnv.smtp.from_address }}&gt;
               </div>
             </div>
-            <div class="column is-12 is-6-tablet">
-              <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_USERNAME / SMTP_PASSWORD</div>
-                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                  {{ runtimeEnv.smtp.username || '-' }} •
-                  <span :class="runtimeEnv.smtp.password_configured ? 'has-text-primary' : 'has-text-grey-light'">
-                    {{ runtimeEnv.smtp.password_configured ? 'Password set' : 'No password' }}
-                  </span>
-                </div>
+            <div class="env-tile">
+              <div class="env-tile-key">SMTP_USERNAME / SMTP_PASSWORD</div>
+              <div class="env-tile-val">
+                {{ runtimeEnv.smtp.username || '-' }} •
+                <span :class="runtimeEnv.smtp.password_configured ? 'has-text-primary' : 'has-text-grey-light'">
+                  {{ runtimeEnv.smtp.password_configured ? 'Password set' : 'No password' }}
+                </span>
               </div>
             </div>
-            <div class="column is-12 is-6-tablet">
-              <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_ENCRYPTION / SMTP_AUTH_METHOD</div>
-                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                  {{ runtimeEnv.smtp.encryption }} • {{ runtimeEnv.smtp.auth_method }}
-                </div>
+            <div class="env-tile">
+              <div class="env-tile-key">SMTP_ENCRYPTION / SMTP_AUTH_METHOD</div>
+              <div class="env-tile-val">
+                {{ runtimeEnv.smtp.encryption }} • {{ runtimeEnv.smtp.auth_method }}
               </div>
             </div>
-            <div class="column is-12 is-6-tablet">
-              <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                <div class="text-caption-10 has-text-grey-light is-family-monospace">SMTP_EHLO_DOMAIN</div>
-                <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                  {{ runtimeEnv.smtp.ehlo_domain || 'Default (localhost)' }}
-                </div>
+            <div class="env-tile">
+              <div class="env-tile-key">SMTP_EHLO_DOMAIN</div>
+              <div class="env-tile-val">
+                {{ runtimeEnv.smtp.ehlo_domain || 'Default (localhost)' }}
               </div>
             </div>
           </div>
 
-          <div class="padi-border-t pt-4 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-flex-end">
+          <div class="settings-card-footer is-justify-content-flex-end">
             <button
               type="button"
               class="button is-dark is-outlined is-small rounded-borders"
@@ -506,136 +567,121 @@
         <CronSettingsTab v-else-if="activeTab === 'cron'" />
 
         <!-- 7. Environment (.env) Overview -->
-        <div v-else-if="activeTab === 'env'" class="is-gap-2">
-          <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b">
-              <div>
-                <div class="is-size-6 has-text-weight-bold">Active Environment Configuration (.env)</div>
-                <div class="is-size-7 has-text-grey-light text-caption-11">
-                  All runtime configuration loaded from <code class="is-family-monospace has-text-info">.env</code> / environment variables. Edit <code class="is-family-monospace has-text-info">.env</code> and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+        <div v-else-if="activeTab === 'env'" class="settings-stack">
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--blue">
+                  <i class="fa-solid fa-sliders"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Active Environment Configuration (.env)</div>
+                  <div class="settings-card-sub">
+                    All runtime configuration loaded from <code class="is-family-monospace has-text-info">.env</code> / environment variables. Restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+                  </div>
                 </div>
               </div>
-              <span class="tag is-light is-family-monospace is-uppercase rounded-borders text-caption-10">
-                READ-ONLY
-              </span>
+              <span class="settings-readonly-pill is-family-monospace">READ-ONLY</span>
             </div>
 
-            <div v-if="!runtimeEnv" class="is-size-7 has-text-grey-light">Loading environment configuration...</div>
-            <div v-else class="is-gap-2">
+            <div v-if="!runtimeEnv" class="settings-empty-state">
+              <i class="fa-solid fa-spinner fa-spin mr-2"></i>Loading environment configuration...
+            </div>
+            <div v-else class="settings-stack">
               <!-- App & Database -->
-              <div>
-                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-primary mb-1">Application &amp; Database</div>
-                <div class="columns is-multiline is-variable is-2">
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">APP_ENV / APP_DEBUG</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.app_env }} • debug={{ runtimeEnv.app_debug ? 'true' : 'false' }}
-                      </div>
-                    </div>
+              <div class="env-section">
+                <div class="env-section-label has-text-primary">
+                  <i class="fa-solid fa-cube"></i> Application &amp; Database
+                </div>
+                <div class="env-grid env-grid--3">
+                  <div class="env-tile">
+                    <div class="env-tile-key">APP_ENV / APP_DEBUG</div>
+                    <div class="env-tile-val">{{ runtimeEnv.app_env }} • debug={{ runtimeEnv.app_debug ? 'true' : 'false' }}</div>
                   </div>
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">APP_HOST : APP_PORT</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.app_host }}:{{ runtimeEnv.app_port }}
-                      </div>
-                    </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">APP_HOST : APP_PORT</div>
+                    <div class="env-tile-val">{{ runtimeEnv.app_host }}:{{ runtimeEnv.app_port }}</div>
                   </div>
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">DB_DRIVER / RESPONSE_FORMAT</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.db_driver }} • {{ runtimeEnv.response_format }}
-                      </div>
-                    </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">DB_DRIVER / RESPONSE_FORMAT</div>
+                    <div class="env-tile-val">{{ runtimeEnv.db_driver }} • {{ runtimeEnv.response_format }}</div>
                   </div>
                 </div>
               </div>
 
               <!-- Security & Admin Access -->
-              <div>
-                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-warning mb-1">Security &amp; Admin Access</div>
-                <div class="columns is-multiline is-variable is-2">
-                  <div class="column is-12 is-6-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.admin_ui_enabled ? 'Enabled' : 'Disabled' }} • {{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}
-                      </div>
+              <div class="env-section">
+                <div class="env-section-label has-text-warning">
+                  <i class="fa-solid fa-lock"></i> Security &amp; Admin Access
+                </div>
+                <div class="env-grid">
+                  <div class="env-tile">
+                    <div class="env-tile-key">ADMIN_UI_ENABLED / ADMIN_ALLOWED_IPS</div>
+                    <div class="env-tile-val">
+                      {{ runtimeEnv.admin_ui_enabled ? 'Enabled' : 'Disabled' }} • {{ runtimeEnv.admin_allowed_ips || 'All IPs (*)' }}
                     </div>
                   </div>
-                  <div class="column is-12 is-6-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">CORS_ALLOWED_ORIGINS</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1" :title="runtimeEnv.cors_allowed_origins">
-                        {{ runtimeEnv.cors_allowed_origins || '*' }}
-                      </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">CORS_ALLOWED_ORIGINS</div>
+                    <div class="env-tile-val ellipsis" :title="runtimeEnv.cors_allowed_origins">
+                      {{ runtimeEnv.cors_allowed_origins || '*' }}
                     </div>
                   </div>
                 </div>
               </div>
 
               <!-- Storage & S3 -->
-              <div>
-                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-info mb-1">Storage &amp; Object Storage (S3)</div>
-                <div class="columns is-multiline is-variable is-2">
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">STORAGE_DRIVER / MAX_UPLOAD_MB</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.s3_configured ? 'has-text-primary' : ''">
-                        {{ (runtimeEnv.storage_driver || 'local').toUpperCase() }} • {{ runtimeEnv.max_upload_mb }} MB
-                      </div>
+              <div class="env-section">
+                <div class="env-section-label has-text-info">
+                  <i class="fa-solid fa-hard-drive"></i> Storage &amp; Object Storage (S3)
+                </div>
+                <div class="env-grid env-grid--3">
+                  <div class="env-tile">
+                    <div class="env-tile-key">STORAGE_DRIVER / MAX_UPLOAD_MB</div>
+                    <div class="env-tile-val" :class="runtimeEnv.s3_configured ? 'has-text-primary' : ''">
+                      {{ (runtimeEnv.storage_driver || 'local').toUpperCase() }} • {{ runtimeEnv.max_upload_mb }} MB
                     </div>
                   </div>
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">S3_ENDPOINT / S3_BUCKET</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold ellipsis mt-1" :title="runtimeEnv.s3_endpoint">
-                        {{ runtimeEnv.s3_endpoint ? `${runtimeEnv.s3_bucket || '-'} @ ${runtimeEnv.s3_endpoint}` : 'Not configured (Local)' }}
-                      </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">S3_ENDPOINT / S3_BUCKET</div>
+                    <div class="env-tile-val ellipsis" :title="runtimeEnv.s3_endpoint">
+                      {{ runtimeEnv.s3_endpoint ? `${runtimeEnv.s3_bucket || '-'} @ ${runtimeEnv.s3_endpoint}` : 'Not configured (Local)' }}
                     </div>
                   </div>
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">S3_REGION / PATH_STYLE / KEYS</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.s3_region }} • {{ runtimeEnv.s3_force_path_style ? 'path' : 'vhost' }} •
-                        <span :class="runtimeEnv.s3_configured ? 'has-text-primary' : 'has-text-grey-light'">
-                          {{ runtimeEnv.s3_configured ? 'Active' : 'Inactive' }}
-                        </span>
-                      </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">S3_REGION / PATH_STYLE / KEYS</div>
+                    <div class="env-tile-val">
+                      {{ runtimeEnv.s3_region }} • {{ runtimeEnv.s3_force_path_style ? 'path' : 'vhost' }} •
+                      <span :class="runtimeEnv.s3_configured ? 'has-text-primary' : 'has-text-grey-light'">
+                        {{ runtimeEnv.s3_configured ? 'Active' : 'Inactive' }}
+                      </span>
                     </div>
                   </div>
                 </div>
               </div>
 
               <!-- Multi-Node -->
-              <div>
-                <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-link mb-1">Multi-Node Scaling</div>
-                <div class="columns is-multiline is-variable is-2">
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">REALTIME_REDIS_URL</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1" :class="runtimeEnv.realtime_redis_enabled ? 'has-text-primary' : ''">
-                        {{ runtimeEnv.realtime_redis_enabled ? `Redis (${runtimeEnv.realtime_redis_channel})` : 'In-Memory' }}
-                      </div>
+              <div class="env-section">
+                <div class="env-section-label has-text-link">
+                  <i class="fa-solid fa-network-wired"></i> Multi-Node Scaling
+                </div>
+                <div class="env-grid env-grid--3">
+                  <div class="env-tile">
+                    <div class="env-tile-key">REALTIME_REDIS_URL</div>
+                    <div class="env-tile-val" :class="runtimeEnv.realtime_redis_enabled ? 'has-text-primary' : ''">
+                      {{ runtimeEnv.realtime_redis_enabled ? `Redis (${runtimeEnv.realtime_redis_channel})` : 'In-Memory' }}
                     </div>
                   </div>
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">CRON_ENABLED / DISTRIBUTED_LOCK</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.cron_enabled ? 'ON' : 'OFF' }} • Lock {{ runtimeEnv.cron_distributed_lock ? 'ON' : 'OFF' }}
-                      </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">CRON_ENABLED / DISTRIBUTED_LOCK</div>
+                    <div class="env-tile-val">
+                      {{ runtimeEnv.cron_enabled ? 'ON' : 'OFF' }} • Lock {{ runtimeEnv.cron_distributed_lock ? 'ON' : 'OFF' }}
                     </div>
                   </div>
-                  <div class="column is-12 is-4-tablet">
-                    <div class="p-2 padi-bg-surface padi-border rounded-borders">
-                      <div class="text-caption-10 has-text-grey-light is-family-monospace">SCHEMA_CACHE_TTL_SECS</div>
-                      <div class="is-size-7 is-family-monospace has-text-weight-bold mt-1">
-                        {{ runtimeEnv.schema_cache_ttl_secs > 0 ? `${runtimeEnv.schema_cache_ttl_secs}s` : 'Never expire (0s)' }}
-                      </div>
+                  <div class="env-tile">
+                    <div class="env-tile-key">SCHEMA_CACHE_TTL_SECS</div>
+                    <div class="env-tile-val">
+                      {{ runtimeEnv.schema_cache_ttl_secs > 0 ? `${runtimeEnv.schema_cache_ttl_secs}s` : 'Never expire (0s)' }}
                     </div>
                   </div>
                 </div>
@@ -660,9 +706,9 @@
           <b-button outlined rounded size="is-small" type="is-dark" @click="showTestEmailDialog = false"><i class="fa-solid fa-xmark"></i></b-button>
         </div>
 
-        <section class="p-5 is-gap-2">
+        <section class="p-5 is-flex is-flex-direction-column is-gap-3">
           <div>
-            <label class="is-block is-size-7 has-text-weight-bold mb-1">
+            <label class="settings-field-label">
               Recipient Email <span class="has-text-danger">*</span>
             </label>
             <input
@@ -674,7 +720,7 @@
             />
           </div>
           <div>
-            <label class="is-block is-size-7 has-text-weight-bold mb-1">
+            <label class="settings-field-label">
               Email Template
             </label>
             <select v-model="testEmailForm.template" class="input is-small is-fullwidth rounded-borders">
@@ -687,7 +733,7 @@
           </div>
         </section>
 
-        <footer class="is-flex is-flex-justify-content-flex-end px-5 py-2 padi-border-t is-gap-1">
+        <footer class="is-flex is-justify-content-flex-end px-5 py-3 padi-border-t is-gap-2">
           <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showTestEmailDialog = false">
             Cancel
           </button>
@@ -713,9 +759,9 @@
             <i class="fa-solid fa-xmark"></i>
           </b-button>
         </div>
-        <section class="p-5 is-gap-1">
+        <section class="p-5 is-flex is-flex-direction-column is-gap-3">
           <div>
-            <label class="is-block is-size-7 has-text-weight-bold mb-1">Superuser Email</label>
+            <label class="settings-field-label">Superuser Email</label>
             <input
               :value="changePasswordForm.email"
               type="email"
@@ -724,7 +770,7 @@
             />
           </div>
           <div>
-            <label class="is-block is-size-7 has-text-weight-bold mb-1">New Password</label>
+            <label class="settings-field-label">New Password</label>
             <input
               v-model="changePasswordForm.password"
               type="password"
@@ -733,7 +779,7 @@
             />
           </div>
           <div>
-            <label class="is-block is-size-7 has-text-weight-bold mb-1">Confirm New Password</label>
+            <label class="settings-field-label">Confirm New Password</label>
             <input
               v-model="changePasswordForm.confirmPassword"
               type="password"
@@ -746,7 +792,7 @@
             Updating a password rotates the account token key and signs out active sessions for that superuser.
           </div>
         </section>
-        <footer class="is-flex is-flex-justify-content-flex-end px-5 py-2 padi-border-t is-gap-1">
+        <footer class="is-flex is-justify-content-flex-end px-5 py-3 padi-border-t is-gap-2">
           <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="showChangePasswordDialog = false">
             Cancel
           </button>
@@ -808,6 +854,8 @@ const filteredTabs = computed(() => {
   if (!q) return settingTabs
   return settingTabs.filter((t) => t.title.toLowerCase().includes(q) || t.sub.toLowerCase().includes(q))
 })
+
+const currentTabMeta = computed(() => settingTabs.find((t) => t.id === activeTab.value) || settingTabs[0])
 
 const appSettings = ref({
   app_name: 'PadiBase Studio',
@@ -1191,39 +1239,348 @@ function exportSchemaJson() {
   padding: 1px 6px;
 }
 
+.settings-scroll-area {
+  background: radial-gradient(circle at top right, rgba(14, 165, 233, 0.06), transparent 42%),
+    radial-gradient(circle at top left, rgba(245, 158, 11, 0.05), transparent 36%);
+}
+
 .settings-container {
   width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  gap: 18px;
 }
 
 .settings-container-wide {
-  width: 100%;
+  max-width: 100%;
+}
+
+.settings-section-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(20, 34, 62, 0.85) 0%, rgba(12, 22, 42, 0.78) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.settings-hero-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fbbf24;
+}
+
+.settings-hero-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f8fafc;
+}
+
+.settings-hero-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.settings-hero-badge {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #7dd3fc;
+}
+
+.settings-engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fcd34d;
+}
+
+.settings-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+}
+
+.settings-readonly-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .settings-card {
-  border-radius: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: rgba(16, 27, 49, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  transition: border-color 0.2s ease;
 }
 
-.engine-badge {
-  padding: 4px 12px;
+.settings-card:hover {
+  border-color: rgba(148, 163, 184, 0.22);
 }
 
-.role-badge {
-  padding: 4px 10px;
+.settings-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.settings-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.settings-card-icon--gold {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  color: #fbbf24;
+}
+
+.settings-card-icon--cyan {
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #38bdf8;
+}
+
+.settings-card-icon--blue {
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.32);
+  color: #a5b4fc;
+}
+
+.settings-card-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.25;
+}
+
+.settings-card-sub {
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.settings-field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+
+.settings-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-action-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.settings-action-row:first-child {
+  padding-top: 0;
+}
+
+.settings-action-row:last-child {
+  padding-bottom: 0;
+}
+
+.settings-action-row + .settings-action-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.env-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.env-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.env-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.env-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 768px) {
+  .env-grid,
+  .env-grid--3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.env-tile {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(9, 17, 31, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.env-tile:hover {
+  border-color: rgba(56, 189, 248, 0.28);
+  background: rgba(12, 22, 42, 0.85);
+}
+
+.env-tile-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: #64748b;
+}
+
+.env-tile-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-top: 5px;
+  word-break: break-word;
+}
+
+.settings-role-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(9, 17, 31, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: #fcd34d;
 }
 
 .new-role-input {
-  width: 260px;
+  width: 280px;
+  max-width: 100%;
 }
 
 .backup-notice-box {
-  background-color: rgba(245, 158, 11, 0.14);
+  background-color: rgba(245, 158, 11, 0.12);
   color: #fcd34d;
-  border: 1px solid rgba(251, 191, 36, 0.35);
-  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: 12px;
   line-height: 1.5;
+}
+
+.settings-empty-state {
+  text-align: center;
+  padding: 28px 16px;
+  font-size: 12px;
+  color: #94a3b8;
+  border-radius: 12px;
+  background: rgba(9, 17, 31, 0.45);
+  border: 1px dashed rgba(148, 163, 184, 0.2);
+}
+
+.table-wrapper-card {
+  overflow-x: auto;
+  background: rgba(9, 17, 31, 0.55);
 }
 
 .text-caption-11 {

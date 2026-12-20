@@ -1,20 +1,20 @@
 <template>
-  <div class="is-gap-2">
+  <div class="is-flex is-flex-direction-column is-gap-3">
     <!-- Top Header & Actions -->
-    <div class="settings-card p-5 padi-bg-card padi-border is-gap-2 rounded-borders">
-      <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between pb-2 padi-border-b is-gap-1">
-        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
-          <div class="cron-icon-box is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center tag is-primary is-light rounded-borders">
-            <i class="fa-solid fa-clock text-caption-12"></i>
+    <div class="settings-card">
+      <div class="settings-card-header">
+        <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-2">
+          <div class="cron-icon-box">
+            <i class="fa-solid fa-clock"></i>
           </div>
           <div>
-            <div class="is-size-6 has-text-weight-bold">Cron &amp; Scheduled Tasks</div>
-            <div class="is-size-7 has-text-grey-light text-caption-11">
+            <div class="cron-card-title">Cron &amp; Scheduled Tasks</div>
+            <div class="cron-card-sub">
               Automate periodic SQL statements, data housekeeping, and HTTP API/webhook triggers.
             </div>
           </div>
         </div>
-        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-2">
           <button
             type="button"
             class="button is-dark is-outlined is-small rounded-borders"
@@ -36,38 +36,30 @@
       </div>
 
       <!-- Quick Stats Bar -->
-      <div class="columns is-multiline is-variable is-2">
-        <div class="column is-6 is-3-tablet">
-          <div class="p-2 padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Total Tasks</div>
-            <div class="is-size-5 has-text-weight-bold is-family-monospace mt-1">{{ jobs.length }}</div>
+      <div class="cron-stats-grid">
+        <div class="cron-stat-tile">
+          <div class="cron-stat-label">Total Tasks</div>
+          <div class="cron-stat-value">{{ jobs.length }}</div>
+        </div>
+        <div class="cron-stat-tile">
+          <div class="cron-stat-label">Active Tasks</div>
+          <div class="cron-stat-value has-text-primary">{{ activeCount }}</div>
+        </div>
+        <div class="cron-stat-tile">
+          <div class="cron-stat-label">Scheduler Engine</div>
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-2 mt-2 is-size-7 has-text-weight-bold">
+            <span class="pulse-dot"></span>
+            <span>15s Loop (Tokio)</span>
           </div>
         </div>
-        <div class="column is-6 is-3-tablet">
-          <div class="p-2 padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Active Tasks</div>
-            <div class="is-size-5 has-text-weight-bold has-text-primary is-family-monospace mt-1">{{ activeCount }}</div>
-          </div>
-        </div>
-        <div class="column is-6 is-3-tablet">
-          <div class="p-2 padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Scheduler Engine</div>
-            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mt-2 is-size-7 has-text-weight-bold">
-              <span class="pulse-dot"></span>
-              <span>15s Loop (Tokio)</span>
-            </div>
-          </div>
-        </div>
-        <div class="column is-6 is-3-tablet">
-          <div class="p-2 padi-bg-surface padi-border rounded-borders">
-            <div class="text-caption-10 has-text-weight-bold is-uppercase has-text-grey">Execution Support</div>
-            <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mt-2">
-              <span class="padi-badge-purple is-family-monospace rounded-borders text-caption-10">SQL</span>
-              <span class="has-text-grey">&bull;</span>
-              <span class="tag is-info is-light is-family-monospace rounded-borders text-caption-10">HTTP</span>
-              <span class="has-text-grey">&bull;</span>
-              <span class="tag is-warning is-light is-family-monospace rounded-borders text-caption-10">FN</span>
-            </div>
+        <div class="cron-stat-tile">
+          <div class="cron-stat-label">Execution Support</div>
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 mt-2">
+            <span class="padi-badge-purple is-family-monospace rounded-borders text-caption-10">SQL</span>
+            <span class="has-text-grey">&bull;</span>
+            <span class="tag is-info is-light is-family-monospace rounded-borders text-caption-10">HTTP</span>
+            <span class="has-text-grey">&bull;</span>
+            <span class="tag is-warning is-light is-family-monospace rounded-borders text-caption-10">FN</span>
           </div>
         </div>
       </div>
@@ -108,134 +100,137 @@
       </div>
 
       <!-- Tasks Table -->
-      <div v-else class="overflow-auto">
-        <table class="padi-spreadsheet-table">
-          <thead>
-            <tr>
-              <th style="width: 72px">ACTIVE</th>
-              <th>TASK DETAILS</th>
-              <th>SCHEDULE</th>
-              <th>NEXT RUN</th>
-              <th>LAST EXECUTION</th>
-              <th class="has-text-right">ACTIONS</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="job in jobs" :key="job.id">
-              <td>
-                <b-switch
-                  :model-value="job.enabled"
-                  type="is-primary"
-                  size="is-small"
-                  @update:model-value="(val) => toggleEnabled(job, val)"
-                />
-              </td>
-              <td>
-                <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1">
-                  <span class="has-text-weight-bold">{{ job.name }}</span>
-                  <span
-                    v-if="(job.job_type || 'sql').toLowerCase() === 'sql'"
-                    class="padi-badge-purple is-family-monospace rounded-borders text-caption-10"
-                  >
-                    <i class="fa-solid fa-database mr-1 text-caption-9"></i>SQL
-                  </span>
-                  <span
-                    v-else-if="(job.job_type || '').toLowerCase() === 'function'"
-                    class="tag is-warning is-light is-family-monospace rounded-borders text-caption-10"
-                  >
-                    <i class="fa-solid fa-bolt mr-1 text-caption-9"></i>FN
-                  </span>
-                  <span
-                    v-else
-                    class="tag is-info is-light is-family-monospace rounded-borders text-caption-10"
-                  >
-                    <i class="fa-solid fa-globe mr-1 text-caption-9"></i>HTTP {{ job.http_method || 'GET' }}
-                  </span>
-                </div>
-                <div
-                  class="is-family-monospace has-text-grey text-caption-10 ellipsis mt-1"
-                  style="max-width: 280px"
-                  :title="getDetailSnippet(job)"
-                >
-                  {{ getDetailSnippet(job) }}
-                </div>
-              </td>
-              <td>
-                <div class="is-family-monospace has-text-weight-bold">{{ job.schedule }}</div>
-                <div class="has-text-grey text-caption-10">{{ describeCronSchedule(job.schedule) }}</div>
-              </td>
-              <td class="is-family-monospace text-caption-11">
-                <span v-if="job.enabled && job.next_run_at">
-                  {{ formatDateTime(job.next_run_at) }}
-                </span>
-                <span v-else class="has-text-grey text-italic">Paused</span>
-              </td>
-              <td>
-                <div>
-                  <span
-                    v-if="job.last_status === 'success'"
-                    class="tag is-primary is-light is-family-monospace rounded-borders text-caption-10"
-                  >
-                    <i class="fa-solid fa-circle-check mr-1"></i>success ({{ job.last_duration_ms ?? 0 }}ms)
-                  </span>
-                  <span
-                    v-else-if="job.last_status === 'failed'"
-                    class="tag is-danger is-light is-family-monospace rounded-borders text-caption-10"
-                    :title="job.last_error || ''"
-                  >
-                    <i class="fa-solid fa-triangle-exclamation mr-1"></i>failed ({{ job.last_duration_ms ?? 0 }}ms)
-                  </span>
-                  <span v-else class="tag is-light is-family-monospace rounded-borders text-caption-10">
-                    Never run
-                  </span>
-                </div>
-                <div class="is-family-monospace has-text-grey text-caption-10 mt-1">
-                  {{ job.last_run_at ? formatDateTime(job.last_run_at) : '--' }}
-                </div>
-              </td>
-              <td class="has-text-right">
-                <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
-                  <button
-                    type="button"
-                    class="button is-dark is-outlined is-small rounded-borders text-caption-11"
-                    title="Trigger manual execution now"
-                    :disabled="runningJobId === job.id"
-                    @click="runJobNow(job)"
-                  >
-                    <i
-                      :class="runningJobId === job.id ? 'fa-solid fa-circle-notch fa-spin text-emerald' : fa-play"
-                    ></i>
-                  </button>
-                  <button
-                    type="button"
-                    class="button is-dark is-outlined is-small rounded-borders text-caption-11"
-                    title="View execution log & output"
-                    @click="openResultModal(job)"
-                  >
-                    <i class="fa-solid fa-file-lines has-text-info"></i>
-                  </button>
-                  <button
-                    type="button"
-                    class="button is-dark is-outlined is-small rounded-borders text-caption-11"
-                    title="Edit task"
-                    @click="openJobModal(job)"
-                  >
-                    <i class="fa-solid fa-pen has-text-link"></i>
-                  </button>
-                  <button
-                    type="button"
-                    class="button is-danger is-small rounded-borders text-caption-11"
-                    title="Delete task"
-                    @click="confirmDeleteJob(job)"
-                  >
-                    <i class="fa-solid fa-trash"></i>
-                  </button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <b-table
+        v-else
+        :data="jobs"
+        striped
+        hoverable
+        narrowed
+        mobile-cards
+        class="padi-buefy-table"
+      >
+        <b-table-column field="enabled" label="ACTIVE" width="76" v-slot="props">
+          <b-switch
+            :model-value="props.row.enabled"
+            type="is-primary"
+            size="is-small"
+            @update:model-value="(val) => toggleEnabled(props.row, val)"
+          />
+        </b-table-column>
+
+        <b-table-column field="name" label="TASK DETAILS" v-slot="props">
+          <div>
+            <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-1">
+              <span class="has-text-weight-bold">{{ props.row.name }}</span>
+              <span
+                v-if="(props.row.job_type || 'sql').toLowerCase() === 'sql'"
+                class="padi-badge-purple is-family-monospace rounded-borders text-caption-10"
+              >
+                <i class="fa-solid fa-database mr-1 text-caption-9"></i>SQL
+              </span>
+              <span
+                v-else-if="(props.row.job_type || '').toLowerCase() === 'function'"
+                class="tag is-warning is-light is-family-monospace rounded-borders text-caption-10"
+              >
+                <i class="fa-solid fa-bolt mr-1 text-caption-9"></i>FN
+              </span>
+              <span
+                v-else
+                class="tag is-info is-light is-family-monospace rounded-borders text-caption-10"
+              >
+                <i class="fa-solid fa-globe mr-1 text-caption-9"></i>HTTP {{ props.row.http_method || 'GET' }}
+              </span>
+            </div>
+            <div
+              class="is-family-monospace has-text-grey text-caption-10 ellipsis mt-1"
+              style="max-width: 280px"
+              :title="getDetailSnippet(props.row)"
+            >
+              {{ getDetailSnippet(props.row) }}
+            </div>
+          </div>
+        </b-table-column>
+
+        <b-table-column field="schedule" label="SCHEDULE" v-slot="props">
+          <div>
+            <div class="is-family-monospace has-text-weight-bold">{{ props.row.schedule }}</div>
+            <div class="has-text-grey text-caption-10">{{ describeCronSchedule(props.row.schedule) }}</div>
+          </div>
+        </b-table-column>
+
+        <b-table-column field="next_run_at" label="NEXT RUN" v-slot="props">
+          <span v-if="props.row.enabled && props.row.next_run_at" class="is-family-monospace text-caption-11">
+            {{ formatDateTime(props.row.next_run_at) }}
+          </span>
+          <span v-else class="has-text-grey text-italic text-caption-11">Paused</span>
+        </b-table-column>
+
+        <b-table-column field="last_status" label="LAST EXECUTION" v-slot="props">
+          <div>
+            <div>
+              <span
+                v-if="props.row.last_status === 'success'"
+                class="tag is-primary is-light is-family-monospace rounded-borders text-caption-10"
+              >
+                <i class="fa-solid fa-circle-check mr-1"></i>success ({{ props.row.last_duration_ms ?? 0 }}ms)
+              </span>
+              <span
+                v-else-if="props.row.last_status === 'failed'"
+                class="tag is-danger is-light is-family-monospace rounded-borders text-caption-10"
+                :title="props.row.last_error || ''"
+              >
+                <i class="fa-solid fa-triangle-exclamation mr-1"></i>failed ({{ props.row.last_duration_ms ?? 0 }}ms)
+              </span>
+              <span v-else class="tag is-light is-family-monospace rounded-borders text-caption-10">
+                Never run
+              </span>
+            </div>
+            <div class="is-family-monospace has-text-grey text-caption-10 mt-1">
+              {{ props.row.last_run_at ? formatDateTime(props.row.last_run_at) : '--' }}
+            </div>
+          </div>
+        </b-table-column>
+
+        <b-table-column field="actions" label="ACTIONS" v-slot="props">
+          <div class="is-flex is-align-items-center is-justify-content-flex-end is-flex-wrap-nowrap is-gap-1">
+            <button
+              type="button"
+              class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+              title="Trigger manual execution now"
+              :disabled="runningJobId === props.row.id"
+              @click="runJobNow(props.row)"
+            >
+              <i
+                :class="runningJobId === props.row.id ? 'fa-solid fa-circle-notch fa-spin text-emerald' : 'fa-solid fa-play has-text-primary'"
+              ></i>
+            </button>
+            <button
+              type="button"
+              class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+              title="View execution log & output"
+              @click="openResultModal(props.row)"
+            >
+              <i class="fa-solid fa-file-lines has-text-info"></i>
+            </button>
+            <button
+              type="button"
+              class="button is-dark is-outlined is-small rounded-borders text-caption-11"
+              title="Edit task"
+              @click="openJobModal(props.row)"
+            >
+              <i class="fa-solid fa-pen has-text-link"></i>
+            </button>
+            <button
+              type="button"
+              class="button is-danger is-small rounded-borders text-caption-11"
+              title="Delete task"
+              @click="confirmDeleteJob(props.row)"
+            >
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+        </b-table-column>
+      </b-table>
     </div>
 
     <!-- Add / Edit Scheduled Task Drawer -->
@@ -1362,10 +1357,88 @@ defineExpose({ loadCronJobs })
   border-radius: 16px;
 }
 
+<style scoped>
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: rgba(16, 27, 49, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+
+.settings-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
 .cron-icon-box {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  color: #fbbf24;
+  flex-shrink: 0;
+}
+
+.cron-card-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.25;
+}
+
+.cron-card-sub {
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.cron-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .cron-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.cron-stat-tile {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(9, 17, 31, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cron-stat-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+.cron-stat-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-top: 4px;
 }
 
 .empty-icon-box {

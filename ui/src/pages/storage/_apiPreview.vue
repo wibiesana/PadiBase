@@ -31,9 +31,23 @@
       <!-- ================= DRAWER BODY: LEFT TABS + RIGHT CONTENT ================= -->
       <div class="padi-drawer-split-body is-flex-grow-1 min-height-0 is-flex is-flex-wrap-nowrap is-clipped">
         <!-- Left Sidebar Tabs -->
-        <aside
-          class="padi-drawer-split-sidebar padi-bg-sub padi-border-r is-flex is-flex-direction-column is-flex-wrap-nowrap overflow-auto p-2 is-flex-shrink-0 w-215 gap-4"
-        >
+        <div class="padi-drawer-tabs-bar is-flex-shrink-0">
+          <button
+            type="button"
+            class="padi-tabs-scroll-btn"
+            :disabled="!canScrollTabsLeft"
+            title="Scroll tabs left"
+            @click="scrollMobileTabs(-180)"
+          >
+            <i class="fa-solid fa-chevron-left"></i>
+          </button>
+
+          <aside
+            ref="tabsSidebarRef"
+            class="padi-drawer-split-sidebar padi-bg-sub padi-border-r is-flex is-flex-direction-column is-flex-wrap-nowrap overflow-auto p-2 is-flex-shrink-0 w-215 gap-4"
+            @wheel="onMobileTabsWheel"
+            @scroll="updateTabScrollState"
+          >
           <div
             class="padi-drawer-group-label px-1 pt-1 pb-1 has-text-grey has-text-weight-bold is-uppercase text-caption-10 tracking-wide"
           >
@@ -51,7 +65,18 @@
             <i :class="[ep.icon, ep.color]"></i>
             <span>{{ ep.label }}</span>
           </button>
-        </aside>
+          </aside>
+
+          <button
+            type="button"
+            class="padi-tabs-scroll-btn"
+            :disabled="!canScrollTabsRight"
+            title="Scroll tabs right"
+            @click="scrollMobileTabs(180)"
+          >
+            <i class="fa-solid fa-chevron-right"></i>
+          </button>
+        </div>
 
         <!-- Right Content Area -->
         <div ref="contentScrollRef" class="padi-drawer-split-content is-flex-grow-1 min-width-0 min-height-0 overflow-auto p-5 padi-bg-surface pb-6">
@@ -320,6 +345,41 @@ const snippetModes = [
   { id: 'js', label: 'JS Fetch' },
   { id: 'curl', label: 'cURL' },
 ]
+
+const tabsSidebarRef = ref(null)
+const canScrollTabsLeft = ref(false)
+const canScrollTabsRight = ref(true)
+
+function updateTabScrollState() {
+  const el = tabsSidebarRef.value
+  if (!el) return
+  canScrollTabsLeft.value = el.scrollLeft > 2
+  canScrollTabsRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+}
+
+function scrollMobileTabs(delta) {
+  const el = tabsSidebarRef.value
+  if (!el) return
+  el.scrollBy({ left: delta, behavior: 'smooth' })
+  setTimeout(updateTabScrollState, 220)
+}
+
+function onMobileTabsWheel(e) {
+  const el = e.currentTarget
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    el.scrollLeft += e.deltaY
+    e.preventDefault()
+    updateTabScrollState()
+  }
+}
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) nextTick(() => setTimeout(updateTabScrollState, 80))
+  }
+)
 
 const endpointTabs = [
   { id: 'get_file', label: 'Get / View File URL', icon: 'fa-solid fa-link', color: 'text-emerald' },

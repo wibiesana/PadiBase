@@ -74,10 +74,24 @@
 
       <!-- ================= DRAWER BODY: LEFT TABS + RIGHT CONTENT ================= -->
       <div class="padi-drawer-split-body is-flex-grow-1 min-width-0 min-height-0 is-flex is-flex-wrap-nowrap is-clipped">
-        <!-- Left Sidebar Tabs -->
-        <aside
-          class="padi-drawer-split-sidebar padi-bg-sub padi-border-r is-flex is-flex-direction-column is-flex-wrap-nowrap overflow-auto p-2 is-flex-shrink-0 w-215 gap-4"
-        >
+        <!-- Left Sidebar Tabs (horizontal scrollable bar with arrow buttons on mobile) -->
+        <div class="padi-drawer-tabs-bar is-flex-shrink-0">
+          <button
+            type="button"
+            class="padi-tabs-scroll-btn"
+            :disabled="!canScrollTabsLeft"
+            title="Scroll tabs left"
+            @click="scrollMobileTabs(-180)"
+          >
+            <i class="fa-solid fa-chevron-left"></i>
+          </button>
+
+          <aside
+            ref="tabsSidebarRef"
+            class="padi-drawer-split-sidebar padi-bg-sub padi-border-r is-flex is-flex-direction-column is-flex-wrap-nowrap overflow-auto p-2 is-flex-shrink-0 w-215 gap-4"
+            @wheel="onMobileTabsWheel"
+            @scroll="updateTabScrollState"
+          >
           <!-- Resources & Security Group -->
           <div
             class="padi-drawer-group-label is-flex is-align-items-center is-justify-content-space-between px-1 pt-1 pb-1 has-text-primary has-text-weight-bold is-uppercase text-caption-10 tracking-wide"
@@ -126,7 +140,18 @@
               <span>{{ aTab.label }}</span>
             </button>
           </template>
-        </aside>
+          </aside>
+
+          <button
+            type="button"
+            class="padi-tabs-scroll-btn"
+            :disabled="!canScrollTabsRight"
+            title="Scroll tabs right"
+            @click="scrollMobileTabs(180)"
+          >
+            <i class="fa-solid fa-chevron-right"></i>
+          </button>
+        </div>
 
         <!-- Right Content Area -->
         <div ref="contentScrollRef" class="padi-drawer-split-content is-flex-grow-1 min-width-0 overflow-auto p-4 padi-bg-surface pb-6">
@@ -1166,6 +1191,43 @@ const isAuthCollection = computed(() => {
   )
 })
 
+const tabsSidebarRef = ref(null)
+const canScrollTabsLeft = ref(false)
+const canScrollTabsRight = ref(true)
+
+function updateTabScrollState() {
+  const el = tabsSidebarRef.value
+  if (!el) return
+  canScrollTabsLeft.value = el.scrollLeft > 2
+  canScrollTabsRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+}
+
+function scrollMobileTabs(delta) {
+  const el = tabsSidebarRef.value
+  if (!el) return
+  el.scrollBy({ left: delta, behavior: 'smooth' })
+  setTimeout(updateTabScrollState, 220)
+}
+
+function onMobileTabsWheel(e) {
+  const el = e.currentTarget
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    el.scrollLeft += e.deltaY
+    e.preventDefault()
+    updateTabScrollState()
+  }
+}
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) {
+      nextTick(() => setTimeout(updateTabScrollState, 80))
+    }
+  }
+)
+
 const endpointTabs = [
   { id: 'list', label: 'GET List', icon: 'fa-solid fa-list', color: 'has-text-grey-light' },
   { id: 'all', label: 'GET All', icon: 'fa-solid fa-database', color: 'has-text-grey-light' },
@@ -2058,22 +2120,72 @@ async function exportAll(format = 'postman') {
   max-width: 95vw;
 }
 
+.padi-drawer-tabs-bar {
+  display: flex;
+  align-items: stretch;
+}
+
+.padi-tabs-scroll-btn {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .padi-drawer-split-body {
     flex-direction: column !important;
   }
+  .padi-drawer-tabs-bar {
+    width: 100%;
+    align-items: center;
+    background: var(--bulma-scheme-main-bis);
+    border-bottom: 1px solid var(--bulma-border);
+    padding: 0 4px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .padi-tabs-scroll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(15, 27, 51, 0.9);
+    color: #fbbf24;
+    font-size: 11px;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: opacity 0.15s ease, background 0.15s ease;
+  }
+  .padi-tabs-scroll-btn:disabled {
+    opacity: 0.3;
+    cursor: default;
+    color: #64748b;
+  }
+  .padi-tabs-scroll-btn:not(:disabled):active {
+    background: rgba(245, 158, 11, 0.18);
+  }
   .padi-drawer-split-sidebar {
-    width: 100% !important;
+    flex: 1 1 auto !important;
+    width: auto !important;
     max-width: 100% !important;
+    min-width: 0 !important;
     flex-direction: row !important;
     flex-wrap: nowrap !important;
     overflow-x: auto !important;
     overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
     border-right: none !important;
-    border-bottom: 1px solid var(--bulma-border) !important;
+    border-bottom: none !important;
     gap: 6px !important;
-    padding: 8px 10px !important;
-    flex-shrink: 0;
+    padding: 8px 4px !important;
+    flex-shrink: 1 !important;
+  }
+  .padi-drawer-split-sidebar::-webkit-scrollbar {
+    display: none;
   }
   .padi-drawer-group-label {
     display: none !important;

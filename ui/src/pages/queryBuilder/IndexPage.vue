@@ -124,7 +124,7 @@
                 <button
                   v-if="queryOp === 'SELECT'"
                   type="button"
-                  class="padi-badge-purple is-clickable rounded-borders"
+                  class="tag padi-badge-purple is-clickable rounded-borders"
                   @click="showCustomColInput = !showCustomColInput"
                 >
                   + Custom Expr
@@ -578,7 +578,7 @@
             <div class="columns is-multiline is-variable is-3 mb-0">
               <!-- Group By & Having -->
               <div :class="queryOp === 'SELECT' ? 'column is-12 is-6-desktop' : 'column is-12'" class="min-width-0">
-                <label class="is-block is-size-7 has-text-weight-bold has-text-grey-lighter">
+                <label class="is-block is-size-7 has-text-weight-bold has-text-grey-lighter mb-2">
                   <i class="fa-solid fa-layer-group text-purple-3 mr-1"></i>
                   GROUP BY <code>.group_by()</code>
                 </label>
@@ -596,7 +596,7 @@
 
               <!-- Order By -->
               <div v-if="queryOp === 'SELECT'" class="column is-12 is-6-desktop min-width-0">
-                <div class="is-flex is-align-items-center is-justify-content-space-between">
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1 mb-2">
                   <label class="is-size-7 has-text-weight-bold has-text-grey-lighter">
                     <i class="fa-solid fa-arrow-down-a-z has-text-warning mr-1"></i>
                     ORDER BY <code>.order_by()</code>
@@ -644,7 +644,7 @@
                 </div>
 
                 <template v-else>
-                  <div v-for="(ord, idx) in orderBys" :key="idx" class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap">
+                  <div v-for="(ord, idx) in orderBys" :key="idx" class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap mb-2">
                   <select
                     v-model="ord.column"
                     class="input is-small is-flex-grow-1 min-width-0 is-family-monospace rounded-borders px-1 is-size-7 has-text-weight-bold"
@@ -2592,6 +2592,9 @@ async function runQuery() {
 }
 
 .qb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   border-radius: 14px;
 }
 
@@ -2682,5 +2685,17 @@ async function runQuery() {
   height: 28px;
   border-radius: 8px;
   background: var(--bulma-link);
+}
+
+@media (max-width: 768px) {
+  .qb-join-table-select {
+    width: 100%;
+  }
+  .qb-op-group {
+    flex-wrap: wrap !important;
+  }
+  .qb-card {
+    padding: 12px !important;
+  }
 }
 </style>
