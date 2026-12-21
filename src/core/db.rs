@@ -1,4 +1,4 @@
-//! Multi-Database Engine for padiBase (SQLite, MySQL, MariaDB, PostgreSQL)
+//! Multi-Database Engine for PadiBase (SQLite, MySQL, MariaDB, PostgreSQL)
 //! Inspired by and compatible with Padi Rust Api Framework (`padi_core::database`).
 
 use anyhow::{anyhow, Result};

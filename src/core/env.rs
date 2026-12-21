@@ -1,4 +1,4 @@
-//! Env - Ultra-Fast Single-Read Environment & Configuration Cache for padiBase
+//! Env - Ultra-Fast Single-Read Environment & Configuration Cache for PadiBase
 //!
 //! Reads `.env` and process environment variables ONCE at startup and caches
 //! both raw key-values and pre-parsed hot-path atomic flags in RAM (zero disk I/O,

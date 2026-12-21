@@ -8,7 +8,7 @@ name = "PadiBase"
 path = "src/lib.rs"
 
 [[bin]]
-name = "padiBase"
+name = "padibase"
 path = "src/main.rs"
 
 [dependencies]

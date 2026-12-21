@@ -35,6 +35,8 @@ import router from './router'
 
 const app = createApp(App)
 
+console.info(`🌾 PadiBase Studio v${__APP_VERSION__}`)
+
 app.use(createPinia())
 app.use(router)
 

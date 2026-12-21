@@ -26,7 +26,7 @@
             <span class="has-text-weight-bold is-size-6 has-text-white">
               Padi<span class="padi-brand-text">Base</span>
             </span>
-            <span class="padi-nav-studio-badge is-family-monospace">STUDIO</span>
+            <span class="padi-nav-studio-badge is-family-monospace">STUDIO v{{ appVersion }}</span>
           </div>
         </router-link>
 
@@ -119,6 +119,24 @@
         </div>
 
         <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+          <a
+            href="https://github.com/wibiesana/PadiBase"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="padi-icon-link-pill"
+            title="GitHub Repository (wibiesana/PadiBase)"
+            aria-label="Open PadiBase on GitHub"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+            </svg>
+          </a>
+          <span
+            class="padi-version-pill is-family-monospace is-hidden-mobile"
+            :title="`PadiBase Studio v${appVersion}`"
+          >
+            v{{ appVersion }}
+          </span>
           <span
             class="padi-env-pill is-family-monospace"
             :class="tablesStore.isProduction ? 'padi-env-pill--prod' : 'padi-env-pill--dev'"
@@ -174,7 +192,10 @@
               <i class="fa-solid fa-book-open"></i>
             </div>
             <div>
-              <div class="is-size-6 has-text-weight-bold">PadiBase Studio Quick Guide</div>
+              <div class="is-size-6 has-text-weight-bold">
+                PadiBase Studio Quick Guide
+                <span class="tag is-dark is-family-monospace is-size-7 ml-1">v{{ appVersion }}</span>
+              </div>
               <div class="is-size-7 has-text-grey">High-Performance Rust &amp; Axum BaaS Reference</div>
             </div>
           </div>
@@ -261,6 +282,7 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const tablesStore = useTablesStore()
+const appVersion = __APP_VERSION__
 
 const showGuideDialog = ref(false)
 const showExportApiModal = ref(false)
@@ -608,6 +630,34 @@ function handleLogout() {
   background-color: rgba(14, 165, 233, 0.16);
   color: #7dd3fc;
   border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.padi-icon-link-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: rgba(21, 34, 56, 0.55);
+  border: 1px solid var(--bulma-border);
+  color: #cbd5e1;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.padi-icon-link-pill:hover {
+  background-color: rgba(21, 34, 56, 0.95);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #ffffff;
+}
+.padi-version-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 9999px;
+  background-color: rgba(21, 34, 56, 0.55);
+  border: 1px solid var(--bulma-border);
+  color: #94a3b8;
 }
 .padi-env-pill {
   display: inline-flex;

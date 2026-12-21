@@ -1,4 +1,4 @@
-//! Response formatting & Debug Profiler for padiBase (ported from Padi Rust Api Framework)
+//! Response formatting & Debug Profiler for PadiBase (ported from Padi Rust Api Framework)
 //!
 //! Formats JSON responses according to `RESPONSE_FORMAT` (`full` | `simple` | `raw`)
 //! using lock-free cached config and zero-clone JSON envelope wrapping.

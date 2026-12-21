@@ -37,7 +37,7 @@
         </div>
 
         <div class="version-badge is-size-7 is-family-monospace">
-          v0.1.2 &bull; Padi Rust Ecosystem
+          v{{ appVersion }} &bull; Padi Rust Ecosystem
         </div>
       </div>
 
@@ -112,6 +112,10 @@
             </b-button>
           </div>
         </form>
+
+        <div class="is-hidden-tablet has-text-centered is-size-7 is-family-monospace has-text-grey mt-4">
+          v{{ appVersion }} &bull; Padi Rust Ecosystem
+        </div>
       </div>
     </div>
   </div>
@@ -126,6 +130,7 @@ import { useAuthStore } from '../../stores/auth'
 const auth = useAuthStore()
 const router = useRouter()
 const ui = useBuefyUi()
+const appVersion = __APP_VERSION__
 
 const email = ref('')
 const password = ref('')

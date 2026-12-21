@@ -214,7 +214,7 @@ fn build_backup_path(current_exe: &Path, current_version: &str) -> PathBuf {
     let stem = current_exe
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("padiBase");
+        .unwrap_or("padibase");
     let ext = current_exe
         .extension()
         .and_then(|e| e.to_str())
@@ -224,7 +224,7 @@ fn build_backup_path(current_exe: &Path, current_version: &str) -> PathBuf {
 }
 
 pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
-    let current_ver_str = env!("CARGO_PKG_VERSION");
+    let current_ver_str = env!("PADIBASE_VERSION");
     println!("🔍 Checking for updates (current: v{})...", current_ver_str);
     println!("🖥️  Detected platform: {}", platform_label());
 
@@ -232,7 +232,7 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
         .https_only(true)
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(120))
-        .user_agent(format!("padiBase/{}", current_ver_str))
+        .user_agent(format!("padibase/{}", current_ver_str))
         .build()?;
 
     let resp = client
@@ -271,7 +271,7 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     };
 
     if !is_newer && !force {
-        println!("✅ padiBase is already up to date (v{}).", current_ver_str);
+        println!("✅ padibase is already up to date (v{}).", current_ver_str);
         return Ok(());
     }
 
@@ -286,7 +286,7 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     }
 
     if check_only {
-        println!("Run 'padiBase update' to download and install this version.");
+        println!("Run 'padibase update' to download and install this version.");
         return Ok(());
     }
 
@@ -403,10 +403,10 @@ pub async fn run_self_update(check_only: bool, force: bool) -> Result<()> {
     }
 
     println!(
-        "✅ Updated padiBase to v{}! Backup saved at: {}",
+        "✅ Updated padibase to v{}! Backup saved at: {}",
         remote_ver_str,
         backup_path.display()
     );
-    println!("ℹ️  Restart any running 'padiBase serve' process to use the new version.");
+    println!("ℹ️  Restart any running 'padibase serve' process to use the new version.");
     Ok(())
 }

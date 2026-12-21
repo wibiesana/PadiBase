@@ -21,9 +21,9 @@ use crate::core::schema::{generate_id, is_safe_identifier, Collection};
 
 #[derive(Parser)]
 #[command(
-    name = "padiBase",
+    name = "padibase",
     author = "padiBase Team",
-    version = env!("CARGO_PKG_VERSION"),
+    version = env!("PADIBASE_VERSION"),
     about = "Backend-as-a-Service written in Rust",
     long_about = "High performance BaaS in Rust supporting SQLite, MySQL, MariaDB, and PostgreSQL with Realtime SSE, Dynamic Collections, Auth, and Embedded Admin Dashboard."
 )]
@@ -48,7 +48,7 @@ pub enum Commands {
         #[arg(short, long)]
         force: bool,
     },
-    /// Start the padiBase web server
+    /// Start the padibase web server
     Serve {
         /// The network interface and port to bind to (defaults to APP_HOST:APP_PORT from .env or 127.0.0.1:8085)
         #[arg(long)]
@@ -135,13 +135,13 @@ pub enum Commands {
         #[arg(short, long)]
         force: bool,
     },
-    /// Print padiBase version
+    /// Print padibase version
     Version,
 }
 
 #[derive(Subcommand)]
 pub enum MigrateCommands {
-    /// Generate a new numbered migration JSON file (e.g. `padiBase migrate make create_posts`)
+    /// Generate a new numbered migration JSON file (e.g. `padibase migrate make create_posts`)
     Make {
         /// Migration name (e.g. create_posts, add_orders)
         name: String,
@@ -167,12 +167,12 @@ pub enum AdminCommands {
 pub enum RoleCommands {
     /// List all active RBAC roles
     List,
-    /// Add a new RBAC role (e.g. `padiBase role add manager`)
+    /// Add a new RBAC role (e.g. `padibase role add manager`)
     Add {
         /// Role name (lowercase letters, digits, underscores, or hyphens)
         name: String,
     },
-    /// Remove an RBAC role (e.g. `padiBase role remove manager`)
+    /// Remove an RBAC role (e.g. `padibase role remove manager`)
     Remove {
         /// Role name to remove
         name: String,
@@ -210,7 +210,7 @@ pub enum ResourceCommands {
 pub enum CronCommands {
     /// List all configured cron jobs
     List,
-    /// Add a new cron job (e.g. `padiBase cron add "Cleanup" -s "@daily" -t sql --sql "DELETE FROM ..."`)
+    /// Add a new cron job (e.g. `padibase cron add "Cleanup" -s "@daily" -t sql --sql "DELETE FROM ..."`)
     Add {
         /// Cron job name
         name: String,
@@ -272,7 +272,7 @@ pub enum StorageCommands {
         /// Optional bucket or table name to inspect
         bucket: Option<String>,
     },
-    /// Read a stored file's contents (e.g. `padiBase storage read avatars/logo.txt` or `posts/rec123/note.md`)
+    /// Read a stored file's contents (e.g. `padibase storage read avatars/logo.txt` or `posts/rec123/note.md`)
     #[command(alias = "cat")]
     Read {
         /// Storage path (`bucket/filename` or `table/record_id/filename`)
@@ -392,12 +392,12 @@ pub async fn run_cli() -> Result<()> {
                         Err(e) => {
                             println!("\x1b[31m✗ Could not connect to database: {}\x1b[0m", e);
                             println!(
-                                "\x1b[33m💡 Verify your database server/credentials in .env or re-run 'padiBase init --force'.\x1b[0m"
+                                "\x1b[33m💡 Verify your database server/credentials in .env or re-run 'padibase init --force'.\x1b[0m"
                             );
                         }
                     }
                 }
-                println!("\n\x1b[32m🎉 Initialization complete! Run 'padiBase serve' to start the server.\x1b[0m");
+                println!("\n\x1b[32m🎉 Initialization complete! Run 'padibase serve' to start the server.\x1b[0m");
             }
         }
         Commands::Serve { http } => {
@@ -471,7 +471,8 @@ pub async fn run_cli() -> Result<()> {
 
             let addr: SocketAddr = bind_str.parse()?;
             info!(
-                "🌾 padiBase running at http://{} [env: {}, debug: {}, db: {}, format: {}, public: {}]",
+                "🌾 padibase v{} running at http://{} [env: {}, debug: {}, db: {}, format: {}, public: {}]",
+                env!("PADIBASE_VERSION"),
                 addr,
                 app_env,
                 app_debug,
@@ -583,7 +584,7 @@ pub async fn run_cli() -> Result<()> {
             if !Env::is_development() {
                 let current_env = Env::get_or("APP_ENV", "production");
                 anyhow::bail!(
-                    "Refusing to run 'padiBase seed': mock data seeding is strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to seed mock data.",
+                    "Refusing to run 'padibase seed': mock data seeding is strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to seed mock data.",
                     current_env
                 );
             }
@@ -600,7 +601,7 @@ pub async fn run_cli() -> Result<()> {
             if !Env::is_development() {
                 let current_env = Env::get_or("APP_ENV", "production");
                 anyhow::bail!(
-                    "Refusing to run 'padiBase api-collection': API collection export is disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to export API collections.",
+                    "Refusing to run 'padibase api-collection': API collection export is disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to export API collections.",
                     current_env
                 );
             }
@@ -614,7 +615,7 @@ pub async fn run_cli() -> Result<()> {
             crate::cli::updater::run_self_update(check, force).await?;
         }
         Commands::Version => {
-            println!("padiBase v{}", env!("CARGO_PKG_VERSION"));
+            println!("padibase v{}", env!("PADIBASE_VERSION"));
         }
         Commands::Migrate {
             action,
@@ -625,7 +626,7 @@ pub async fn run_cli() -> Result<()> {
             if !Env::is_development() {
                 let current_env = Env::get_or("APP_ENV", "production");
                 anyhow::bail!(
-                    "Refusing to run 'padiBase migrate': migrations are strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to run migrations.",
+                    "Refusing to run 'padibase migrate': migrations are strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to run migrations.",
                     current_env
                 );
             }
@@ -712,7 +713,7 @@ fn make_migration_file_cli(
     });
     fs::write(&file_path, serde_json::to_string_pretty(&template)?)?;
     println!("✓ Created migration: {:?}", file_path);
-    println!("👉 Edit the schema in {:?}, then run: padiBase migrate", file_path);
+    println!("👉 Edit the schema in {:?}, then run: padibase migrate", file_path);
     Ok(())
 }
 
@@ -720,7 +721,7 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
     if !migrations_dir.exists() {
         fs::create_dir_all(migrations_dir)?;
         println!(
-            "📁 Created migrations directory at {:?}. Add *.json schema files and re-run `padiBase migrate`.",
+            "📁 Created migrations directory at {:?}. Add *.json schema files and re-run `padibase migrate`.",
             migrations_dir
         );
         return Ok(());
@@ -1010,7 +1011,7 @@ fn run_init_wizard(data_dir: &Path, force: bool) -> Result<bool> {
         Env::load(env_path);
         if Env::is_production() {
             anyhow::bail!(
-                "Refusing to overwrite existing .env with 'padiBase init' while APP_ENV=production. Edit .env manually or switch APP_ENV=development first."
+                "Refusing to overwrite existing .env with 'padibase init' while APP_ENV=production. Edit .env manually or switch APP_ENV=development first."
             );
         }
         if !force {
@@ -1663,7 +1664,7 @@ async fn handle_storage_cli(state: &AppState, action: StorageCommands) -> Result
                 for (name, (count, size)) in &buckets {
                     println!("{:<28}  {:>8}  {:>12}", name, count, format_bytes(*size));
                 }
-                println!("\n👉 Inspect files in a bucket: padiBase storage list <bucket>");
+                println!("\n👉 Inspect files in a bucket: padibase storage list <bucket>");
             } else if items.is_empty() {
                 println!("ℹ No files found in bucket '{}'.", filter.unwrap_or(""));
             } else {

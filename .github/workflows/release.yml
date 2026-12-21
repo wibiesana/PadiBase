@@ -106,10 +106,10 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME}"
           if [[ "$VERSION" != v* ]]; then VERSION="v0.1.0"; fi
-          ARCHIVE="padiBase-${VERSION}-${{ matrix.asset_name }}.tar.gz"
+          ARCHIVE="padibase-${VERSION}-${{ matrix.asset_name }}.tar.gz"
           mkdir -p dist_pkg
-          cp "target/${{ matrix.target }}/release/padiBase" dist_pkg/
-          tar -C dist_pkg -czf "${ARCHIVE}" "padiBase"
+          cp "target/${{ matrix.target }}/release/padibase" dist_pkg/
+          tar -C dist_pkg -czf "${ARCHIVE}" "padibase"
 
       - name: Package Binary (Windows)
         if: matrix.archive == 'zip'
@@ -117,16 +117,16 @@ jobs:
         run: |
           $VERSION = "${{ github.ref_name }}"
           if (-not $VERSION.StartsWith("v")) { $VERSION = "v0.1.0" }
-          $ARCHIVE = "padiBase-$VERSION-${{ matrix.asset_name }}.zip"
+          $ARCHIVE = "padibase-$VERSION-${{ matrix.asset_name }}.zip"
           New-Item -ItemType Directory -Force -Path dist_pkg | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/padiBase.exe" -Destination dist_pkg/
-          Compress-Archive -Path "dist_pkg/padiBase.exe" -DestinationPath "$ARCHIVE"
+          Copy-Item "target/${{ matrix.target }}/release/padibase.exe" -Destination dist_pkg/
+          Compress-Archive -Path "dist_pkg/padibase.exe" -DestinationPath "$ARCHIVE"
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: padiBase-${{ matrix.asset_name }}
-          path: padiBase-*.${{ matrix.archive }}
+          name: padibase-${{ matrix.asset_name }}
+          path: padibase-*.${{ matrix.archive }}
 
   release:
     name: Create GitHub Release
@@ -137,7 +137,7 @@ jobs:
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: padiBase-*
+          pattern: padibase-*
           path: artifacts
           merge-multiple: true
 
