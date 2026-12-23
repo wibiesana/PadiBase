@@ -723,7 +723,27 @@ function validateRecordForm() {
   return Object.keys(errors).length === 0
 }
 
+function normalizeForCompare(val) {
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val.getTime()
+  if (val === undefined) return null
+  if (typeof val === 'object' && val !== null) return JSON.stringify(val)
+  return val
+}
+
+function hasRecordChanges() {
+  return editableFields.value.some((field) => {
+    const cur = normalizeForCompare(recordForm.value[field.name])
+    const init = normalizeForCompare(initialRecordForm.value[field.name])
+    return cur !== init
+  })
+}
+
 async function handleSaveRecord() {
+  if (props.editingRecordId && !hasRecordChanges()) {
+    emit('update:modelValue', false)
+    return
+  }
+
   if (!validateRecordForm()) {
     ui.notify({ type: 'warning', message: 'Please complete all required fields' })
     return

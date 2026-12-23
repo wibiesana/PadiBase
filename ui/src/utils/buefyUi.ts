@@ -96,7 +96,7 @@ export function useBuefyUi() {
       const title = cp?.title || opts.title || 'Confirm'
       const rawMsg = cp?.message || opts.message || ''
       const fullMessage = cp?.warningNote
-        ? `${rawMsg}<br><br><span class="tag is-danger is-light">${cp.warningNote}</span>`
+        ? `${rawMsg}<div class="padi-dialog-warning-note">${cp.warningNote}</div>`
         : rawMsg
       const okLabel = cp?.okLabel || (typeof opts.ok === 'string' ? opts.ok : opts.ok?.label) || 'OK'
       const cancelLabel = cp?.cancelLabel || (typeof opts.cancel === 'string' ? opts.cancel : 'Cancel')

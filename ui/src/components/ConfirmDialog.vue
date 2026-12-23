@@ -7,23 +7,23 @@
   >
     <div class="modal-card padi-confirm-dialog">
       <header class="modal-card-head">
-        <div class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap" style="flex: 1">
-          <div class="modal-icon-34 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center rounded-borders" :class="badgeClass">
+        <div class="is-flex is-align-items-center is-gap-1 is-flex-wrap-nowrap min-width-0" style="flex: 1">
+          <div class="modal-icon-34 is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-center rounded-borders is-flex-shrink-0" :class="badgeClass">
             <i :class="resolvedIcon" style="font-size: 16px"></i>
           </div>
-          <p class="modal-card-title is-size-6 has-text-weight-bold">{{ title }}</p>
+          <p class="modal-card-title is-size-6 has-text-weight-bold confirm-dialog-text">{{ title }}</p>
         </div>
-        <button type="button" class="delete" aria-label="close" @click="handleCancel"></button>
+        <button type="button" class="delete is-flex-shrink-0" aria-label="close" @click="handleCancel"></button>
       </header>
 
       <section class="modal-card-body is-gap-2">
-        <div style="font-size: 13px; line-height: 1.5">
+        <div class="confirm-dialog-text" style="font-size: 13px; line-height: 1.5">
           {{ message }}
         </div>
 
         <div
           v-if="warningNote"
-          class="p-2 tag is-danger is-light rounded-borders is-size-7 has-text-weight-medium"
+          class="padi-dialog-warning-note mt-0"
         >
           {{ warningNote }}
         </div>
@@ -128,7 +128,13 @@ function handleCancel() {
 
 <style scoped>
 .padi-confirm-dialog {
-  width: 100%;
-  max-width: 440px;
+  width: min(460px, 95vw);
+  max-width: 95vw;
+}
+
+.confirm-dialog-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 </style>

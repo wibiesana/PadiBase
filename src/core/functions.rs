@@ -2337,8 +2337,6 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `POST` / `DELETE` | `/api/storage/buckets/{{bucket}}` | Create or delete a storage bucket |
 | `POST` | `/api/storage/{{bucket}}` (or `/api/files/{{bucket}}`) | Upload file to a bucket (multipart) |
 | `GET` / `DELETE` | `/api/storage/{{bucket}}/{{filename}}` | Download/view or delete a file in a bucket |
-| `POST` | `/api/files/{{table}}/{{record_id}}` | Upload file attached to a table record |
-| `GET` / `DELETE` | `/api/files/{{table}}/{{record_id}}/{{filename}}` | Download/view or delete a record's file |
 | `GET` / `POST` | `/api/cron/jobs` | List or create scheduled cron jobs (Admin) |
 | `PATCH` / `DELETE` | `/api/cron/jobs/{{id}}` | Update or delete cron job (Admin) |
 | `POST` | `/api/cron/jobs/{{id}}/run` | Trigger a cron job immediately (Admin) |
@@ -2557,16 +2555,19 @@ await unsubscribe();
 ## 5. File Storage & Uploads
 
 ```ts
-// Upload to a bucket
-const formData = new FormData();
-formData.append('file', fileInput.files[0]);
-const uploaded = await padi.storage.upload('avatars', formData);
+// Upload to a bucket (pass a File/Blob or FormData)
+const uploaded = await padi.storage.upload('avatars', fileInput.files[0]);
 
-// Attach file to a table record
-await padi.files.upload('users', userId, formData);
+// Save the returned URL in any TEXT column
+await padi.table('users').update(userId, { avatar_url: uploaded.url });
 
-// Build file URL
-const url = padi.files.getUrl('users', userId, 'avatar.png');
+// Build storage file URL
+const url = padi.storage.getUrl('avatars', 'avatar.png');
+// Or shorthand / direct path:
+const downloadUrl = padi.storage.getUrl('avatars/avatar.png', { download: 1 });
+
+// Delete file from bucket
+await padi.storage.delete('avatars', 'avatar.png');
 ```
 
 ---
@@ -2575,11 +2576,15 @@ const url = padi.files.getUrl('users', userId, 'avatar.png');
 
 ```ts
 // Call custom JS function in padi_functions/
-const checkout = await padi.post('/api/fn/checkout', {
-  items: [{ item_id: 'itm_1', quantity: 2 }],
+const checkout = await padi.fn('checkout', {
+  method: 'POST',
+  body: { items: [{ item_id: 'itm_1', quantity: 2 }] },
 });
 
-// Direct HTTP helpers
+// Alias: padi.custom('path') calls /api/fn/path (or direct URL if starting with /api/)
+const stats = await padi.custom('reports/monthly');
+
+// Or direct HTTP helper
 const health = await padi.get('/api/health');
 
 // Atomic multi-table transaction

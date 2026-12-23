@@ -569,6 +569,62 @@
       :available-roles="availableRoles"
       @apply="onRuleApplied"
     />
+
+    <b-modal
+      v-model="deleteDialogOpen"
+      has-modal-card
+      :can-cancel="['escape', 'outside']"
+    >
+      <div class="modal-w-460 padi-modal-card rounded-borders">
+        <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b">
+          <div class="is-flex is-align-items-center is-gap-1 min-width-0" style="flex: 1">
+            <div class="modal-icon-34 is-flex is-align-items-center is-justify-content-center tag is-danger is-light rounded-borders is-flex-shrink-0">
+              <i class="fa-solid fa-triangle-exclamation text-body2"></i>
+            </div>
+            <div class="is-size-6 has-text-weight-bold delete-fn-title">
+              Delete Server-Side Function
+            </div>
+          </div>
+          <b-button outlined rounded size="is-small" type="is-dark" class="is-flex-shrink-0" @click="deleteDialogOpen = false">
+            <i class="fa-solid fa-xmark"></i>
+          </b-button>
+        </div>
+
+        <section class="is-gap-2">
+          <b-message type="is-danger" size="is-small" class="mb-0 delete-alert-msg">
+            Function <strong class="is-family-monospace">"padi_functions/{{ deleteTargetName }}.js"</strong> will be permanently deleted and cannot be recovered!
+          </b-message>
+
+          <div>
+            <label class="is-block is-size-7 mb-1">
+              Type <code class="has-text-danger has-text-weight-bold">delete</code> below to confirm:
+            </label>
+            <input
+              v-model="deleteConfirmText"
+              type="text"
+              placeholder="Type delete here..."
+              class="input is-small is-fullwidth is-family-monospace rounded-borders"
+              @keyup.enter="submitDeleteFunction"
+            />
+          </div>
+        </section>
+
+        <div class="is-flex is-flex-justify-content-flex-end is-gap-1 px-5 py-2 padi-border-t padi-bg-base">
+          <button type="button" class="button is-dark is-outlined is-small rounded-borders" @click="deleteDialogOpen = false">
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="button is-danger is-small rounded-borders"
+            :disabled="deleteConfirmText.trim().toLowerCase() !== 'delete' || deletingFunction"
+            @click="submitDeleteFunction"
+          >
+            <i class="fa-solid fa-trash-can text-caption-11"></i>
+            <span>Delete Permanently</span>
+          </button>
+        </div>
+      </div>
+    </b-modal>
   </main>
 </template>
 
@@ -579,7 +635,6 @@ import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { apiFetch } from '../../utils/api'
 import { buildSampleParamValue } from '../../utils/sampleParams'
 import { useTablesStore } from '../../stores/table'
-import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import ApiExampleCard from './_apiExampleCard.vue'
 import {
   RULE_PUBLIC,
@@ -1371,20 +1426,30 @@ async function createNewFunction() {
   }
 }
 
+const deleteDialogOpen = ref(false)
+const deleteTargetName = ref('')
+const deleteConfirmText = ref('')
+const deletingFunction = ref(false)
+
 function confirmDeleteFunction() {
   if (!activeName.value) return
-  const target = activeName.value
-  ui.dialog({
-    component: ConfirmDialog,
-    componentProps: {
-      title: 'Delete Server-Side Function',
-      message: `Permanently delete "padi_functions/${target}.js"?`,
-      okLabel: 'Delete',
-      variant: 'danger',
-    },
-  }).onOk(() => {
-    deleteCurrentFunction(target)
-  })
+  deleteTargetName.value = activeName.value
+  deleteConfirmText.value = ''
+  deleteDialogOpen.value = true
+}
+
+async function submitDeleteFunction() {
+  if (deleteConfirmText.value.trim().toLowerCase() !== 'delete' || !deleteTargetName.value) {
+    ui.notify({ type: 'warning', message: 'Must type "delete" to delete function' })
+    return
+  }
+  deletingFunction.value = true
+  try {
+    await deleteCurrentFunction(deleteTargetName.value)
+    deleteDialogOpen.value = false
+  } finally {
+    deletingFunction.value = false
+  }
 }
 
 async function deleteCurrentFunction(name) {
@@ -1641,5 +1706,20 @@ defineExpose({ startNew, startNewWithDraft })
   .padi-fn-tpl-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.modal-icon-34 {
+  width: 34px;
+  height: 34px;
+}
+
+.delete-fn-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.delete-alert-msg :deep(.message-body) {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 </style>

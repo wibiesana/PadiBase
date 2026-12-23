@@ -88,6 +88,14 @@
             <span class="sub-item-badge" :class="isAuthCollection(col) ? 'sub-item-badge-auth' : 'sub-item-badge-base'">
               {{ isAuthCollection(col) ? 'auth' : (col.collection_type || col.type || 'base') }}
             </span>
+            <button
+              type="button"
+              class="table-del-btn has-text-grey hover-rose"
+              title="Drop table"
+              @click.stop="openDeleteTableConfirm(col)"
+            >
+              <i class="fa-solid fa-trash-can text-caption-10"></i>
+            </button>
           </div>
         </div>
       </nav>
@@ -382,6 +390,9 @@
 
     <!-- ================= API ENDPOINTS, ACCESS RULES & RESOURCES DRAWER ================= -->
     <ApiEndpointsDrawer v-model="showApiModal" :initial-tab="apiDrawerInitialTab" />
+
+    <!-- ================= DROP TABLE CONFIRM MODAL ================= -->
+    <DeleteTableModal v-model="deleteTableDialog" :table="tableToDelete" />
   </div>
 </template>
 
@@ -395,6 +406,7 @@ import ConfirmDialog from '../../components/ConfirmDialog.vue'
 const ApiEndpointsDrawer = defineAsyncComponent(() => import('../../components/ApiEndpointsDrawer.vue'))
 const RecordDrawerModal = defineAsyncComponent(() => import('./_record.vue'))
 const StructureDrawerModal = defineAsyncComponent(() => import('./_structure.vue'))
+const DeleteTableModal = defineAsyncComponent(() => import('./_deleteTable.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -479,6 +491,14 @@ const selectedRecordRow = ref(null)
 
 const schemaModalOpen = ref(false)
 const isNewTable = ref(false)
+const deleteTableDialog = ref(false)
+const tableToDelete = ref(null)
+
+function openDeleteTableConfirm(table) {
+  if (!table) return
+  tableToDelete.value = table
+  deleteTableDialog.value = true
+}
 
 const filteredCollections = computed(() => {
   const q = tableSearch.value.trim().toLowerCase()
@@ -757,6 +777,12 @@ function exportCollectionJson() {
 
 .tracking-sub {
   letter-spacing: 0.04em;
+}
+
+.table-del-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
 }
 
 .badge-count {

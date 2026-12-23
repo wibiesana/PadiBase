@@ -410,13 +410,19 @@
       </div>
     </div>
   </b-modal>
+
+  <DeleteTableModal
+    v-model="deleteTableDialog"
+    :table="schemaForm.name ? { name: schemaForm.name } : null"
+    @deleted="emit('update:modelValue', false)"
+  />
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useBuefyUi } from '@/utils/buefyUi'
 import { useTablesStore } from '../../stores/table'
-import ConfirmDialog from '../../components/ConfirmDialog.vue'
+import DeleteTableModal from './_deleteTable.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -876,37 +882,11 @@ async function handleSaveSchema() {
   }
 }
 
+const deleteTableDialog = ref(false)
+
 function confirmDeleteTable() {
-  const name = schemaForm.value.name
-  ui.dialog({
-    component: ConfirmDialog,
-    componentProps: {
-      title: `Drop Table "${name}"`,
-      message: `Type "delete" below to confirm permanent deletion of table "${name}":`,
-      warningNote: 'All records and schema definitions for this table will be permanently lost.',
-      variant: 'danger',
-      icon: 'fa-solid fa-triangle-exclamation',
-      prompt: true,
-      promptPlaceholder: 'Type delete here...',
-      confirmKeyword: 'delete',
-      okLabel: 'Drop Table',
-      okColor: 'negative',
-      okIcon: 'fa-solid fa-trash-can',
-      cancelLabel: 'Cancel',
-    },
-  }).onOk(async (val) => {
-    if (String(val).trim().toLowerCase() !== 'delete') {
-      ui.notify({ type: 'warning', message: 'Deletion cancelled: must type "delete"' })
-      return
-    }
-    try {
-      await store.deleteTable(name)
-      emit('update:modelValue', false)
-      ui.notify({ type: 'positive', message: `Table "${name}" deleted successfully` })
-    } catch (e) {
-      ui.notify({ type: 'negative', message: e.message })
-    }
-  })
+  if (!schemaForm.value.name) return
+  deleteTableDialog.value = true
 }
 </script>
 

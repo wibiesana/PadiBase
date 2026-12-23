@@ -439,6 +439,26 @@ body {
 .padi-modal-card.modal-w-440, .padi-modal-card.modal-w-460, .modal-card.padi-confirm-dialog { width: min(460px, 95vw) !important; }
 .modal-card.export-modal-card, .modal-card.guide-modal { width: min(680px, 95vw) !important; }
 .padi-modal-card.rule-builder-card { width: min(900px, 95vw) !important; }
+.dialog.modal .modal-card { width: min(460px, 95vw) !important; }
+.dialog.modal .modal-card-title,
+.dialog.modal .modal-card-body .media-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.padi-dialog-warning-note {
+  display: block;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(241, 70, 104, 0.35);
+  background: rgba(241, 70, 104, 0.12);
+  color: #f8a5b5;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .padi-drawer-card {
   --padi-drawer-w: 640px;

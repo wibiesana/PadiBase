@@ -24,7 +24,11 @@
       <section class="is-flex-grow-1 scroll is-gap-2 px-5 py-4">
         <div class="columns is-multiline is-variable is-2">
           <div class="column is-12 is-6-tablet">
-            <b-field label="Select Bucket:">
+            <b-field
+              label="Select Bucket:"
+              :type="bucketError ? 'is-danger' : ''"
+              :message="bucketError"
+            >
               <b-select v-model="uploadBucketSelect" expanded size="is-small" custom-class="is-family-monospace">
                 <option value="" disabled>-- Choose Bucket --</option>
                 <option v-for="b in storage.buckets" :key="b.name" :value="b.name">
@@ -34,7 +38,10 @@
             </b-field>
           </div>
           <div class="column is-12 is-6-tablet">
-            <b-field label="Or New Bucket Name:">
+            <b-field
+              label="Or New Bucket Name:"
+              :type="bucketError ? 'is-danger' : ''"
+            >
               <b-input
                 v-model="uploadNewBucketName"
                 type="text"
@@ -52,35 +59,83 @@
           URL to use in your tables or apps.
         </b-message>
 
-        <b-field label="Choose File:">
-          <b-upload v-model="selectedFile" drag-drop expanded>
-            <section class="section has-text-centered" style="padding: 2rem 1rem">
-              <div class="content has-text-centered">
-                <p>
-                  <i class="fa-solid fa-cloud-arrow-up fa-2x has-text-primary"></i>
-                </p>
-                <p class="has-text-weight-bold">
-                  {{ selectedFile ? selectedFile.name : 'Drop your file here or click to upload' }}
-                </p>
-                <p class="is-size-7 has-text-grey-light">
-                  {{
-                    selectedFile
-                      ? formatBytes(selectedFile.size)
-                      : 'Images, PDFs, media & documents up to 50MB'
-                  }}
-                </p>
-              </div>
-            </section>
-          </b-upload>
-        </b-field>
-
-        <div v-if="selectedFile" class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between p-2 padi-bg-card padi-border rounded-borders mt-2">
-          <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 ellipsis">
-            <b-tag type="is-primary" attached closable @close="selectedFile = null">
-              {{ selectedFile.name }} ({{ formatBytes(selectedFile.size) }})
-            </b-tag>
+        <div v-if="showCropper && originalFile">
+          <div class="is-flex is-align-items-center is-justify-content-space-between mb-2">
+            <span class="is-size-7 has-text-weight-semibold">Crop Image</span>
+            <span class="is-size-7 has-text-grey">Drag box or corners to adjust</span>
           </div>
+          <ImageCropper
+            :file="originalFile"
+            @apply="onCropApplied"
+            @cancel="showCropper = false"
+          />
         </div>
+
+        <template v-else>
+          <b-field label="Choose File:">
+            <b-upload v-model="selectedFile" drag-drop expanded>
+              <section class="section has-text-centered" style="padding: 2rem 1rem">
+                <div class="content has-text-centered">
+                  <p>
+                    <i class="fa-solid fa-cloud-arrow-up fa-2x has-text-primary"></i>
+                  </p>
+                  <p class="has-text-weight-bold">
+                    {{ selectedFile ? selectedFile.name : 'Drop your file here or click to upload' }}
+                  </p>
+                  <p class="is-size-7 has-text-grey-light">
+                    {{
+                      selectedFile
+                        ? formatBytes(selectedFile.size)
+                        : 'Images, PDFs, media & documents up to 50MB'
+                    }}
+                  </p>
+                </div>
+              </section>
+            </b-upload>
+          </b-field>
+
+          <div v-if="selectedFile" class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-1 p-2 padi-bg-card padi-border rounded-borders mt-2">
+            <div class="is-flex is-align-items-center is-gap-1 upload-file-meta">
+              <img
+                v-if="previewUrl && isCroppableImage"
+                :src="previewUrl"
+                alt="Preview"
+                class="upload-preview-thumb rounded-borders"
+              />
+              <div class="is-flex is-flex-direction-column upload-file-text">
+                <b-tag type="is-primary" attached closable class="upload-file-tag" @close="clearSelectedFile">
+                  <span class="upload-file-name">{{ selectedFile.name }} ({{ formatBytes(selectedFile.size) }})</span>
+                </b-tag>
+                <span v-if="imageMeta" class="is-size-7 has-text-grey mt-1">
+                  {{ imageMeta.width }} × {{ imageMeta.height }} px
+                  <span v-if="isCropped" class="has-text-success ml-1">• Cropped</span>
+                </span>
+              </div>
+            </div>
+
+            <div v-if="isCroppableImage" class="is-flex is-align-items-center is-gap-1">
+              <b-button
+                v-if="isCropped"
+                size="is-small"
+                type="is-light"
+                outlined
+                @click="revertToOriginal"
+              >
+                <i class="fa-solid fa-rotate-left mr-1"></i>
+                <span>Original</span>
+              </b-button>
+              <b-button
+                size="is-small"
+                type="is-info"
+                outlined
+                @click="openCropper"
+              >
+                <i class="fa-solid fa-crop mr-1"></i>
+                <span>Crop</span>
+              </b-button>
+            </div>
+          </div>
+        </template>
 
         <div class="mt-3">
           <b-checkbox v-model="optimizeWebp" type="is-primary" size="is-small">
@@ -97,7 +152,7 @@
           type="is-primary"
           size="is-small"
           :loading="uploading"
-          :disabled="uploading || !selectedFile"
+          :disabled="uploading || !selectedFile || showCropper"
           @click="submitUpload"
         >
           <i class="fa-solid fa-arrow-up-from-bracket mr-1"></i>
@@ -109,9 +164,10 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useBuefyUi } from '@/utils/buefyUi'
 import { useStorageStore } from '../../stores/storage'
+import ImageCropper from './_imageCropper.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -124,9 +180,90 @@ const ui = useBuefyUi()
 
 const uploadBucketSelect = ref('')
 const uploadNewBucketName = ref('')
+const bucketError = ref('')
 const selectedFile = ref(null)
+const originalFile = ref(null)
+const isCropped = ref(false)
+const showCropper = ref(false)
+const previewUrl = ref('')
+const imageMeta = ref(null)
 const uploading = ref(false)
 const optimizeWebp = ref(true)
+
+const CROPPABLE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/bmp']
+
+const isCroppableImage = computed(() => {
+  if (!selectedFile.value) return false
+  return CROPPABLE_TYPES.includes((selectedFile.value.type || '').toLowerCase())
+})
+
+let ignoreNextFileReset = false
+
+function revokePreview() {
+  if (previewUrl.value) {
+    URL.revokeObjectURL(previewUrl.value)
+    previewUrl.value = ''
+  }
+  imageMeta.value = null
+}
+
+function loadImagePreview(file) {
+  revokePreview()
+  if (!file || !CROPPABLE_TYPES.includes((file.type || '').toLowerCase())) return
+  const url = URL.createObjectURL(file)
+  previewUrl.value = url
+  const img = new Image()
+  img.onload = () => {
+    if (previewUrl.value === url) {
+      imageMeta.value = { width: img.naturalWidth, height: img.naturalHeight }
+    }
+  }
+  img.src = url
+}
+
+function clearSelectedFile() {
+  selectedFile.value = null
+  originalFile.value = null
+  isCropped.value = false
+  showCropper.value = false
+  revokePreview()
+}
+
+function openCropper() {
+  if (!originalFile.value) originalFile.value = selectedFile.value
+  showCropper.value = true
+}
+
+function onCropApplied(croppedFile) {
+  ignoreNextFileReset = true
+  selectedFile.value = croppedFile
+  isCropped.value = true
+  showCropper.value = false
+  loadImagePreview(croppedFile)
+}
+
+function revertToOriginal() {
+  if (!originalFile.value) return
+  ignoreNextFileReset = true
+  selectedFile.value = originalFile.value
+  isCropped.value = false
+  loadImagePreview(originalFile.value)
+}
+
+watch(selectedFile, (file) => {
+  if (ignoreNextFileReset) {
+    ignoreNextFileReset = false
+    return
+  }
+  originalFile.value = file || null
+  isCropped.value = false
+  showCropper.value = false
+  loadImagePreview(file)
+})
+
+onBeforeUnmount(() => {
+  revokePreview()
+})
 
 async function optimizeImageToWebp(file) {
   const optimizableTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/bmp']
@@ -177,16 +314,27 @@ function formatBytes(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
 }
 
+watch(uploadBucketSelect, (selected) => {
+  if (!selected) return
+  if (uploadNewBucketName.value) uploadNewBucketName.value = ''
+  if (bucketError.value) bucketError.value = ''
+})
+
+watch(uploadNewBucketName, (newName) => {
+  if (!newName || !newName.trim()) return
+  if (uploadBucketSelect.value) uploadBucketSelect.value = ''
+  if (bucketError.value) bucketError.value = ''
+})
+
 watch(
   () => props.modelValue,
   (open) => {
     if (!open) return
-    selectedFile.value = null
+    clearSelectedFile()
     uploadNewBucketName.value = ''
-    if (storage.selectedBucket !== '__all__') {
+    bucketError.value = ''
+    if (storage.selectedBucket && storage.selectedBucket !== '__all__') {
       uploadBucketSelect.value = storage.selectedBucket
-    } else if (storage.buckets.length > 0) {
-      uploadBucketSelect.value = storage.buckets[0].name
     } else {
       uploadBucketSelect.value = ''
     }
@@ -198,9 +346,11 @@ async function submitUpload() {
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '_')
   if (!targetBucket) {
+    bucketError.value = 'Bucket is required. Please select or enter a bucket name.'
     ui.notify({ type: 'warning', message: 'Please select or enter a bucket name first.' })
     return
   }
+  bucketError.value = ''
   if (!selectedFile.value) return
 
   uploading.value = true
@@ -250,5 +400,35 @@ async function submitUpload() {
 
 .text-caption-11 {
   font-size: 11px;
+}
+
+.upload-preview-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.upload-file-meta {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.upload-file-text {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.upload-file-tag {
+  max-width: 100%;
+}
+
+.upload-file-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

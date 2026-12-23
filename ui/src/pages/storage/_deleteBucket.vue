@@ -14,9 +14,9 @@
       </div>
 
       <section class="is-gap-2">
-        <div class="badge-alert p-2 tag is-danger is-light rounded-borders is-size-7 has-text-weight-medium lh-normal">
+        <b-message type="is-danger" size="is-small" class="mb-0 delete-alert-msg">
           All files inside bucket <strong class="is-family-monospace">"{{ bucket?.name }}"</strong> will be permanently deleted and cannot be recovered!
-        </div>
+        </b-message>
 
         <div>
           <label class="is-block is-size-7 mb-1">
@@ -104,5 +104,10 @@ async function confirmDeleteBucketSubmit() {
 
 .text-caption-11 {
   font-size: 11px;
+}
+
+.delete-alert-msg :deep(.message-body) {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 </style>
