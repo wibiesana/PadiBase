@@ -56,6 +56,148 @@ fn default_realtime() -> bool {
     true
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_identity_fields() -> Vec<String> {
+    vec!["email".to_string(), "username".to_string()]
+}
+
+fn default_otp_duration() -> u64 {
+    180
+}
+
+fn default_otp_length() -> usize {
+    6
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordAuthOptions {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(
+        rename = "identityFields",
+        alias = "identity_fields",
+        default = "default_identity_fields"
+    )]
+    pub identity_fields: Vec<String>,
+}
+
+impl Default for PasswordAuthOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            identity_fields: default_identity_fields(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OtpAuthOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_otp_duration")]
+    pub duration: u64,
+    #[serde(default = "default_otp_length")]
+    pub length: usize,
+}
+
+impl Default for OtpAuthOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            duration: default_otp_duration(),
+            length: default_otp_length(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuth2ProviderConfig {
+    pub name: String,
+    #[serde(rename = "displayName", alias = "display_name", default)]
+    pub display_name: String,
+    #[serde(rename = "clientId", alias = "client_id", default)]
+    pub client_id: String,
+    #[serde(rename = "clientSecret", alias = "client_secret", default)]
+    pub client_secret: String,
+    #[serde(rename = "authUrl", alias = "auth_url", default)]
+    pub auth_url: String,
+    #[serde(rename = "tokenUrl", alias = "token_url", default)]
+    pub token_url: String,
+    #[serde(rename = "userApiUrl", alias = "user_api_url", default)]
+    pub user_api_url: String,
+    #[serde(default)]
+    pub scopes: String,
+    #[serde(default = "default_true")]
+    pub pkce: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OAuth2AuthOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub providers: Vec<OAuth2ProviderConfig>,
+}
+
+fn default_mfa_duration() -> u64 {
+    1800
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MfaAuthOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_mfa_duration")]
+    pub duration: u64,
+}
+
+impl Default for MfaAuthOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            duration: default_mfa_duration(),
+        }
+    }
+}
+
+fn default_totp_issuer() -> String {
+    "PadiBase".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TotpAuthOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_totp_issuer")]
+    pub issuer: String,
+}
+
+impl Default for TotpAuthOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            issuer: default_totp_issuer(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AuthOptions {
+    #[serde(default)]
+    pub password: PasswordAuthOptions,
+    #[serde(default)]
+    pub otp: OtpAuthOptions,
+    #[serde(default)]
+    pub totp: TotpAuthOptions,
+    #[serde(default)]
+    pub oauth2: OAuth2AuthOptions,
+    #[serde(default)]
+    pub mfa: MfaAuthOptions,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Collection {
     #[serde(default)]
@@ -114,6 +256,10 @@ pub struct Collection {
     #[serde(rename = "viewRelations", alias = "view_relations", default)]
     pub view_relations: Option<Vec<String>>,
 
+    /// Per-auth-table authentication methods configuration (password, otp, oauth2, mfa)
+    #[serde(rename = "authOptions", alias = "auth_options", default)]
+    pub auth_options: Option<AuthOptions>,
+
     #[serde(default)]
     pub created: String,
     #[serde(default)]
@@ -153,9 +299,14 @@ impl Collection {
             list_relations: None,
             all_relations: None,
             view_relations: None,
+            auth_options: None,
             created: now.clone(),
             updated: now,
         }
+    }
+
+    pub fn effective_auth_options(&self) -> AuthOptions {
+        self.auth_options.clone().unwrap_or_default()
     }
 
     pub fn effective_relation_fields(&self, relation_name: &str) -> Option<&[String]> {

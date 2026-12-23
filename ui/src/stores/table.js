@@ -61,6 +61,7 @@ export function sanitizeTablePayload(raw = {}) {
     listRelations: raw.listRelations ?? raw.list_relations ?? null,
     allRelations: raw.allRelations ?? raw.all_relations ?? null,
     viewRelations: raw.viewRelations ?? raw.view_relations ?? null,
+    authOptions: raw.authOptions ?? raw.auth_options ?? null,
   }
 }
 

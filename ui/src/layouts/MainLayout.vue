@@ -386,8 +386,8 @@ function handleLogout() {
   padding: 8px;
   overflow: hidden;
   background: linear-gradient(180deg, rgba(15, 27, 51, 0.86) 0%, rgba(9, 17, 31, 0.9) 100%);
-  backdrop-filter: blur(18px) saturate(145%);
   -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
   border-right: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.32), inset -1px 0 0 rgba(255, 255, 255, 0.08);
   transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
@@ -525,8 +525,8 @@ function handleLogout() {
   max-width: 100%;
   flex-shrink: 0;
   background: rgba(9, 17, 31, 0.72);
-  backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   z-index: 1400;
 }

@@ -6,6 +6,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::core::app::AppState;
 use crate::core::auth::{
@@ -32,6 +33,8 @@ pub struct AuthRecordPasswordRequest {
     /// `false` = 1-day session, `true` = `JWT_REMEMBER_DAYS` (default 30), omitted = `JWT_EXPIRY_DAYS` (default 14).
     #[serde(default)]
     pub remember: Option<bool>,
+    #[serde(rename = "mfaId", alias = "mfa_id", default)]
+    pub mfa_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -167,80 +170,22 @@ pub async fn auth_with_password_default(
     handle_auth_with_password(state, &col_name, payload).await
 }
 
-async fn handle_auth_with_password(
-    state: AppState,
-    collection_name: &str,
-    payload: AuthRecordPasswordRequest,
+async fn issue_auth_session(
+    state: &AppState,
+    col: &Collection,
+    row: &Value,
+    remember: Option<bool>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let col = resolve_auth_collection(&state, collection_name).await?;
-
-    let login_id = if !payload.identity.trim().is_empty() {
-        payload.identity.trim()
-    } else if !payload.email.trim().is_empty() {
-        payload.email.trim()
-    } else {
-        payload.username.trim()
-    };
-
-    if login_id.is_empty() || payload.password.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "code": 400, "message": "Identity/email and password are required." })),
-        ));
-    }
-
-    // Query record dari tabel auth (bisa login dengan email atau username).
-    // An exact email match always wins, so nobody can hijack/lock out an address by
-    // registering it as their `username`.
-    let sql = format!(
-        "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? ORDER BY CASE WHEN `email` = ? THEN 0 ELSE 1 END LIMIT 1;",
-        col.name
-    );
-    let row = match state
-        .db
-        .fetch_optional(&sql, &[Val::from(login_id), Val::from(login_id), Val::from(login_id)])
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "code": 500, "message": e.to_string() })),
-            )
-        })? {
-        Some(r) => r,
-        None => {
-            burn_dummy_verify(&payload.password);
-            return Err((
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "code": 400, "message": "Invalid credentials." })),
-            ));
-        }
-    };
-
-    let id = json_get_str(&row, "id");
-    let email = json_get_str(&row, "email");
-    let raw_role = json_get_str(&row, "role");
+    let id = json_get_str(row, "id");
+    let email = json_get_str(row, "email");
+    let raw_role = json_get_str(row, "role");
     let role = if !raw_role.trim().is_empty() {
         raw_role.trim().to_string()
     } else {
         "user".to_string()
     };
-    let password_hash = {
-        let h = json_get_str(&row, "passwordHash");
-        if !h.is_empty() {
-            h
-        } else {
-            json_get_str(&row, "password")
-        }
-    };
 
-    if !verify_password(&payload.password, &password_hash) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "code": 400, "message": "Invalid credentials." })),
-        ));
-    }
-
-    let status = json_get_str(&row, "status");
+    let status = json_get_str(row, "status");
     if !status.trim().is_empty()
         && !status.eq_ignore_ascii_case("active")
         && !status.eq_ignore_ascii_case("1")
@@ -266,7 +211,7 @@ async fn handle_auth_with_password(
         .execute(&update_login_sql, &[Val::from(&now_iso), Val::from(&id)])
         .await;
 
-    let mut token_key = json_get_str(&row, "tokenKey");
+    let mut token_key = json_get_str(row, "tokenKey");
     if token_key.is_empty() {
         if let Ok(meta) = get_table_metadata(&state.db, &col.name).await {
             if meta.has_column("tokenKey") {
@@ -292,7 +237,7 @@ async fn handle_auth_with_password(
         &email,
         &role,
         Some(col.id.clone()),
-        crate::core::auth::user_token_days(payload.remember),
+        crate::core::auth::user_token_days(remember),
         Some(&token_key),
     )
     .map_err(|e| {
@@ -302,7 +247,7 @@ async fn handle_auth_with_password(
         )
     })?;
 
-    let record = get_record(&state.db, &col, &id)
+    let record = get_record(&state.db, col, &id)
         .await
         .map_err(|e| {
             (
@@ -321,6 +266,336 @@ async fn handle_auth_with_password(
         "token": token,
         "record": record
     })))
+}
+
+async fn finalize_auth_or_mfa(
+    state: &AppState,
+    col: &Collection,
+    row: &Value,
+    method: &str,
+    mfa_id: Option<&str>,
+    remember: Option<bool>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let opts = col.effective_auth_options();
+    if !opts.mfa.enabled {
+        return issue_auth_session(state, col, row, remember).await;
+    }
+
+    // Validate account status before issuing an MFA challenge or completing sign-in.
+    let status = json_get_str(row, "status");
+    if !status.trim().is_empty()
+        && !status.eq_ignore_ascii_case("active")
+        && !status.eq_ignore_ascii_case("1")
+        && !status.eq_ignore_ascii_case("true")
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": format!("Account is currently '{}' and cannot sign in.", status.trim())
+            })),
+        ));
+    }
+
+    let record_id = json_get_str(row, "id");
+    let now_ts = chrono::Utc::now().timestamp();
+    let duration = opts.mfa.duration.clamp(60, 7200);
+    let provided_mfa_id = mfa_id.map(str::trim).unwrap_or("");
+
+    if provided_mfa_id.is_empty() {
+        // Factor 1 succeeded: create a short-lived MFA session and require a second distinct method.
+        let _ = state
+            .db
+            .execute("DELETE FROM `_mfas` WHERE `expires_at` < ?;", &[Val::Int(now_ts)])
+            .await;
+
+        let new_mfa_id = crate::core::schema::generate_id();
+        let expires_at = now_ts + duration as i64;
+        let now_iso = chrono::Utc::now().to_rfc3339();
+        state
+            .db
+            .execute(
+                "INSERT INTO `_mfas` (`id`, `collection_id`, `record_id`, `method`, `expires_at`, `created`) VALUES (?, ?, ?, ?, ?, ?);",
+                &[
+                    Val::from(&new_mfa_id),
+                    Val::from(&col.id),
+                    Val::from(&record_id),
+                    Val::from(method),
+                    Val::Int(expires_at),
+                    Val::from(&now_iso),
+                ],
+            )
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?;
+
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "code": 401,
+                "message": "Multi-factor authentication is required. Complete a second distinct auth method with this mfaId.",
+                "mfaId": new_mfa_id,
+                "expiresIn": duration,
+                "firstMethod": method,
+            })),
+        ));
+    }
+
+    // Factor 2: verify the MFA session exists, is unexpired, matches this user, and uses a different method.
+    let mfa_row = state
+        .db
+        .fetch_optional(
+            "SELECT `id`, `record_id`, `method`, `expires_at` FROM `_mfas` WHERE `id` = ? AND `collection_id` = ? LIMIT 1;",
+            &[Val::from(provided_mfa_id), Val::from(&col.id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    let Some(mfa_row) = mfa_row else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "Invalid or expired MFA session." })),
+        ));
+    };
+
+    let expires_at = mfa_row
+        .get("expires_at")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+        .unwrap_or(0);
+    if now_ts > expires_at {
+        let _ = state
+            .db
+            .execute("DELETE FROM `_mfas` WHERE `id` = ?;", &[Val::from(provided_mfa_id)])
+            .await;
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "MFA session has expired. Please start sign-in again." })),
+        ));
+    }
+
+    let mfa_record_id = json_get_str(&mfa_row, "record_id");
+    if mfa_record_id != record_id {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "MFA session does not match this account." })),
+        ));
+    }
+
+    let mfa_method = json_get_str(&mfa_row, "method");
+    if mfa_method.eq_ignore_ascii_case(method) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "Second authentication step must use a different auth method." })),
+        ));
+    }
+
+    // Single-use MFA session: consume before issuing JWT.
+    let _ = state
+        .db
+        .execute("DELETE FROM `_mfas` WHERE `id` = ?;", &[Val::from(provided_mfa_id)])
+        .await;
+
+    issue_auth_session(state, col, row, remember).await
+}
+
+fn is_sensitive_identity_col(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "password"
+            | "passwordhash"
+            | "password_hash"
+            | "tokenkey"
+            | "token_key"
+            | "remember_token"
+            | "reset_token"
+    )
+}
+
+fn is_safe_ident(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn generate_numeric_otp(length: usize) -> String {
+    let target_len = length.clamp(4, 8);
+    let mut digits = String::with_capacity(target_len);
+    while digits.len() < target_len {
+        let u = uuid::Uuid::new_v4();
+        for &b in u.as_bytes() {
+            if b < 250 {
+                digits.push((b'0' + (b % 10)) as char);
+                if digits.len() == target_len {
+                    break;
+                }
+            }
+        }
+    }
+    digits
+}
+
+fn hash_otp_code(otp_id: &str, otp_code: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(otp_id.as_bytes());
+    hasher.update(b":");
+    hasher.update(otp_code.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+fn eq_ct(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn handle_auth_with_password(
+    state: AppState,
+    collection_name: &str,
+    payload: AuthRecordPasswordRequest,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let col = resolve_auth_collection(&state, collection_name).await?;
+    let auth_opts = col.effective_auth_options();
+
+    if !auth_opts.password.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Password authentication is disabled for this table."
+            })),
+        ));
+    }
+
+    let login_id = if !payload.identity.trim().is_empty() {
+        payload.identity.trim()
+    } else if !payload.email.trim().is_empty() {
+        payload.email.trim()
+    } else {
+        payload.username.trim()
+    };
+
+    if login_id.is_empty() || payload.password.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Identity/email and password are required." })),
+        ));
+    }
+
+    // Build lookup query dynamically from configured identityFields (validated against table metadata).
+    // Always prioritize exact `email` match when `email` is allowed, so nobody can hijack/lock out an
+    // address by registering it as another identity field.
+    let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    let mut allowed_cols: Vec<String> = Vec::new();
+    for field in &auth_opts.password.identity_fields {
+        let trimmed = field.trim();
+        if trimmed.is_empty() || !is_safe_ident(trimmed) || is_sensitive_identity_col(trimmed) {
+            continue;
+        }
+        if let Some(canonical) = meta.columns.iter().find(|c| c.name.eq_ignore_ascii_case(trimmed)) {
+            if !allowed_cols.iter().any(|c| c.eq_ignore_ascii_case(&canonical.name)) {
+                allowed_cols.push(canonical.name.clone());
+            }
+        }
+    }
+
+    if allowed_cols.is_empty() {
+        for fallback in ["email", "username"] {
+            if let Some(canonical) = meta.columns.iter().find(|c| c.name.eq_ignore_ascii_case(fallback)) {
+                if !allowed_cols.iter().any(|c| c.eq_ignore_ascii_case(&canonical.name)) {
+                    allowed_cols.push(canonical.name.clone());
+                }
+            }
+        }
+    }
+
+    if allowed_cols.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": 400,
+                "message": "No valid identity columns configured for this auth table."
+            })),
+        ));
+    }
+
+    let where_clauses: Vec<String> = allowed_cols.iter().map(|c| format!("`{}` = ?", c)).collect();
+    let mut params: Vec<Val> = allowed_cols.iter().map(|_| Val::from(login_id)).collect();
+    let email_col = allowed_cols
+        .iter()
+        .find(|c| c.eq_ignore_ascii_case("email"))
+        .cloned();
+    let order_clause = if let Some(ref ec) = email_col {
+        params.push(Val::from(login_id));
+        format!(" ORDER BY CASE WHEN `{}` = ? THEN 0 ELSE 1 END", ec)
+    } else {
+        String::new()
+    };
+
+    let sql = format!(
+        "SELECT * FROM `{}` WHERE {}{} LIMIT 1;",
+        col.name,
+        where_clauses.join(" OR "),
+        order_clause
+    );
+    let row = match state
+        .db
+        .fetch_optional(&sql, &params)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })? {
+        Some(r) => r,
+        None => {
+            burn_dummy_verify(&payload.password);
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Invalid credentials." })),
+            ));
+        }
+    };
+
+    let password_hash = {
+        let h = json_get_str(&row, "passwordHash");
+        if !h.is_empty() {
+            h
+        } else {
+            json_get_str(&row, "password")
+        }
+    };
+
+    if !verify_password(&payload.password, &password_hash) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid credentials." })),
+        ));
+    }
+
+    finalize_auth_or_mfa(&state, &col, &row, "password", payload.mfa_id.as_deref(), payload.remember).await
 }
 
 /// Register endpoint: `POST /api/collections/{collection}/register`
@@ -1993,4 +2268,1404 @@ fn render_verification_result_page(
 </body>
 </html>"#
     )
+}
+
+#[derive(Deserialize)]
+pub struct RequestOtpRequest {
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub identity: String,
+    #[serde(default)]
+    pub collection: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[allow(non_snake_case)]
+pub struct AuthWithOtpRequest {
+    #[serde(alias = "otp_id", default)]
+    pub otpId: String,
+    #[serde(alias = "otp_code", alias = "code", default)]
+    pub password: String,
+    #[serde(alias = "mfa_id", default)]
+    pub mfaId: Option<String>,
+    #[serde(default)]
+    pub remember: Option<bool>,
+    #[serde(default)]
+    pub collection: Option<String>,
+}
+
+/// Auth methods discovery: `GET /api/collections/{collection}/auth-methods`
+pub async fn auth_methods(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_auth_methods(state, &collection_name).await
+}
+
+/// Shortcut auth methods discovery: `GET /api/auth/methods` (defaults to `users` collection)
+pub async fn auth_methods_default(
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_auth_methods(state, "users").await
+}
+
+async fn handle_auth_methods(
+    state: AppState,
+    collection_name: &str,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let col = resolve_auth_collection(&state, collection_name).await?;
+    let opts = col.effective_auth_options();
+
+    let public_providers: Vec<Value> = opts
+        .oauth2
+        .providers
+        .iter()
+        .filter(|p| !p.name.trim().is_empty() && !p.client_id.trim().is_empty())
+        .map(crate::core::oauth2::public_provider_json)
+        .collect();
+
+    Ok(Json(json!({
+        "password": {
+            "enabled": opts.password.enabled,
+            "identityFields": opts.password.identity_fields,
+        },
+        "otp": {
+            "enabled": opts.otp.enabled,
+            "duration": opts.otp.duration.clamp(30, 3600),
+            "length": opts.otp.length.clamp(4, 8),
+        },
+        "totp": {
+            "enabled": opts.totp.enabled,
+            "issuer": if opts.totp.issuer.trim().is_empty() {
+                "PadiBase".to_string()
+            } else {
+                opts.totp.issuer.trim().to_string()
+            },
+        },
+        "oauth2": {
+            "enabled": opts.oauth2.enabled,
+            "providers": public_providers,
+        },
+        "mfa": {
+            "enabled": opts.mfa.enabled,
+            "duration": opts.mfa.duration.clamp(60, 7200),
+        },
+    })))
+}
+
+/// Request OTP code via email: `POST /api/collections/{collection}/request-otp`
+pub async fn request_otp(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    Json(payload): Json<RequestOtpRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_request_otp(state, &collection_name, payload).await
+}
+
+/// Shortcut request OTP code: `POST /api/auth/request-otp` (defaults to `users` collection)
+pub async fn request_otp_default(
+    State(state): State<AppState>,
+    Json(payload): Json<RequestOtpRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let col_name = payload
+        .collection
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "users".to_string());
+    handle_request_otp(state, &col_name, payload).await
+}
+
+async fn handle_request_otp(
+    state: AppState,
+    collection_name: &str,
+    payload: RequestOtpRequest,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let col = resolve_auth_collection(&state, collection_name).await?;
+    let opts = col.effective_auth_options();
+
+    if !opts.otp.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "OTP authentication is disabled for this table."
+            })),
+        ));
+    }
+
+    let email_or_id = if !payload.email.trim().is_empty() {
+        payload.email.trim()
+    } else {
+        payload.identity.trim()
+    };
+
+    if email_or_id.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Email or identity is required." })),
+        ));
+    }
+
+    let duration = opts.otp.duration.clamp(30, 3600);
+    let length = opts.otp.length.clamp(4, 8);
+    let find_sql = format!(
+        "SELECT * FROM `{}` WHERE `email` = ? LIMIT 1;",
+        col.name
+    );
+    let row = state
+        .db
+        .fetch_optional(&find_sql, &[Val::from(email_or_id)])
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    let Some(row) = row else {
+        if Env::is_production() {
+            return Ok(Json(json!({
+                "otpId": crate::core::schema::generate_id(),
+                "expiresIn": duration,
+                "message": "If the account exists, a one-time password has been sent."
+            })));
+        }
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "code": 404, "message": "Account with that email was not found." })),
+        ));
+    };
+
+    let record_id = json_get_str(&row, "id");
+    let recipient_email = json_get_str(&row, "email");
+    let otp_id = crate::core::schema::generate_id();
+    let otp_code = generate_numeric_otp(length);
+    let code_hash = hash_otp_code(&otp_id, &otp_code);
+    let now_ts = chrono::Utc::now().timestamp();
+    let expires_at = now_ts + duration as i64;
+    let now_iso = chrono::Utc::now().to_rfc3339();
+
+    // Opportunistically clean up expired OTP rows
+    let _ = state
+        .db
+        .execute("DELETE FROM `_otps` WHERE `expires_at` < ?;", &[Val::Int(now_ts)])
+        .await;
+
+    state
+        .db
+        .execute(
+            "INSERT INTO `_otps` (`id`, `collection_id`, `record_id`, `code_hash`, `attempts`, `expires_at`, `created`) VALUES (?, ?, ?, ?, ?, ?, ?);",
+            &[
+                Val::from(&otp_id),
+                Val::from(&col.id),
+                Val::from(&record_id),
+                Val::from(&code_hash),
+                Val::Int(0),
+                Val::Int(expires_at),
+                Val::from(&now_iso),
+            ],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    if !recipient_email.is_empty() && recipient_email.contains('@') {
+        let email_clone = recipient_email.clone();
+        let code_clone = otp_code.clone();
+        let db_clone = state.db.clone();
+        tokio::spawn(async move {
+            let config = crate::core::email::get_smtp_config(&db_clone).await;
+            if config.enabled && config.events.otp {
+                let (app_name, app_url) = crate::core::email::get_app_meta(&db_clone).await;
+                let (subject, html) = crate::core::email::render_otp_email(
+                    config.templates.otp.as_ref(),
+                    &email_clone,
+                    &code_clone,
+                    duration,
+                    &app_name,
+                    &app_url,
+                );
+                let _ = crate::core::email::send_email_with_config(
+                    &config,
+                    &email_clone,
+                    &subject,
+                    &html,
+                )
+                .await;
+            }
+        });
+    }
+
+    if crate::core::auth::dev_secrets_visible() {
+        return Ok(Json(json!({
+            "otpId": otp_id,
+            "expiresIn": duration,
+            "otpCode": otp_code,
+            "message": "OTP generated successfully."
+        })));
+    }
+
+    Ok(Json(json!({
+        "otpId": otp_id,
+        "expiresIn": duration,
+        "message": "If the account exists, a one-time password has been sent."
+    })))
+}
+
+/// Authenticate with OTP code: `POST /api/collections/{collection}/auth-with-otp`
+pub async fn auth_with_otp(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    Json(payload): Json<AuthWithOtpRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_auth_with_otp(state, &collection_name, payload).await
+}
+
+/// Shortcut authenticate with OTP: `POST /api/auth/auth-with-otp` (defaults to `users` collection)
+pub async fn auth_with_otp_default(
+    State(state): State<AppState>,
+    Json(payload): Json<AuthWithOtpRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let col_name = payload
+        .collection
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "users".to_string());
+    handle_auth_with_otp(state, &col_name, payload).await
+}
+
+async fn handle_auth_with_otp(
+    state: AppState,
+    collection_name: &str,
+    payload: AuthWithOtpRequest,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let col = resolve_auth_collection(&state, collection_name).await?;
+    let opts = col.effective_auth_options();
+
+    if !opts.otp.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "OTP authentication is disabled for this table."
+            })),
+        ));
+    }
+
+    let otp_id = payload.otpId.trim();
+    let code = payload.password.trim();
+    if otp_id.is_empty() || code.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "otpId and OTP code are required." })),
+        ));
+    }
+
+    let otp_row = state
+        .db
+        .fetch_optional(
+            "SELECT `id`, `record_id`, `code_hash`, `attempts`, `expires_at` FROM `_otps` WHERE `id` = ? AND `collection_id` = ? LIMIT 1;",
+            &[Val::from(otp_id), Val::from(&col.id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    let Some(otp_row) = otp_row else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid or expired OTP code." })),
+        ));
+    };
+
+    let now_ts = chrono::Utc::now().timestamp();
+    let expires_at = otp_row
+        .get("expires_at")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+        .unwrap_or(0);
+    let attempts = otp_row
+        .get("attempts")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+        .unwrap_or(0);
+
+    if now_ts > expires_at || attempts >= 5 {
+        let _ = state
+            .db
+            .execute("DELETE FROM `_otps` WHERE `id` = ?;", &[Val::from(otp_id)])
+            .await;
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid or expired OTP code." })),
+        ));
+    }
+
+    let stored_hash = json_get_str(&otp_row, "code_hash");
+    let expected_hash = hash_otp_code(otp_id, code);
+    if !eq_ct(stored_hash.as_bytes(), expected_hash.as_bytes()) {
+        if attempts + 1 >= 5 {
+            let _ = state
+                .db
+                .execute("DELETE FROM `_otps` WHERE `id` = ?;", &[Val::from(otp_id)])
+                .await;
+        } else {
+            let _ = state
+                .db
+                .execute(
+                    "UPDATE `_otps` SET `attempts` = ? WHERE `id` = ?;",
+                    &[Val::Int(attempts + 1), Val::from(otp_id)],
+                )
+                .await;
+        }
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid or expired OTP code." })),
+        ));
+    }
+
+    // Single-use OTP: remove before issuing session
+    let _ = state
+        .db
+        .execute("DELETE FROM `_otps` WHERE `id` = ?;", &[Val::from(otp_id)])
+        .await;
+
+    let record_id = json_get_str(&otp_row, "record_id");
+    let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+    let user_sql = format!(
+        "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
+        col.name, meta.pk_column
+    );
+    let user_row = state
+        .db
+        .fetch_optional(&user_sql, &[Val::from(&record_id)])
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Account no longer exists." })),
+            )
+        })?;
+
+    finalize_auth_or_mfa(&state, &col, &user_row, "otp", payload.mfaId.as_deref(), payload.remember).await
+}
+
+#[derive(Deserialize)]
+#[allow(non_snake_case)]
+pub struct AuthWithOAuth2Request {
+    pub provider: String,
+    pub code: String,
+    #[serde(alias = "code_verifier", default)]
+    pub codeVerifier: Option<String>,
+    #[serde(
+        alias = "redirect_url",
+        alias = "redirectUri",
+        alias = "redirect_uri",
+        default
+    )]
+    pub redirectUrl: String,
+    #[serde(alias = "mfa_id", default)]
+    pub mfaId: Option<String>,
+    #[serde(default)]
+    pub remember: Option<bool>,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(alias = "create_data", default)]
+    pub createData: Option<Map<String, Value>>,
+}
+
+/// Authenticate with OAuth2 authorization code: `POST /api/collections/{collection}/auth-with-oauth2`
+pub async fn auth_with_oauth2(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    Json(payload): Json<AuthWithOAuth2Request>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_auth_with_oauth2(state, &collection_name, payload).await
+}
+
+/// Shortcut authenticate with OAuth2: `POST /api/auth/auth-with-oauth2` (defaults to `users` collection)
+pub async fn auth_with_oauth2_default(
+    State(state): State<AppState>,
+    Json(payload): Json<AuthWithOAuth2Request>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let col_name = payload
+        .collection
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "users".to_string());
+    handle_auth_with_oauth2(state, &col_name, payload).await
+}
+
+async fn insert_external_auth_link(
+    db: &crate::core::db::DbPool,
+    collection_id: &str,
+    record_id: &str,
+    provider: &str,
+    provider_id: &str,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let link_id = crate::core::schema::generate_id();
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    db.execute(
+        "INSERT INTO `_external_auths` (`id`, `collection_id`, `record_id`, `provider`, `provider_id`, `created`, `updated`) VALUES (?, ?, ?, ?, ?, ?, ?);",
+        &[
+            Val::from(&link_id),
+            Val::from(collection_id),
+            Val::from(record_id),
+            Val::from(provider),
+            Val::from(provider_id),
+            Val::from(&now_iso),
+            Val::from(&now_iso),
+        ],
+    )
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+    Ok(())
+}
+
+async fn handle_auth_with_oauth2(
+    state: AppState,
+    collection_name: &str,
+    payload: AuthWithOAuth2Request,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let col = resolve_auth_collection(&state, collection_name).await?;
+    let opts = col.effective_auth_options();
+
+    if !opts.oauth2.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "OAuth2 authentication is disabled for this table."
+            })),
+        ));
+    }
+
+    let provider_name = payload.provider.trim();
+    let code = payload.code.trim();
+    let redirect_url = payload.redirectUrl.trim();
+    if provider_name.is_empty() || code.is_empty() || redirect_url.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": 400,
+                "message": "provider, code, and redirectUrl are required."
+            })),
+        ));
+    }
+
+    let cfg = opts
+        .oauth2
+        .providers
+        .iter()
+        .find(|p| p.name.trim().eq_ignore_ascii_case(provider_name))
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "code": 400,
+                    "message": format!("OAuth2 provider '{}' is not configured.", provider_name)
+                })),
+            )
+        })?;
+
+    let resolved = crate::core::oauth2::resolve_provider(cfg);
+    if resolved.client_id.is_empty() || resolved.client_secret.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": 400,
+                "message": format!("OAuth2 provider '{}' is missing clientId or clientSecret.", resolved.name)
+            })),
+        ));
+    }
+
+    let user_info = crate::core::oauth2::exchange_code_and_fetch_user(
+        &resolved,
+        code,
+        redirect_url,
+        payload.codeVerifier.as_deref(),
+    )
+    .await
+    .map_err(|msg| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": msg })),
+        )
+    })?;
+
+    let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    let mut resolved_user_row: Option<Value> = None;
+    let mut is_new = false;
+
+    // Case A: Look up existing link in `_external_auths`
+    let existing_link = state
+        .db
+        .fetch_optional(
+            "SELECT `id`, `record_id` FROM `_external_auths` WHERE `collection_id` = ? AND `provider` = ? AND `provider_id` = ? LIMIT 1;",
+            &[
+                Val::from(&col.id),
+                Val::from(&resolved.name),
+                Val::from(&user_info.provider_id),
+            ],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    if let Some(link_row) = existing_link {
+        let link_id = json_get_str(&link_row, "id");
+        let record_id = json_get_str(&link_row, "record_id");
+        let user_sql = format!(
+            "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
+            col.name, meta.pk_column
+        );
+        if let Some(u) = state
+            .db
+            .fetch_optional(&user_sql, &[Val::from(&record_id)])
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?
+        {
+            resolved_user_row = Some(u);
+        } else {
+            // Stale link pointing to deleted user record
+            let _ = state
+                .db
+                .execute(
+                    "DELETE FROM `_external_auths` WHERE `id` = ?;",
+                    &[Val::from(&link_id)],
+                )
+                .await;
+        }
+    }
+
+    // Case B: Link to an existing account with matching verified email
+    if resolved_user_row.is_none() && user_info.email_verified && !user_info.email.is_empty() {
+        let find_email_sql = format!(
+            "SELECT * FROM `{}` WHERE `email` = ? LIMIT 1;",
+            col.name
+        );
+        if let Some(u) = state
+            .db
+            .fetch_optional(&find_email_sql, &[Val::from(&user_info.email)])
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?
+        {
+            let record_id = json_get_str(&u, &meta.pk_column);
+            insert_external_auth_link(
+                &state.db,
+                &col.id,
+                &record_id,
+                &resolved.name,
+                &user_info.provider_id,
+            )
+            .await?;
+            resolved_user_row = Some(u);
+        }
+    }
+
+    // Case C: Create a brand-new user record and link it
+    let user_row = match resolved_user_row {
+        Some(u) => u,
+        None => {
+            let mut data = payload.createData.unwrap_or_default();
+            strip_privileged_fields_ci(
+                &mut data,
+                false,
+                &[
+                    "passwordHash",
+                    "remember_token",
+                    "last_login_at",
+                    "tokenKey",
+                    "role",
+                    "status",
+                    "email_verified_at",
+                ],
+            );
+
+            let email = if !user_info.email.is_empty() {
+                user_info.email.clone()
+            } else {
+                format!("{}_{}@oauth.local", resolved.name, user_info.provider_id)
+            };
+
+            data.insert("email".to_string(), Value::String(email));
+            data.insert("password".to_string(), Value::String(generate_token_key()));
+            data.insert("tokenKey".to_string(), Value::String(generate_token_key()));
+            if meta.has_column("role") {
+                data.insert("role".to_string(), Value::String("user".to_string()));
+            }
+            if meta.has_column("status") {
+                data.insert("status".to_string(), Value::String("active".to_string()));
+            }
+            if meta.has_column("name") && !user_info.name.is_empty() {
+                data.insert("name".to_string(), Value::String(user_info.name.clone()));
+            }
+            if meta.has_column("avatar") && !user_info.avatar_url.is_empty() {
+                data.insert(
+                    "avatar".to_string(),
+                    Value::String(user_info.avatar_url.clone()),
+                );
+            }
+            if meta.has_column("username") && !user_info.username.is_empty() {
+                let check_uname_sql = format!(
+                    "SELECT `id` FROM `{}` WHERE `username` = ? LIMIT 1;",
+                    col.name
+                );
+                let taken = state
+                    .db
+                    .fetch_optional(&check_uname_sql, &[Val::from(&user_info.username)])
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some();
+                if !taken {
+                    data.insert(
+                        "username".to_string(),
+                        Value::String(user_info.username.clone()),
+                    );
+                }
+            }
+            if meta.has_column("email_verified_at") && user_info.email_verified {
+                data.insert(
+                    "email_verified_at".to_string(),
+                    Value::from(chrono::Utc::now().timestamp()),
+                );
+            }
+
+            let created = create_record(&state.db, &col, data).await.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "code": 400, "message": e.to_string() })),
+                )
+            })?;
+
+            insert_external_auth_link(
+                &state.db,
+                &col.id,
+                &created.id,
+                &resolved.name,
+                &user_info.provider_id,
+            )
+            .await?;
+
+            is_new = true;
+            let user_sql = format!(
+                "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
+                col.name, meta.pk_column
+            );
+            state
+                .db
+                .fetch_optional(&user_sql, &[Val::from(&created.id)])
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "code": 500, "message": e.to_string() })),
+                    )
+                })?
+                .ok_or_else(|| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "code": 500, "message": "Failed to load newly created OAuth2 user." })),
+                    )
+                })?
+        }
+    };
+
+    let Json(mut session_val) =
+        finalize_auth_or_mfa(&state, &col, &user_row, "oauth2", payload.mfaId.as_deref(), payload.remember).await?;
+    if let Some(obj) = session_val.as_object_mut() {
+        obj.insert(
+            "meta".to_string(),
+            json!({
+                "id": user_info.provider_id,
+                "provider": resolved.name,
+                "email": user_info.email,
+                "name": user_info.name,
+                "avatarUrl": user_info.avatar_url,
+                "isNew": is_new,
+                "rawUser": user_info.raw_user,
+            }),
+        );
+    }
+    Ok(Json(session_val))
+}
+
+#[derive(Deserialize)]
+pub struct TotpCodeRequest {
+    #[serde(alias = "password", default)]
+    pub code: String,
+}
+
+#[derive(Deserialize)]
+pub struct TotpDisableRequest {
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[allow(non_snake_case)]
+pub struct AuthWithTotpRequest {
+    #[serde(alias = "mfa_id", default)]
+    pub mfaId: Option<String>,
+    #[serde(default)]
+    pub identity: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(alias = "password", default)]
+    pub code: String,
+    #[serde(default)]
+    pub remember: Option<bool>,
+    #[serde(default)]
+    pub collection: Option<String>,
+}
+
+async fn require_authenticated_auth_user(
+    state: &AppState,
+    collection_name: &str,
+    headers: &HeaderMap,
+) -> Result<(Collection, String, String), (StatusCode, Json<Value>)> {
+    let claims = authenticate_headers(headers)?.ok_or_else(|| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "Authentication required." })),
+        )
+    })?;
+    check_session(state, headers).await?;
+    let col = resolve_auth_collection(state, collection_name).await?;
+    verify_collection_claim(&claims, &col)?;
+    Ok((col, claims.sub, claims.email))
+}
+
+/// Check TOTP enrollment status: `GET /api/collections/{collection}/totp/status`
+pub async fn totp_status(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_status(state, &collection_name, headers).await
+}
+
+pub async fn totp_status_default(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_status(state, "users", headers).await
+}
+
+async fn handle_totp_status(
+    state: AppState,
+    collection_name: &str,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (col, user_id, _email) =
+        require_authenticated_auth_user(&state, collection_name, &headers).await?;
+    let opts = col.effective_auth_options();
+
+    let row = state
+        .db
+        .fetch_optional(
+            "SELECT `verified` FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ? LIMIT 1;",
+            &[Val::from(&col.id), Val::from(&user_id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    let verified = row
+        .as_ref()
+        .and_then(|r| r.get("verified"))
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+        .unwrap_or(0)
+        != 0;
+
+    Ok(Json(json!({
+        "available": opts.totp.enabled,
+        "enabled": verified,
+    })))
+}
+
+/// Start Google Authenticator / TOTP enrollment: `POST /api/collections/{collection}/totp/setup`
+pub async fn totp_setup(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_setup(state, &collection_name, headers).await
+}
+
+pub async fn totp_setup_default(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_setup(state, "users", headers).await
+}
+
+async fn handle_totp_setup(
+    state: AppState,
+    collection_name: &str,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (col, user_id, email) =
+        require_authenticated_auth_user(&state, collection_name, &headers).await?;
+    let opts = col.effective_auth_options();
+
+    if !opts.totp.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Authenticator App (TOTP) is disabled for this table."
+            })),
+        ));
+    }
+
+    let existing = state
+        .db
+        .fetch_optional(
+            "SELECT `id`, `verified` FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ? LIMIT 1;",
+            &[Val::from(&col.id), Val::from(&user_id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    if let Some(row) = existing {
+        let verified = row
+            .get("verified")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+            .unwrap_or(0)
+            != 0;
+        if verified {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "code": 400,
+                    "message": "Authenticator app is already enabled. Disable it first to reconfigure."
+                })),
+            ));
+        }
+        // Remove previous unverified setup attempt
+        let _ = state
+            .db
+            .execute(
+                "DELETE FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ? AND `verified` = 0;",
+                &[Val::from(&col.id), Val::from(&user_id)],
+            )
+            .await;
+    }
+
+    let secret = crate::core::totp::generate_base32_secret();
+    let issuer = if opts.totp.issuer.trim().is_empty() {
+        "PadiBase".to_string()
+    } else {
+        opts.totp.issuer.trim().to_string()
+    };
+    let account = if !email.trim().is_empty() {
+        email.trim().to_string()
+    } else {
+        user_id.clone()
+    };
+    let otpauth_url = crate::core::totp::build_otpauth_uri(&issuer, &account, &secret);
+    let id = crate::core::schema::generate_id();
+    let now_iso = chrono::Utc::now().to_rfc3339();
+
+    state
+        .db
+        .execute(
+            "INSERT INTO `_totp_secrets` (`id`, `collection_id`, `record_id`, `secret`, `verified`, `last_used_step`, `created`, `updated`) VALUES (?, ?, ?, ?, 0, 0, ?, ?);",
+            &[
+                Val::from(&id),
+                Val::from(&col.id),
+                Val::from(&user_id),
+                Val::from(&secret),
+                Val::from(&now_iso),
+                Val::from(&now_iso),
+            ],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    Ok(Json(json!({
+        "secret": secret,
+        "otpauthUrl": otpauth_url,
+        "issuer": issuer,
+        "account": account,
+    })))
+}
+
+/// Confirm TOTP enrollment with first 6-digit code: `POST /api/collections/{collection}/totp/confirm`
+pub async fn totp_confirm(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<TotpCodeRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_confirm(state, &collection_name, headers, payload).await
+}
+
+pub async fn totp_confirm_default(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<TotpCodeRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_confirm(state, "users", headers, payload).await
+}
+
+async fn handle_totp_confirm(
+    state: AppState,
+    collection_name: &str,
+    headers: HeaderMap,
+    payload: TotpCodeRequest,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (col, user_id, _email) =
+        require_authenticated_auth_user(&state, collection_name, &headers).await?;
+    let opts = col.effective_auth_options();
+
+    if !opts.totp.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Authenticator App (TOTP) is disabled for this table."
+            })),
+        ));
+    }
+
+    let row = state
+        .db
+        .fetch_optional(
+            "SELECT `id`, `secret`, `verified` FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ? LIMIT 1;",
+            &[Val::from(&col.id), Val::from(&user_id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "No pending TOTP setup found. Call /totp/setup first." })),
+            )
+        })?;
+
+    let id = json_get_str(&row, "id");
+    let secret = json_get_str(&row, "secret");
+    let now_unix = chrono::Utc::now().timestamp().max(0) as u64;
+    let Some(matched_step) = crate::core::totp::verify_totp(&secret, &payload.code, now_unix, 0)
+    else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid 6-digit authenticator code." })),
+        ));
+    };
+
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    state
+        .db
+        .execute(
+            "UPDATE `_totp_secrets` SET `verified` = 1, `last_used_step` = ?, `updated` = ? WHERE `id` = ?;",
+            &[Val::Int(matched_step as i64), Val::from(&now_iso), Val::from(&id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    Ok(Json(json!({
+        "enabled": true,
+        "message": "Authenticator app enabled successfully."
+    })))
+}
+
+/// Disable TOTP for current user (requires valid TOTP code OR current password): `POST /api/collections/{collection}/totp/disable`
+pub async fn totp_disable(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<TotpDisableRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_disable(state, &collection_name, headers, payload).await
+}
+
+pub async fn totp_disable_default(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<TotpDisableRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_totp_disable(state, "users", headers, payload).await
+}
+
+async fn handle_totp_disable(
+    state: AppState,
+    collection_name: &str,
+    headers: HeaderMap,
+    payload: TotpDisableRequest,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (col, user_id, _email) =
+        require_authenticated_auth_user(&state, collection_name, &headers).await?;
+
+    let code_opt = payload.code.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let pass_opt = payload.password.as_deref().filter(|s| !s.is_empty());
+    if code_opt.is_none() && pass_opt.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": 400,
+                "message": "Provide either a valid authenticator code or your current password to disable TOTP."
+            })),
+        ));
+    }
+
+    let mut authorized = false;
+
+    if let Some(code) = code_opt {
+        if let Some(row) = state
+            .db
+            .fetch_optional(
+                "SELECT `secret`, `last_used_step` FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ? AND `verified` = 1 LIMIT 1;",
+                &[Val::from(&col.id), Val::from(&user_id)],
+            )
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?
+        {
+            let secret = json_get_str(&row, "secret");
+            let last_step = row
+                .get("last_used_step")
+                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+                .unwrap_or(0);
+            let now_unix = chrono::Utc::now().timestamp().max(0) as u64;
+            if crate::core::totp::verify_totp(&secret, code, now_unix, last_step).is_some() {
+                authorized = true;
+            }
+        }
+    }
+
+    if !authorized {
+        if let Some(password) = pass_opt {
+            let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?;
+            let sql = format!(
+                "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
+                col.name, meta.pk_column
+            );
+            if let Some(user_row) = state
+                .db
+                .fetch_optional(&sql, &[Val::from(&user_id)])
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "code": 500, "message": e.to_string() })),
+                    )
+                })?
+            {
+                let hash = {
+                    let h = json_get_str(&user_row, "passwordHash");
+                    if !h.is_empty() {
+                        h
+                    } else {
+                        json_get_str(&user_row, "password")
+                    }
+                };
+                if verify_password(password, &hash) {
+                    authorized = true;
+                }
+            }
+        }
+    }
+
+    if !authorized {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "Invalid authenticator code or password." })),
+        ));
+    }
+
+    state
+        .db
+        .execute(
+            "DELETE FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ?;",
+            &[Val::from(&col.id), Val::from(&user_id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    Ok(Json(json!({
+        "enabled": false,
+        "message": "Authenticator app disabled."
+    })))
+}
+
+/// Authenticate with Google Authenticator / TOTP code (standalone or MFA step 2): `POST /api/collections/{collection}/auth-with-totp`
+pub async fn auth_with_totp(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    Json(payload): Json<AuthWithTotpRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    handle_auth_with_totp(state, &collection_name, payload).await
+}
+
+pub async fn auth_with_totp_default(
+    State(state): State<AppState>,
+    Json(payload): Json<AuthWithTotpRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let col_name = payload
+        .collection
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "users".to_string());
+    handle_auth_with_totp(state, &col_name, payload).await
+}
+
+async fn handle_auth_with_totp(
+    state: AppState,
+    collection_name: &str,
+    payload: AuthWithTotpRequest,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let col = resolve_auth_collection(&state, collection_name).await?;
+    let opts = col.effective_auth_options();
+
+    if !opts.totp.enabled {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Authenticator App (TOTP) is disabled for this table."
+            })),
+        ));
+    }
+
+    let code = payload.code.trim();
+    if code.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "6-digit authenticator code is required." })),
+        ));
+    }
+
+    let meta = get_table_metadata(&state.db, &col.name).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    let mfa_id_trimmed = payload.mfaId.as_deref().map(str::trim).unwrap_or("");
+    let user_row = if !mfa_id_trimmed.is_empty() {
+        let mfa_row = state
+            .db
+            .fetch_optional(
+                "SELECT `record_id` FROM `_mfas` WHERE `id` = ? AND `collection_id` = ? LIMIT 1;",
+                &[Val::from(mfa_id_trimmed), Val::from(&col.id)],
+            )
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?
+            .ok_or_else(|| {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "code": 401, "message": "Invalid or expired MFA session." })),
+                )
+            })?;
+        let record_id = json_get_str(&mfa_row, "record_id");
+        let sql = format!(
+            "SELECT * FROM `{}` WHERE `{}` = ? LIMIT 1;",
+            col.name, meta.pk_column
+        );
+        state
+            .db
+            .fetch_optional(&sql, &[Val::from(&record_id)])
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?
+    } else {
+        let login_id = if !payload.identity.trim().is_empty() {
+            payload.identity.trim()
+        } else {
+            payload.email.trim()
+        };
+        if login_id.is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "identity/email or mfaId is required." })),
+            ));
+        }
+        let sql = if meta.has_column("username") {
+            format!(
+                "SELECT * FROM `{}` WHERE `email` = ? OR `username` = ? ORDER BY CASE WHEN `email` = ? THEN 0 ELSE 1 END LIMIT 1;",
+                col.name
+            )
+        } else {
+            format!("SELECT * FROM `{}` WHERE `email` = ? LIMIT 1;", col.name)
+        };
+        let params: Vec<Val> = if meta.has_column("username") {
+            vec![Val::from(login_id), Val::from(login_id), Val::from(login_id)]
+        } else {
+            vec![Val::from(login_id)]
+        };
+        state
+            .db
+            .fetch_optional(&sql, &params)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?
+    };
+
+    let Some(user_row) = user_row else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid authenticator code or account." })),
+        ));
+    };
+
+    let record_id = json_get_str(&user_row, &meta.pk_column);
+    let totp_row = state
+        .db
+        .fetch_optional(
+            "SELECT `id`, `secret`, `last_used_step` FROM `_totp_secrets` WHERE `collection_id` = ? AND `record_id` = ? AND `verified` = 1 LIMIT 1;",
+            &[Val::from(&col.id), Val::from(&record_id)],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    let Some(totp_row) = totp_row else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Authenticator app is not enabled for this account." })),
+        ));
+    };
+
+    let totp_id = json_get_str(&totp_row, "id");
+    let secret = json_get_str(&totp_row, "secret");
+    let last_step = totp_row
+        .get("last_used_step")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())))
+        .unwrap_or(0);
+    let now_unix = chrono::Utc::now().timestamp().max(0) as u64;
+
+    let Some(matched_step) = crate::core::totp::verify_totp(&secret, code, now_unix, last_step)
+    else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Invalid or already used authenticator code." })),
+        ));
+    };
+
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    state
+        .db
+        .execute(
+            "UPDATE `_totp_secrets` SET `last_used_step` = ?, `updated` = ? WHERE `id` = ?;",
+            &[
+                Val::Int(matched_step as i64),
+                Val::from(&now_iso),
+                Val::from(&totp_id),
+            ],
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?;
+
+    finalize_auth_or_mfa(&state, &col, &user_row, "totp", payload.mfaId.as_deref(), payload.remember).await
 }

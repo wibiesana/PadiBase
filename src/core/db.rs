@@ -1328,6 +1328,74 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
     )
     .await?;
 
+    // 3b. _otps table (short-lived single-use OTP codes for email OTP login)
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS `_otps` (
+            `id` VARCHAR(255) PRIMARY KEY,
+            `collection_id` VARCHAR(255) NOT NULL,
+            `record_id` VARCHAR(255) NOT NULL,
+            `code_hash` VARCHAR(255) NOT NULL,
+            `attempts` INTEGER DEFAULT 0,
+            `expires_at` BIGINT NOT NULL,
+            `created` VARCHAR(64) NOT NULL
+        );
+        "#,
+        &[],
+    )
+    .await?;
+
+    // 3c. _external_auths table (links OAuth2 provider accounts to auth table records)
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS `_external_auths` (
+            `id` VARCHAR(255) PRIMARY KEY,
+            `collection_id` VARCHAR(255) NOT NULL,
+            `record_id` VARCHAR(255) NOT NULL,
+            `provider` VARCHAR(100) NOT NULL,
+            `provider_id` VARCHAR(255) NOT NULL,
+            `created` VARCHAR(64) NOT NULL,
+            `updated` VARCHAR(64) NOT NULL
+        );
+        "#,
+        &[],
+    )
+    .await?;
+
+    // 3d. _mfas table (short-lived single-use MFA sessions between factor 1 and factor 2)
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS `_mfas` (
+            `id` VARCHAR(255) PRIMARY KEY,
+            `collection_id` VARCHAR(255) NOT NULL,
+            `record_id` VARCHAR(255) NOT NULL,
+            `method` VARCHAR(64) NOT NULL,
+            `expires_at` BIGINT NOT NULL,
+            `created` VARCHAR(64) NOT NULL
+        );
+        "#,
+        &[],
+    )
+    .await?;
+
+    // 3e. _totp_secrets table (per-user Google Authenticator / TOTP secrets)
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS `_totp_secrets` (
+            `id` VARCHAR(255) PRIMARY KEY,
+            `collection_id` VARCHAR(255) NOT NULL,
+            `record_id` VARCHAR(255) NOT NULL,
+            `secret` VARCHAR(255) NOT NULL,
+            `verified` INTEGER DEFAULT 0,
+            `last_used_step` BIGINT DEFAULT 0,
+            `created` VARCHAR(64) NOT NULL,
+            `updated` VARCHAR(64) NOT NULL
+        );
+        "#,
+        &[],
+    )
+    .await?;
+
     // Preload system settings into RAM cache once at startup
     let _ = get_system_settings(pool).await;
 
@@ -1413,6 +1481,7 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
             list_relations: None,
             all_relations: None,
             view_relations: None,
+            auth_options: None,
             created: chrono::Utc::now().to_rfc3339(),
             updated: chrono::Utc::now().to_rfc3339(),
         };
@@ -1585,6 +1654,7 @@ pub async fn save_collection_metadata(pool: &DbPool, col: &Collection) -> Result
         "listRelations": col.list_relations,
         "allRelations": col.all_relations,
         "viewRelations": col.view_relations,
+        "authOptions": col.auth_options,
     }).to_string();
 
     let sql = if pool.is_mysql() {
@@ -1703,7 +1773,7 @@ fn value_to_collection(r: &Value) -> Collection {
         _ => false,
     };
 
-    let (resource_fields, resource_relations, resource_relation_fields, list_fields, all_fields, view_fields, list_relations, all_relations, view_relations) = {
+    let (resource_fields, resource_relations, resource_relation_fields, list_fields, all_fields, view_fields, list_relations, all_relations, view_relations, auth_options) = {
         let opts_val = json_get(r, "options").and_then(|v| {
             if let Value::String(s) = v {
                 serde_json::from_str::<Value>(s).ok()
@@ -1755,6 +1825,17 @@ fn value_to_collection(r: &Value) -> Collection {
             None
         };
 
+        let auth_options: Option<crate::core::schema::AuthOptions> = opts_val
+            .as_ref()
+            .and_then(|opts| opts.get("authOptions").or_else(|| opts.get("auth_options")))
+            .and_then(|v| {
+                if v.is_null() {
+                    None
+                } else {
+                    serde_json::from_value(v.clone()).ok()
+                }
+            });
+
         (
             extract_vec("resourceFields").or_else(|| extract_vec("resource_fields")),
             extract_vec("resourceRelations").or_else(|| extract_vec("resource_relations")),
@@ -1765,6 +1846,7 @@ fn value_to_collection(r: &Value) -> Collection {
             extract_vec("listRelations"),
             extract_vec("allRelations"),
             extract_vec("viewRelations"),
+            auth_options,
         )
     };
 
@@ -1791,6 +1873,7 @@ fn value_to_collection(r: &Value) -> Collection {
         list_relations,
         all_relations,
         view_relations,
+        auth_options,
         created: json_get_str(r, "created"),
         updated: json_get_str(r, "updated"),
     }
@@ -2742,6 +2825,7 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
             list_relations: None,
             all_relations: None,
             view_relations: None,
+            auth_options: None,
             created: now.clone(),
             updated: now.clone(),
         };

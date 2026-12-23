@@ -137,7 +137,7 @@ fn refresh_derived_config(cache: &HashMap<String, String>) {
         .unwrap_or(60);
     let schema_cache_ttl_secs = map_get_non_empty(cache, "SCHEMA_CACHE_TTL_SECS")
         .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(0);
+        .unwrap_or(if is_dev { 2 } else { 0 });
     let padi_public_enabled = map_get_non_empty(cache, "PADI_PUBLIC_ENABLED")
         .map(parse_bool_str)
         .unwrap_or(false);
@@ -792,8 +792,8 @@ STORAGE_DRIVER=local
 CRON_ENABLED=true
 # CRON_DISTRIBUTED_LOCK: Atomic DB lock in `_cron_locks` so only 1 node executes each scheduled job per minute
 CRON_DISTRIBUTED_LOCK=true
-# SCHEMA_CACHE_TTL_SECS: Refresh `_tables` & `_params` RAM cache every N seconds (0 = never expire)
-SCHEMA_CACHE_TTL_SECS=0
+# SCHEMA_CACHE_TTL_SECS: Refresh `_tables` & `_params` RAM cache every N seconds (0 = never expire; defaults to 2 in development, 0 in production when omitted)
+# SCHEMA_CACHE_TTL_SECS=0
 
 # ============================================================================
 # SMTP & Outgoing Email Configuration (PadiBase Standard)

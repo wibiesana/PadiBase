@@ -899,6 +899,451 @@
               </div>
             </div>
 
+            <!-- Auth Methods Accordion (only for Auth tables) -->
+            <div v-if="isAuthTable" class="is-flex is-flex-direction-column is-gap-2 pt-2">
+              <div>
+                <div class="is-size-7 has-text-weight-bold is-flex is-align-items-center is-gap-1">
+                  <i class="fa-solid fa-key has-text-primary"></i>
+                  <span>Auth Methods</span>
+                </div>
+                <div class="has-text-grey-light text-caption-11">
+                  Configure how users can sign in to table
+                  <span class="is-family-monospace has-text-weight-bold has-text-primary">{{ collection.name }}</span>.
+                </div>
+              </div>
+
+              <div class="padi-auth-accordion padi-border rounded-borders overflow-hidden">
+                <!-- 1. Identity/Password -->
+                <div class="padi-auth-item">
+                  <button
+                    type="button"
+                    class="padi-auth-header"
+                    @click="toggleAuthPanel('password')"
+                  >
+                    <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                      <i class="fa-solid fa-lock padi-auth-icon"></i>
+                      <span class="is-size-7 has-text-weight-semibold">Identity/Password</span>
+                    </div>
+                    <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+                      <span
+                        class="tag is-family-monospace text-caption-9"
+                        :class="settingsForm.authOptions.password.enabled ? 'is-success is-light' : 'is-dark'"
+                      >
+                        {{ settingsForm.authOptions.password.enabled ? 'Enabled' : 'Disabled' }}
+                      </span>
+                      <i
+                        class="fa-solid fa-chevron-down text-caption-10 padi-auth-chevron"
+                        :class="{ 'padi-auth-chevron--open': openAuthPanel === 'password' }"
+                      ></i>
+                    </div>
+                  </button>
+
+                  <div v-if="openAuthPanel === 'password'" class="padi-auth-body">
+                    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                      <span class="is-size-7 has-text-weight-medium">Enable Identity/Password login</span>
+                      <b-switch v-model="settingsForm.authOptions.password.enabled" type="is-success" size="is-small" />
+                    </div>
+
+                    <div>
+                      <div class="is-size-7 has-text-grey-light mb-2">
+                        Allowed identity fields (email/username or unique columns):
+                      </div>
+                      <div class="is-flex is-flex-wrap-wrap is-gap-2">
+                        <b-checkbox
+                          v-for="field in identityFieldCandidates"
+                          :key="field"
+                          :model-value="settingsForm.authOptions.password.identityFields.includes(field)"
+                          type="is-primary"
+                          size="is-small"
+                          :disabled="
+                            settingsForm.authOptions.password.enabled &&
+                            settingsForm.authOptions.password.identityFields.length === 1 &&
+                            settingsForm.authOptions.password.identityFields.includes(field)
+                          "
+                          @update:model-value="toggleIdentityField(field, $event)"
+                        >
+                          <span class="is-family-monospace is-size-7">{{ field }}</span>
+                        </b-checkbox>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. OAuth2 -->
+                <div class="padi-auth-item">
+                  <button
+                    type="button"
+                    class="padi-auth-header"
+                    @click="toggleAuthPanel('oauth2')"
+                  >
+                    <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                      <i class="fa-regular fa-id-card padi-auth-icon"></i>
+                      <span class="is-size-7 has-text-weight-semibold">OAuth2</span>
+                      <span
+                        v-if="settingsForm.authOptions.oauth2.providers.length > 0"
+                        class="tag is-info is-light is-family-monospace text-caption-9"
+                      >
+                        {{ settingsForm.authOptions.oauth2.providers.length }} provider{{ settingsForm.authOptions.oauth2.providers.length > 1 ? 's' : '' }}
+                      </span>
+                    </div>
+                    <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+                      <span
+                        class="tag is-family-monospace text-caption-9"
+                        :class="settingsForm.authOptions.oauth2.enabled ? 'is-success is-light' : 'is-dark'"
+                      >
+                        {{ settingsForm.authOptions.oauth2.enabled ? 'Enabled' : 'Disabled' }}
+                      </span>
+                      <i
+                        class="fa-solid fa-chevron-down text-caption-10 padi-auth-chevron"
+                        :class="{ 'padi-auth-chevron--open': openAuthPanel === 'oauth2' }"
+                      ></i>
+                    </div>
+                  </button>
+
+                  <div v-if="openAuthPanel === 'oauth2'" class="padi-auth-body">
+                    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                      <span class="is-size-7 has-text-weight-medium">Enable OAuth2 login</span>
+                      <b-switch v-model="settingsForm.authOptions.oauth2.enabled" type="is-success" size="is-small" />
+                    </div>
+
+                    <div class="mb-3">
+                      <b-button
+                        size="is-small"
+                        type="is-primary"
+                        outlined
+                        @click="openOAuth2Picker"
+                      >
+                        <i class="fa-solid fa-plus mr-1"></i>
+                        <span>Add provider</span>
+                      </b-button>
+                    </div>
+
+                    <div
+                      v-if="settingsForm.authOptions.oauth2.providers.length === 0"
+                      class="padi-oauth2-empty text-caption-11 has-text-grey-light mb-2"
+                    >
+                      No OAuth2 providers configured yet. Click a provider button above to add one.
+                    </div>
+
+                    <div
+                      v-for="(provider, idx) in settingsForm.authOptions.oauth2.providers"
+                      :key="`${provider.name}-${idx}`"
+                      class="p-3 padi-bg-card padi-border rounded-borders mb-2"
+                    >
+                      <div class="is-flex is-align-items-center is-justify-content-space-between mb-2">
+                        <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                          <i :class="getOAuth2ProviderIcon(provider.name)" class="has-text-primary"></i>
+                          <span class="is-size-7 has-text-weight-bold is-family-monospace">{{ provider.name || 'custom' }}</span>
+                        </div>
+                        <b-button
+                          size="is-small"
+                          type="is-danger"
+                          outlined
+                          title="Remove provider"
+                          @click="removeOAuth2Provider(idx)"
+                        >
+                          <i class="fa-solid fa-trash-can text-caption-10"></i>
+                        </b-button>
+                      </div>
+
+                      <div class="columns is-multiline is-variable is-2 mb-0">
+                        <div class="column is-12 is-6-tablet">
+                          <b-field label="Provider Key (slug)">
+                            <b-input
+                              v-model="provider.name"
+                              size="is-small"
+                              placeholder="e.g. google, github, keycloak"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12 is-6-tablet">
+                          <b-field label="Display Name">
+                            <b-input
+                              v-model="provider.displayName"
+                              size="is-small"
+                              placeholder="e.g. Google"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12 is-6-tablet">
+                          <b-field label="Client ID">
+                            <b-input
+                              v-model="provider.clientId"
+                              :name="`oauth2_client_id_${idx}`"
+                              autocomplete="off"
+                              size="is-small"
+                              placeholder="OAuth2 Client ID"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12 is-6-tablet">
+                          <b-field label="Client Secret">
+                            <b-input
+                              v-model="provider.clientSecret"
+                              :name="`oauth2_client_secret_${idx}`"
+                              type="password"
+                              autocomplete="new-password"
+                              password-reveal
+                              size="is-small"
+                              placeholder="OAuth2 Client Secret"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12">
+                          <b-field label="Scopes">
+                            <b-input
+                              v-model="provider.scopes"
+                              size="is-small"
+                              placeholder="openid email profile"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12">
+                          <b-field label="Auth URL">
+                            <b-input
+                              v-model="provider.authUrl"
+                              size="is-small"
+                              placeholder="https://provider.com/oauth/authorize"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12 is-6-tablet">
+                          <b-field label="Token URL">
+                            <b-input
+                              v-model="provider.tokenUrl"
+                              size="is-small"
+                              placeholder="https://provider.com/oauth/token"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                        <div class="column is-12 is-6-tablet">
+                          <b-field label="User Info API URL">
+                            <b-input
+                              v-model="provider.userApiUrl"
+                              size="is-small"
+                              placeholder="https://provider.com/api/userinfo"
+                              custom-class="is-family-monospace"
+                            />
+                          </b-field>
+                        </div>
+                      </div>
+
+                      <div class="mt-2">
+                        <b-checkbox v-model="provider.pkce" type="is-primary" size="is-small">
+                          Enable PKCE (<code class="is-family-monospace">code_verifier</code>)
+                        </b-checkbox>
+                      </div>
+                    </div>
+
+                    <div class="has-text-grey-light text-caption-11 lh-15 mt-2">
+                      Endpoints:
+                      <code class="is-family-monospace has-text-info">GET /api/{{ collection.name }}/auth-methods</code>
+                      &bull;
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/auth-with-oauth2</code>
+                      <br />
+                      <code>clientSecret</code> is never exposed in <code>auth-methods</code> responses.
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 3. One-time password (OTP) -->
+                <div class="padi-auth-item">
+                  <button
+                    type="button"
+                    class="padi-auth-header"
+                    @click="toggleAuthPanel('otp')"
+                  >
+                    <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                      <i class="fa-regular fa-clock padi-auth-icon"></i>
+                      <span class="is-size-7 has-text-weight-semibold">One-time password (OTP)</span>
+                    </div>
+                    <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+                      <span
+                        class="tag is-family-monospace text-caption-9"
+                        :class="settingsForm.authOptions.otp.enabled ? 'is-success is-light' : 'is-dark'"
+                      >
+                        {{ settingsForm.authOptions.otp.enabled ? 'Enabled' : 'Disabled' }}
+                      </span>
+                      <i
+                        class="fa-solid fa-chevron-down text-caption-10 padi-auth-chevron"
+                        :class="{ 'padi-auth-chevron--open': openAuthPanel === 'otp' }"
+                      ></i>
+                    </div>
+                  </button>
+
+                  <div v-if="openAuthPanel === 'otp'" class="padi-auth-body">
+                    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                      <span class="is-size-7 has-text-weight-medium">Enable Email OTP login</span>
+                      <b-switch v-model="settingsForm.authOptions.otp.enabled" type="is-success" size="is-small" />
+                    </div>
+
+                    <div class="columns is-multiline is-variable is-2 mb-2">
+                      <div class="column is-12 is-6-tablet">
+                        <b-field label="Duration (seconds)">
+                          <b-input
+                            v-model.number="settingsForm.authOptions.otp.duration"
+                            type="number"
+                            min="30"
+                            max="3600"
+                            size="is-small"
+                            custom-class="is-family-monospace"
+                          />
+                        </b-field>
+                      </div>
+                      <div class="column is-12 is-6-tablet">
+                        <b-field label="Generated code length">
+                          <b-input
+                            v-model.number="settingsForm.authOptions.otp.length"
+                            type="number"
+                            min="4"
+                            max="8"
+                            size="is-small"
+                            custom-class="is-family-monospace"
+                          />
+                        </b-field>
+                      </div>
+                    </div>
+
+                    <div class="has-text-grey-light text-caption-11 lh-15">
+                      Endpoints:
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/request-otp</code>
+                      &bull;
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/auth-with-otp</code>
+                      <br />
+                      Ensure SMTP is enabled in <strong>Settings &rarr; Email (SMTP)</strong> for production email delivery.
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 4. Authenticator App (Google Authenticator / TOTP) -->
+                <div class="padi-auth-item">
+                  <button
+                    type="button"
+                    class="padi-auth-header"
+                    @click="toggleAuthPanel('totp')"
+                  >
+                    <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                      <i class="fa-solid fa-mobile-screen-button padi-auth-icon"></i>
+                      <span class="is-size-7 has-text-weight-semibold">Authenticator App (Google Authenticator / TOTP)</span>
+                    </div>
+                    <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+                      <span
+                        class="tag is-family-monospace text-caption-9"
+                        :class="settingsForm.authOptions.totp.enabled ? 'is-success is-light' : 'is-dark'"
+                      >
+                        {{ settingsForm.authOptions.totp.enabled ? 'Enabled' : 'Disabled' }}
+                      </span>
+                      <i
+                        class="fa-solid fa-chevron-down text-caption-10 padi-auth-chevron"
+                        :class="{ 'padi-auth-chevron--open': openAuthPanel === 'totp' }"
+                      ></i>
+                    </div>
+                  </button>
+
+                  <div v-if="openAuthPanel === 'totp'" class="padi-auth-body">
+                    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                      <span class="is-size-7 has-text-weight-medium">Enable Authenticator App (TOTP)</span>
+                      <b-switch v-model="settingsForm.authOptions.totp.enabled" type="is-success" size="is-small" />
+                    </div>
+
+                    <div class="columns is-multiline is-variable is-2 mb-2">
+                      <div class="column is-12 is-6-tablet">
+                        <b-field label="Issuer Name">
+                          <b-input
+                            v-model="settingsForm.authOptions.totp.issuer"
+                            size="is-small"
+                            placeholder="PadiBase"
+                          />
+                        </b-field>
+                      </div>
+                    </div>
+
+                    <div class="has-text-grey-light text-caption-11 lh-15">
+                      Users enroll via QR code (<code class="is-family-monospace">otpauth://totp/...</code>) in Google Authenticator, Authy, or 1Password:
+                      <br />
+                      <code class="is-family-monospace has-text-info">GET /api/{{ collection.name }}/totp/status</code>
+                      &bull;
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/totp/setup</code>
+                      &bull;
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/totp/confirm</code>
+                      &bull;
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/totp/disable</code>
+                      &bull;
+                      <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/auth-with-totp</code>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 5. Multi-factor authentication (MFA) -->
+                <div class="padi-auth-item">
+                  <button
+                    type="button"
+                    class="padi-auth-header"
+                    @click="toggleAuthPanel('mfa')"
+                  >
+                    <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                      <i class="fa-solid fa-shield-halved padi-auth-icon"></i>
+                      <span class="is-size-7 has-text-weight-semibold">Multi-factor authentication (MFA)</span>
+                    </div>
+                    <div class="is-flex is-align-items-center is-gap-2 is-flex-shrink-0">
+                      <span
+                        class="tag is-family-monospace text-caption-9"
+                        :class="settingsForm.authOptions.mfa.enabled ? 'is-success is-light' : 'is-dark'"
+                      >
+                        {{ settingsForm.authOptions.mfa.enabled ? 'Enabled' : 'Disabled' }}
+                      </span>
+                      <i
+                        class="fa-solid fa-chevron-down text-caption-10 padi-auth-chevron"
+                        :class="{ 'padi-auth-chevron--open': openAuthPanel === 'mfa' }"
+                      ></i>
+                    </div>
+                  </button>
+
+                  <div v-if="openAuthPanel === 'mfa'" class="padi-auth-body">
+                    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                      <span class="is-size-7 has-text-weight-medium">Enable Multi-factor authentication (MFA)</span>
+                      <b-switch v-model="settingsForm.authOptions.mfa.enabled" type="is-success" size="is-small" />
+                    </div>
+
+                    <div class="columns is-multiline is-variable is-2 mb-2">
+                      <div class="column is-12 is-6-tablet">
+                        <b-field label="MFA session duration (seconds)">
+                          <b-input
+                            v-model.number="settingsForm.authOptions.mfa.duration"
+                            type="number"
+                            min="60"
+                            max="7200"
+                            size="is-small"
+                            custom-class="is-family-monospace"
+                          />
+                        </b-field>
+                      </div>
+                    </div>
+
+                    <b-message
+                      v-if="settingsForm.authOptions.mfa.enabled && enabledAuthMethodCount < 2"
+                      type="is-warning"
+                      size="is-small"
+                      class="mb-2"
+                    >
+                      MFA requires at least <strong>2 distinct enabled auth methods</strong> (e.g., Identity/Password + Email OTP or OAuth2 with a configured provider) so users can complete step 2.
+                    </b-message>
+
+                    <div class="has-text-grey-light text-caption-11 lh-15">
+                      Step 1 returns <code class="is-family-monospace has-text-warning">401</code> with an <code class="is-family-monospace has-text-info">mfaId</code>.
+                      Step 2 submits a <strong>different</strong> auth method (<code class="is-family-monospace">password</code>, <code class="is-family-monospace">otp</code>, or <code class="is-family-monospace">oauth2</code>) including <code class="is-family-monospace">{ "mfaId": "..." }</code> to receive the JWT session.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="is-flex is-justify-content-flex-end pt-2 padi-border-t">
               <button
                 type="button"
@@ -1056,6 +1501,84 @@
   />
 
   <ApiExportModal v-model="showExportModal" initial-scope="all" :active-table="collection" />
+
+  <b-modal
+    v-model="showOAuth2Picker"
+    has-modal-card
+    :can-cancel="['escape', 'outside']"
+  >
+    <div class="padi-modal-card padi-oauth2-picker-modal rounded-borders">
+      <div class="is-flex is-align-items-center is-justify-content-space-between px-5 py-4 padi-border-b">
+        <div class="is-size-6 has-text-weight-bold">Select OAuth2 provider</div>
+        <b-button
+          outlined
+          rounded
+          size="is-small"
+          type="is-dark"
+          @click="showOAuth2Picker = false"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </b-button>
+      </div>
+
+      <section class="px-5 py-4 is-flex is-flex-direction-column is-gap-3">
+        <div class="padi-search-wrap">
+          <i class="fa-solid fa-magnifying-glass search-icon"></i>
+          <input
+            v-model="oauth2PickerSearch"
+            type="text"
+            placeholder="Search..."
+            class="input is-small padi-oauth2-search"
+          />
+          <button
+            v-if="oauth2PickerSearch"
+            type="button"
+            class="search-clear-icon padi-btn-reset is-clickable has-text-grey"
+            title="Clear search"
+            @click="oauth2PickerSearch = ''"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <div v-if="filteredOAuth2Catalog.length === 0" class="has-text-centered has-text-grey-light is-size-7 py-5">
+          No matching OAuth2 providers found.
+        </div>
+
+        <div v-else class="padi-oauth2-picker-grid">
+          <button
+            v-for="item in filteredOAuth2Catalog"
+            :key="item.name"
+            type="button"
+            class="padi-oauth2-picker-card"
+            :class="{ 'padi-oauth2-picker-card--added': !item.repeatable && hasOAuth2Provider(item.name) }"
+            :disabled="!item.repeatable && hasOAuth2Provider(item.name)"
+            @click="selectOAuth2Provider(item)"
+          >
+            <div class="padi-oauth2-picker-icon" :style="{ color: item.color }">
+              <i :class="item.icon"></i>
+            </div>
+            <div class="min-width-0 is-flex-grow-1">
+              <div class="is-size-7 has-text-weight-semibold ellipsis">{{ item.displayName }}</div>
+              <div class="text-caption-10 has-text-grey is-family-monospace ellipsis">{{ item.name }}</div>
+            </div>
+            <span
+              v-if="!item.repeatable && hasOAuth2Provider(item.name)"
+              class="tag is-success is-light is-family-monospace text-caption-9 is-flex-shrink-0"
+            >
+              Added
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <div class="is-flex is-justify-content-flex-end px-5 py-3 padi-border-t padi-bg-base">
+        <b-button type="is-light" outlined size="is-small" @click="showOAuth2Picker = false">
+          Close
+        </b-button>
+      </div>
+    </div>
+  </b-modal>
 </template>
 
 <script setup>
@@ -1258,9 +1781,206 @@ const rulesForm = ref({
 })
 
 // Table Settings state
+const OAUTH2_PROVIDER_CATALOG = [
+  { name: 'apple', displayName: 'Apple', icon: 'fa-brands fa-apple', color: '#e2e8f0', authUrl: 'https://appleid.apple.com/auth/authorize', tokenUrl: 'https://appleid.apple.com/auth/token', userApiUrl: '', scopes: 'name email', pkce: true },
+  { name: 'google', displayName: 'Google', icon: 'fa-brands fa-google', color: '#4285f4', authUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token', userApiUrl: 'https://www.googleapis.com/oauth2/v2/userinfo', scopes: 'openid email profile', pkce: true },
+  { name: 'microsoft', displayName: 'Microsoft', icon: 'fa-brands fa-microsoft', color: '#00a4ef', authUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize', tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token', userApiUrl: 'https://graph.microsoft.com/v1.0/me', scopes: 'openid email profile User.Read', pkce: true },
+  { name: 'yandex', displayName: 'Yandex', icon: 'fa-brands fa-yandex', color: '#fc3f1d', authUrl: 'https://oauth.yandex.com/authorize', tokenUrl: 'https://oauth.yandex.com/token', userApiUrl: 'https://login.yandex.ru/info?format=json', scopes: 'login:email login:info login:avatar', pkce: true },
+  { name: 'facebook', displayName: 'Facebook', icon: 'fa-brands fa-facebook', color: '#1877f2', authUrl: 'https://www.facebook.com/v19.0/dialog/oauth', tokenUrl: 'https://graph.facebook.com/v19.0/oauth/access_token', userApiUrl: 'https://graph.facebook.com/me?fields=id,name,email,picture', scopes: 'email public_profile', pkce: true },
+  { name: 'github', displayName: 'GitHub', icon: 'fa-brands fa-github', color: '#e2e8f0', authUrl: 'https://github.com/login/oauth/authorize', tokenUrl: 'https://github.com/login/oauth/access_token', userApiUrl: 'https://api.github.com/user', scopes: 'read:user user:email', pkce: true },
+  { name: 'gitlab', displayName: 'GitLab', icon: 'fa-brands fa-gitlab', color: '#fc6d26', authUrl: 'https://gitlab.com/oauth/authorize', tokenUrl: 'https://gitlab.com/oauth/token', userApiUrl: 'https://gitlab.com/api/v4/user', scopes: 'read_user openid email profile', pkce: true },
+  { name: 'bitbucket', displayName: 'Bitbucket', icon: 'fa-brands fa-bitbucket', color: '#2684ff', authUrl: 'https://bitbucket.org/site/oauth2/authorize', tokenUrl: 'https://bitbucket.org/site/oauth2/access_token', userApiUrl: 'https://api.bitbucket.org/2.0/user', scopes: 'account email', pkce: true },
+  { name: 'discord', displayName: 'Discord', icon: 'fa-brands fa-discord', color: '#5865f2', authUrl: 'https://discord.com/api/oauth2/authorize', tokenUrl: 'https://discord.com/api/oauth2/token', userApiUrl: 'https://discord.com/api/users/@me', scopes: 'identify email', pkce: true },
+  { name: 'twitter', displayName: 'X/Twitter', icon: 'fa-brands fa-x-twitter', color: '#e2e8f0', authUrl: 'https://twitter.com/i/oauth2/authorize', tokenUrl: 'https://api.twitter.com/2/oauth2/token', userApiUrl: 'https://api.twitter.com/2/users/me?user.fields=profile_image_url', scopes: 'tweet.read users.read', pkce: true },
+  { name: 'spotify', displayName: 'Spotify', icon: 'fa-brands fa-spotify', color: '#1db954', authUrl: 'https://accounts.spotify.com/authorize', tokenUrl: 'https://accounts.spotify.com/api/token', userApiUrl: 'https://api.spotify.com/v1/me', scopes: 'user-read-email user-read-private', pkce: true },
+  { name: 'slack', displayName: 'Slack', icon: 'fa-brands fa-slack', color: '#e01e5a', authUrl: 'https://slack.com/openid/connect/authorize', tokenUrl: 'https://slack.com/api/openid.connect.token', userApiUrl: 'https://slack.com/api/openid.connect.userInfo', scopes: 'openid email profile', pkce: true },
+  { name: 'twitch', displayName: 'Twitch', icon: 'fa-brands fa-twitch', color: '#9146ff', authUrl: 'https://id.twitch.tv/oauth2/authorize', tokenUrl: 'https://id.twitch.tv/oauth2/token', userApiUrl: 'https://api.twitch.tv/helix/users', scopes: 'user:read:email', pkce: true },
+  { name: 'linkedin', displayName: 'LinkedIn', icon: 'fa-brands fa-linkedin', color: '#0a66c2', authUrl: 'https://www.linkedin.com/oauth/v2/authorization', tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken', userApiUrl: 'https://api.linkedin.com/v2/userinfo', scopes: 'openid profile email', pkce: true },
+  { name: 'kakao', displayName: 'Kakao', icon: 'fa-solid fa-comment', color: '#fee500', authUrl: 'https://kauth.kakao.com/oauth/authorize', tokenUrl: 'https://kauth.kakao.com/oauth/token', userApiUrl: 'https://kapi.kakao.com/v2/user/me', scopes: 'profile_nickname profile_image account_email', pkce: true },
+  { name: 'oidc', displayName: 'OpenID Connect / Custom', icon: 'fa-solid fa-plug', color: '#38bdf8', authUrl: '', tokenUrl: '', userApiUrl: '', scopes: 'openid email profile', pkce: true, repeatable: true },
+]
+
+const showOAuth2Picker = ref(false)
+const oauth2PickerSearch = ref('')
+
+const filteredOAuth2Catalog = computed(() => {
+  const q = oauth2PickerSearch.value.trim().toLowerCase()
+  if (!q) return OAUTH2_PROVIDER_CATALOG
+  return OAUTH2_PROVIDER_CATALOG.filter(
+    (item) => item.displayName.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)
+  )
+})
+
+function openOAuth2Picker() {
+  oauth2PickerSearch.value = ''
+  showOAuth2Picker.value = true
+}
+
+function selectOAuth2Provider(preset) {
+  if (!preset.repeatable && hasOAuth2Provider(preset.name)) return
+  settingsForm.value.authOptions.oauth2.providers.push({
+    name: preset.name,
+    displayName: preset.repeatable ? '' : preset.displayName,
+    clientId: '',
+    clientSecret: '',
+    authUrl: preset.authUrl,
+    tokenUrl: preset.tokenUrl,
+    userApiUrl: preset.userApiUrl,
+    scopes: preset.scopes,
+    pkce: preset.pkce !== false,
+  })
+  showOAuth2Picker.value = false
+}
+
+function defaultAuthOptions() {
+  return {
+    password: {
+      enabled: true,
+      identityFields: ['email', 'username'],
+    },
+    otp: {
+      enabled: false,
+      duration: 180,
+      length: 6,
+    },
+    totp: {
+      enabled: false,
+      issuer: 'PadiBase',
+    },
+    oauth2: {
+      enabled: false,
+      providers: [],
+    },
+    mfa: {
+      enabled: false,
+      duration: 1800,
+    },
+  }
+}
+
+function hasOAuth2Provider(name) {
+  const target = String(name || '').toLowerCase()
+  return (settingsForm.value.authOptions.oauth2.providers || []).some(
+    (p) => String(p?.name || '').trim().toLowerCase() === target
+  )
+}
+
+function removeOAuth2Provider(idx) {
+  settingsForm.value.authOptions.oauth2.providers.splice(idx, 1)
+}
+
+function getOAuth2ProviderIcon(name) {
+  const lower = String(name || '').trim().toLowerCase()
+  const match = OAUTH2_PROVIDER_CATALOG.find((p) => p.name === lower)
+  return match ? match.icon : 'fa-solid fa-plug'
+}
+
+const enabledAuthMethodCount = computed(() => {
+  const opts = settingsForm.value?.authOptions
+  if (!opts) return 0
+  let count = 0
+  if (opts.password?.enabled) count++
+  if (opts.otp?.enabled) count++
+  if (opts.totp?.enabled) count++
+  if (opts.oauth2?.enabled && Array.isArray(opts.oauth2.providers) && opts.oauth2.providers.length > 0) count++
+  return count
+})
+
+const openAuthPanel = ref('')
+
+function toggleAuthPanel(panel) {
+  openAuthPanel.value = openAuthPanel.value === panel ? '' : panel
+}
+
+const isAuthTable = computed(() => {
+  if (!collection.value) return false
+  const t = String(collection.value.type || collection.value.collection_type || '').toLowerCase()
+  return t === 'auth' || String(collection.value.name || '').toLowerCase() === 'users'
+})
+
+const identityFieldCandidates = computed(() => {
+  const candidates = new Set(['email'])
+  const schema = Array.isArray(collection.value?.schema) ? collection.value.schema : []
+  for (const f of schema) {
+    const name = String(f?.name || '').trim()
+    const lower = name.toLowerCase()
+    const ft = String(f?.type || f?.field_type || 'text').toLowerCase()
+    if (!name || isSensitiveColumn(lower)) continue
+    if (lower === 'email' || lower === 'username' || ft === 'email' || ft === 'text') {
+      if (['id', 'created', 'updated', 'created_at', 'updated_at', 'created_by', 'updated_by', 'last_login_at', 'role', 'status', 'avatar'].includes(lower)) {
+        continue
+      }
+      candidates.add(name)
+    }
+  }
+  const active = settingsForm.value?.authOptions?.password?.identityFields || []
+  for (const f of active) {
+    if (f && !isSensitiveColumn(f)) candidates.add(f)
+  }
+  return Array.from(candidates)
+})
+
+function toggleIdentityField(field, checked) {
+  const list = settingsForm.value.authOptions.password.identityFields
+  if (checked) {
+    if (!list.includes(field)) list.push(field)
+  } else {
+    const next = list.filter((f) => f !== field)
+    if (next.length > 0 || !settingsForm.value.authOptions.password.enabled) {
+      settingsForm.value.authOptions.password.identityFields = next
+    }
+  }
+}
+
+function normalizeAuthOptions(raw) {
+  const def = defaultAuthOptions()
+  if (!raw || typeof raw !== 'object') return def
+  const pwd = raw.password || {}
+  const otp = raw.otp || {}
+  const idFields = Array.isArray(pwd.identityFields ?? pwd.identity_fields)
+    ? (pwd.identityFields ?? pwd.identity_fields).filter((s) => typeof s === 'string' && s.trim() && !isSensitiveColumn(s))
+    : def.password.identityFields
+  return {
+    password: {
+      enabled: pwd.enabled !== false,
+      identityFields: idFields.length > 0 ? Array.from(new Set(idFields)) : ['email'],
+    },
+    otp: {
+      enabled: Boolean(otp.enabled),
+      duration: Math.max(30, Math.min(3600, Number(otp.duration) || def.otp.duration)),
+      length: Math.max(4, Math.min(8, Number(otp.length) || def.otp.length)),
+    },
+    totp: {
+      enabled: Boolean(raw.totp?.enabled),
+      issuer: String(raw.totp?.issuer || def.totp.issuer).trim() || def.totp.issuer,
+    },
+    oauth2: {
+      enabled: Boolean(raw.oauth2?.enabled),
+      providers: Array.isArray(raw.oauth2?.providers)
+        ? raw.oauth2.providers.map((p) => ({
+            name: String(p?.name || '').trim(),
+            displayName: String(p?.displayName ?? p?.display_name ?? '').trim(),
+            clientId: String(p?.clientId ?? p?.client_id ?? '').trim(),
+            clientSecret: String(p?.clientSecret ?? p?.client_secret ?? '').trim(),
+            authUrl: String(p?.authUrl ?? p?.auth_url ?? '').trim(),
+            tokenUrl: String(p?.tokenUrl ?? p?.token_url ?? '').trim(),
+            userApiUrl: String(p?.userApiUrl ?? p?.user_api_url ?? '').trim(),
+            scopes: String(p?.scopes ?? '').trim(),
+            pkce: p?.pkce !== false,
+          }))
+        : [],
+    },
+    mfa: {
+      enabled: Boolean(raw.mfa?.enabled),
+      duration: Math.max(60, Math.min(7200, Number(raw.mfa?.duration) || def.mfa.duration)),
+    },
+  }
+}
+
 const settingsForm = ref({
   realtime: true,
   blameable: true,
+  authOptions: defaultAuthOptions(),
 })
 
 // Resource Projections state
@@ -1335,6 +2055,7 @@ watch(
       settingsForm.value = {
         realtime: col.realtime !== false,
         blameable: col.blameable !== false,
+        authOptions: normalizeAuthOptions(col.authOptions ?? col.auth_options),
       }
       rulesForm.value = {
         list_rule: col.listRule || col.list_rule || 'public',
@@ -1681,6 +2402,9 @@ async function saveRulesAndResources() {
     const updated = JSON.parse(JSON.stringify(collection.value))
     updated.realtime = Boolean(settingsForm.value.realtime)
     updated.blameable = Boolean(settingsForm.value.blameable)
+    if (isAuthTable.value) {
+      updated.authOptions = normalizeAuthOptions(settingsForm.value.authOptions)
+    }
     updated.listRule = rulesForm.value.list_rule || 'public'
     updated.list_rule = updated.listRule
     updated.allRule = rulesForm.value.all_rule || 'public'
@@ -2531,6 +3255,122 @@ async function exportAll(format = 'postman') {
   background: rgba(16, 185, 129, 0.15);
   color: #34d399;
   border-color: rgba(16, 185, 129, 0.4);
+}
+
+/* Auth Methods Accordion */
+.padi-auth-accordion {
+  background: var(--bulma-scheme-main-bis, rgba(15, 23, 42, 0.55));
+}
+
+.padi-auth-item + .padi-auth-item {
+  border-top: 1px solid var(--bulma-border);
+}
+
+.padi-auth-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  color: var(--bulma-text-strong, #f8fafc);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.padi-auth-header:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.padi-auth-icon {
+  width: 18px;
+  text-align: center;
+  color: var(--bulma-text-weak, #94a3b8);
+}
+
+.padi-auth-chevron {
+  color: var(--bulma-text-weak, #94a3b8);
+  transition: transform 0.18s ease;
+}
+
+.padi-auth-chevron--open {
+  transform: rotate(180deg);
+}
+
+.padi-auth-body {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--bulma-border);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.padi-oauth2-empty {
+  padding: 12px;
+  border: 1px dashed var(--bulma-border);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.padi-oauth2-picker-modal {
+  width: min(640px, 95vw);
+}
+
+.padi-oauth2-search {
+  border-radius: 999px !important;
+}
+
+.padi-oauth2-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: min(460px, 60vh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+@media (max-width: 520px) {
+  .padi-oauth2-picker-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.padi-oauth2-picker-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--bulma-border);
+  background: var(--bulma-scheme-main-bis, rgba(15, 23, 42, 0.55));
+  color: var(--bulma-text-strong, #f8fafc);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.padi-oauth2-picker-card:hover:not(:disabled) {
+  border-color: var(--bulma-primary, #f59e0b);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.padi-oauth2-picker-card--added {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.padi-oauth2-picker-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
 }
 </style>
 

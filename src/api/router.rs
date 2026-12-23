@@ -333,6 +333,42 @@ pub fn create_router(state: AppState) -> Router {
             post(auth_records::auth_with_password),
         )
         .route(
+            "/api/{collection}/auth-methods",
+            get(auth_records::auth_methods),
+        )
+        .route(
+            "/api/{collection}/request-otp",
+            post(auth_records::request_otp),
+        )
+        .route(
+            "/api/{collection}/auth-with-otp",
+            post(auth_records::auth_with_otp),
+        )
+        .route(
+            "/api/{collection}/auth-with-oauth2",
+            post(auth_records::auth_with_oauth2),
+        )
+        .route(
+            "/api/{collection}/totp/status",
+            get(auth_records::totp_status),
+        )
+        .route(
+            "/api/{collection}/totp/setup",
+            post(auth_records::totp_setup),
+        )
+        .route(
+            "/api/{collection}/totp/confirm",
+            post(auth_records::totp_confirm),
+        )
+        .route(
+            "/api/{collection}/totp/disable",
+            post(auth_records::totp_disable),
+        )
+        .route(
+            "/api/{collection}/auth-with-totp",
+            post(auth_records::auth_with_totp),
+        )
+        .route(
             "/api/{collection}/login",
             post(auth_records::auth_with_password),
         )
@@ -509,6 +545,42 @@ pub fn create_router(state: AppState) -> Router {
             post(auth_records::auth_with_password),
         )
         .route(
+            "/api/collections/{collection}/auth-methods",
+            get(auth_records::auth_methods),
+        )
+        .route(
+            "/api/collections/{collection}/request-otp",
+            post(auth_records::request_otp),
+        )
+        .route(
+            "/api/collections/{collection}/auth-with-otp",
+            post(auth_records::auth_with_otp),
+        )
+        .route(
+            "/api/collections/{collection}/auth-with-oauth2",
+            post(auth_records::auth_with_oauth2),
+        )
+        .route(
+            "/api/collections/{collection}/totp/status",
+            get(auth_records::totp_status),
+        )
+        .route(
+            "/api/collections/{collection}/totp/setup",
+            post(auth_records::totp_setup),
+        )
+        .route(
+            "/api/collections/{collection}/totp/confirm",
+            post(auth_records::totp_confirm),
+        )
+        .route(
+            "/api/collections/{collection}/totp/disable",
+            post(auth_records::totp_disable),
+        )
+        .route(
+            "/api/collections/{collection}/auth-with-totp",
+            post(auth_records::auth_with_totp),
+        )
+        .route(
             "/api/collections/{collection}/login",
             post(auth_records::auth_with_password),
         )
@@ -572,6 +644,42 @@ pub fn create_router(state: AppState) -> Router {
             post(auth_records::auth_with_password),
         )
         .route(
+            "/api/tables/{collection}/auth-methods",
+            get(auth_records::auth_methods),
+        )
+        .route(
+            "/api/tables/{collection}/request-otp",
+            post(auth_records::request_otp),
+        )
+        .route(
+            "/api/tables/{collection}/auth-with-otp",
+            post(auth_records::auth_with_otp),
+        )
+        .route(
+            "/api/tables/{collection}/auth-with-oauth2",
+            post(auth_records::auth_with_oauth2),
+        )
+        .route(
+            "/api/tables/{collection}/totp/status",
+            get(auth_records::totp_status),
+        )
+        .route(
+            "/api/tables/{collection}/totp/setup",
+            post(auth_records::totp_setup),
+        )
+        .route(
+            "/api/tables/{collection}/totp/confirm",
+            post(auth_records::totp_confirm),
+        )
+        .route(
+            "/api/tables/{collection}/totp/disable",
+            post(auth_records::totp_disable),
+        )
+        .route(
+            "/api/tables/{collection}/auth-with-totp",
+            post(auth_records::auth_with_totp),
+        )
+        .route(
             "/api/tables/{collection}/login",
             post(auth_records::auth_with_password),
         )
@@ -631,6 +739,15 @@ pub fn create_router(state: AppState) -> Router {
         )
         // Direct Auth Shortcuts (defaults to `users` collection)
         .route("/api/auth/login", post(auth_records::auth_with_password_default))
+        .route("/api/auth/methods", get(auth_records::auth_methods_default))
+        .route("/api/auth/request-otp", post(auth_records::request_otp_default))
+        .route("/api/auth/auth-with-otp", post(auth_records::auth_with_otp_default))
+        .route("/api/auth/auth-with-oauth2", post(auth_records::auth_with_oauth2_default))
+        .route("/api/auth/totp/status", get(auth_records::totp_status_default))
+        .route("/api/auth/totp/setup", post(auth_records::totp_setup_default))
+        .route("/api/auth/totp/confirm", post(auth_records::totp_confirm_default))
+        .route("/api/auth/totp/disable", post(auth_records::totp_disable_default))
+        .route("/api/auth/auth-with-totp", post(auth_records::auth_with_totp_default))
         .route("/api/auth/logout", post(auth_records::logout_default))
         .route("/api/auth/register", post(auth_records::register_default))
         .route("/api/auth/forgot-password", post(auth_records::forgot_password_default))

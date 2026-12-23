@@ -135,8 +135,167 @@ pub enum Commands {
         #[arg(short, long)]
         force: bool,
     },
+    /// Inspect and modify Auth Methods settings for auth tables (development mode only)
+    Auth {
+        #[command(subcommand)]
+        action: AuthCommands,
+    },
     /// Print padibase version
     Version,
+}
+
+#[derive(Subcommand)]
+pub enum AuthCommands {
+    /// Show current authOptions configuration for an auth table
+    Show {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Show unmasked OAuth2 clientSecret values
+        #[arg(long)]
+        reveal_secrets: bool,
+    },
+    /// Configure Identity/Password login options
+    Password {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Enable Identity/Password login
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+
+        /// Disable Identity/Password login
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+
+        /// Comma-separated allowed identity fields (e.g. email,username)
+        #[arg(long, value_delimiter = ',')]
+        identity_fields: Option<Vec<String>>,
+    },
+    /// Configure Email One-Time Password (OTP) login options
+    Otp {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Enable Email OTP login
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+
+        /// Disable Email OTP login
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+
+        /// OTP expiration duration in seconds (30..=3600)
+        #[arg(long)]
+        duration: Option<u64>,
+
+        /// Generated OTP code length (4..=8 digits)
+        #[arg(long)]
+        length: Option<usize>,
+    },
+    /// Configure Google Authenticator / TOTP options
+    Totp {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Enable Authenticator App (TOTP)
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+
+        /// Disable Authenticator App (TOTP)
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+
+        /// Issuer label displayed inside authenticator apps (e.g. PadiBase)
+        #[arg(long)]
+        issuer: Option<String>,
+    },
+    /// Configure Multi-Factor Authentication (MFA / 2FA) options
+    Mfa {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Enable MFA (requires at least 2 distinct enabled auth methods)
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+
+        /// Disable MFA
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+
+        /// MFA session duration in seconds (60..=7200)
+        #[arg(long)]
+        duration: Option<u64>,
+    },
+    /// Enable or disable OAuth2 login for an auth table
+    Oauth2 {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Enable OAuth2 login
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+
+        /// Disable OAuth2 login
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+    },
+    /// Add or update an OAuth2 provider (e.g. google, github, discord, oidc)
+    Oauth2Set {
+        /// Provider key/slug (e.g. google, github, discord, apple, microsoft, oidc)
+        provider: String,
+
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Display name shown to users
+        #[arg(long)]
+        display_name: Option<String>,
+
+        /// OAuth2 Client ID
+        #[arg(long)]
+        client_id: Option<String>,
+
+        /// OAuth2 Client Secret
+        #[arg(long)]
+        client_secret: Option<String>,
+
+        /// OAuth2 Authorization URL (optional for built-in presets)
+        #[arg(long)]
+        auth_url: Option<String>,
+
+        /// OAuth2 Token URL (optional for built-in presets)
+        #[arg(long)]
+        token_url: Option<String>,
+
+        /// OAuth2 User Profile API URL (optional for built-in presets)
+        #[arg(long)]
+        user_api_url: Option<String>,
+
+        /// Space-separated OAuth2 scopes (optional for built-in presets)
+        #[arg(long)]
+        scopes: Option<String>,
+
+        /// Enable or disable PKCE (true/false)
+        #[arg(long)]
+        pkce: Option<bool>,
+    },
+    /// Remove an OAuth2 provider from an auth table
+    Oauth2Remove {
+        /// Provider key/slug to remove (e.g. google, github)
+        provider: String,
+
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -613,6 +772,18 @@ pub async fn run_cli() -> Result<()> {
         }
         Commands::Update { check, force } => {
             crate::cli::updater::run_self_update(check, force).await?;
+        }
+        Commands::Auth { action } => {
+            Env::load(".env");
+            if !Env::is_development() {
+                let current_env = Env::get_or("APP_ENV", "production");
+                anyhow::bail!(
+                    "Refusing to run 'padibase auth': auth settings CLI is strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to manage auth settings via CLI.",
+                    current_env
+                );
+            }
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_auth_cli(&state, action).await?;
         }
         Commands::Version => {
             println!("padibase v{}", env!("PADIBASE_VERSION"));
@@ -1868,5 +2039,304 @@ async fn handle_resource_cli(state: &AppState, action: ResourceCommands) -> Resu
         }
     }
 
+    Ok(())
+}
+
+async fn load_auth_table_cli(
+    state: &AppState,
+    table: &str,
+) -> Result<crate::core::schema::Collection> {
+    let col = get_collection_by_name_or_id(&state.db, table)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Auth table '{}' not found.", table))?;
+    if col.collection_type != crate::core::schema::CollectionType::Auth
+        && !col.name.eq_ignore_ascii_case("users")
+    {
+        anyhow::bail!(
+            "Table '{}' is not an auth table (type: {:?}).",
+            col.name,
+            col.collection_type
+        );
+    }
+    Ok(col)
+}
+
+fn masked_auth_options_json(
+    opts: &crate::core::schema::AuthOptions,
+    reveal_secrets: bool,
+) -> serde_json::Value {
+    let mut val = serde_json::to_value(opts).unwrap_or_else(|_| serde_json::json!({}));
+    if !reveal_secrets {
+        if let Some(providers) = val
+            .get_mut("oauth2")
+            .and_then(|o| o.get_mut("providers"))
+            .and_then(|p| p.as_array_mut())
+        {
+            for p in providers {
+                if let Some(obj) = p.as_object_mut() {
+                    if let Some(secret) = obj.get("clientSecret").and_then(|s| s.as_str()) {
+                        if !secret.is_empty() {
+                            obj.insert(
+                                "clientSecret".to_string(),
+                                serde_json::Value::String("***".to_string()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val
+}
+
+fn count_enabled_auth_methods(opts: &crate::core::schema::AuthOptions) -> usize {
+    let mut count = 0;
+    if opts.password.enabled {
+        count += 1;
+    }
+    if opts.otp.enabled {
+        count += 1;
+    }
+    if opts.totp.enabled {
+        count += 1;
+    }
+    if opts.oauth2.enabled && !opts.oauth2.providers.is_empty() {
+        count += 1;
+    }
+    count
+}
+
+async fn save_auth_options_cli(
+    state: &AppState,
+    mut col: crate::core::schema::Collection,
+    opts: crate::core::schema::AuthOptions,
+) -> Result<()> {
+    col.auth_options = Some(opts.clone());
+    col.updated = chrono::Utc::now().to_rfc3339();
+    save_collection_metadata(&state.db, &col).await?;
+    if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+        tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
+    }
+    println!(
+        "\x1b[32m✓ Updated authOptions for '{}'\x1b[0m",
+        col.name
+    );
+    if opts.mfa.enabled && count_enabled_auth_methods(&opts) < 2 {
+        println!(
+            "\x1b[33m⚠ Warning: MFA is enabled but fewer than 2 distinct auth methods are active.\x1b[0m"
+        );
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&masked_auth_options_json(&opts, false))?
+    );
+    Ok(())
+}
+
+async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
+    match action {
+        AuthCommands::Show {
+            table,
+            reveal_secrets,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let opts = col.effective_auth_options();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&masked_auth_options_json(&opts, reveal_secrets))?
+            );
+        }
+        AuthCommands::Password {
+            table,
+            enable,
+            disable,
+            identity_fields,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            if enable {
+                opts.password.enabled = true;
+            } else if disable {
+                opts.password.enabled = false;
+            }
+            if let Some(fields) = identity_fields {
+                let cleaned: Vec<String> = fields
+                    .into_iter()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if cleaned.is_empty() {
+                    anyhow::bail!("--identity-fields must contain at least one column name.");
+                }
+                opts.password.identity_fields = cleaned;
+            }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Otp {
+            table,
+            enable,
+            disable,
+            duration,
+            length,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            if enable {
+                opts.otp.enabled = true;
+            } else if disable {
+                opts.otp.enabled = false;
+            }
+            if let Some(d) = duration {
+                opts.otp.duration = d.clamp(30, 3600);
+            }
+            if let Some(l) = length {
+                opts.otp.length = l.clamp(4, 8);
+            }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Totp {
+            table,
+            enable,
+            disable,
+            issuer,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            if enable {
+                opts.totp.enabled = true;
+            } else if disable {
+                opts.totp.enabled = false;
+            }
+            if let Some(iss) = issuer {
+                let trimmed = iss.trim();
+                if !trimmed.is_empty() {
+                    opts.totp.issuer = trimmed.to_string();
+                }
+            }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Mfa {
+            table,
+            enable,
+            disable,
+            duration,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            if enable {
+                opts.mfa.enabled = true;
+            } else if disable {
+                opts.mfa.enabled = false;
+            }
+            if let Some(d) = duration {
+                opts.mfa.duration = d.clamp(60, 7200);
+            }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Oauth2 {
+            table,
+            enable,
+            disable,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            if enable {
+                opts.oauth2.enabled = true;
+            } else if disable {
+                opts.oauth2.enabled = false;
+            }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Oauth2Set {
+            provider,
+            table,
+            display_name,
+            client_id,
+            client_secret,
+            auth_url,
+            token_url,
+            user_api_url,
+            scopes,
+            pkce,
+        } => {
+            let key = provider.trim().to_ascii_lowercase();
+            if key.is_empty() {
+                anyhow::bail!("Provider key cannot be empty.");
+            }
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+
+            let base_cfg = opts
+                .oauth2
+                .providers
+                .iter()
+                .find(|p| p.name.trim().eq_ignore_ascii_case(&key))
+                .cloned()
+                .unwrap_or_else(|| crate::core::schema::OAuth2ProviderConfig {
+                    name: key.clone(),
+                    display_name: String::new(),
+                    client_id: String::new(),
+                    client_secret: String::new(),
+                    auth_url: String::new(),
+                    token_url: String::new(),
+                    user_api_url: String::new(),
+                    scopes: String::new(),
+                    pkce: true,
+                });
+
+            let resolved = crate::core::oauth2::resolve_provider(&base_cfg);
+            let updated_cfg = crate::core::schema::OAuth2ProviderConfig {
+                name: key.clone(),
+                display_name: display_name
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.display_name),
+                client_id: client_id
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.client_id),
+                client_secret: client_secret
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.client_secret),
+                auth_url: auth_url
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.auth_url),
+                token_url: token_url
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.token_url),
+                user_api_url: user_api_url
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.user_api_url),
+                scopes: scopes
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or(resolved.scopes),
+                pkce: pkce.unwrap_or(resolved.pkce),
+            };
+
+            if let Some(existing) = opts
+                .oauth2
+                .providers
+                .iter_mut()
+                .find(|p| p.name.trim().eq_ignore_ascii_case(&key))
+            {
+                *existing = updated_cfg;
+            } else {
+                opts.oauth2.providers.push(updated_cfg);
+            }
+
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Oauth2Remove { provider, table } => {
+            let key = provider.trim().to_ascii_lowercase();
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            let before = opts.oauth2.providers.len();
+            opts.oauth2
+                .providers
+                .retain(|p| !p.name.trim().eq_ignore_ascii_case(&key));
+            if opts.oauth2.providers.len() == before {
+                anyhow::bail!("OAuth2 provider '{}' not found on table '{}'.", key, col.name);
+            }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+    }
     Ok(())
 }

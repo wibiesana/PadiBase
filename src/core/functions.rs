@@ -1250,7 +1250,7 @@ description: >-
 |---|---|
 | [tables.md](tables.md) | Active database tables, column names, types, and relations |
 | [api-list.md](api-list.md) | Built-in REST API endpoints, per-table CRUD routes, functions, realtime, and storage |
-| [auth-api.md](auth-api.md) | User & Admin Auth APIs (login, register, me, refresh, password reset, verification) |
+| [auth-api.md](auth-api.md) | User & Admin Auth APIs (login, register, me, refresh, OTP, OAuth2, Google Authenticator/TOTP, MFA, JS examples, and `padibase auth` CLI) |
 | [migrations.md](migrations.md) | How to create and run schema migrations (`padibase migrate`) with JSON examples |
 | [js-examples.md](js-examples.md) | Server-side JS functions (`padi_functions/`), runtime APIs, and Patterns 0–6 |
 | [js-sdk.md](js-sdk.md) | Client-side usage guide for `padi_js_sdk` (`padibase` npm package) |
@@ -1269,6 +1269,7 @@ description: >-
   - `padibase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
   - `padibase role list` / `padibase role add <name>` / `padibase role remove <name>` — Manage RBAC roles
   - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom>` — Configure table resource fields & relation mode
+  - `padibase auth show|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa --table users` — Configure auth table `authOptions` (development mode only)
   - `padibase cron list` / `padibase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
   - `padibase storage info` / `padibase storage list [bucket]` / `padibase storage read <path>` — Inspect storage buckets & read stored files
   - `padibase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
@@ -1289,6 +1290,7 @@ description: >-
 | `padibase cron list\|add\|enable\|disable\|remove\|run` | **Dev & Prod** | Safe for managing scheduled jobs; double-check SQL/function before `cron run` in prod. |
 | `padibase storage info\|list\|read` | **Dev & Prod** | Read-only inspection of storage buckets and files (supports local & S3). |
 | `padibase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
+| `padibase auth show\|password\|otp\|totp\|oauth2\|oauth2-set\|oauth2-remove\|mfa` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; modifies `_tables.options.authOptions` and masks `clientSecret` by default. |
 | `padibase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padibase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
 "#
@@ -2386,7 +2388,16 @@ fn generate_auth_api_md(collections: &[Collection]) -> String {
 
 | Method | Endpoint | Description | Request Body / Notes |
 |---|---|---|---|
-| `POST` | `/api/auth/login` | Login with email/username & password | `{{ "identity": "...", "password": "...", "remember": true }}` (`remember` optional: `false` = 1d, `true` = `JWT_REMEMBER_DAYS`/30d, omitted = `JWT_EXPIRY_DAYS`/14d) |
+| `GET` | `/api/auth/methods` | List enabled auth methods & public OAuth2 providers | Never exposes `clientSecret` |
+| `POST` | `/api/auth/login` | Login with email/username & password | `{{ "identity": "...", "password": "...", "remember": true, "mfaId": "..." }}` (`remember` optional: `false` = 1d, `true` = `JWT_REMEMBER_DAYS`/30d, omitted = `JWT_EXPIRY_DAYS`/14d; `mfaId` optional for MFA step 2) |
+| `POST` | `/api/auth/request-otp` | Request a one-time login code via email | `{{ "email": "..." }}` (returns `otpId`, `expiresIn`) |
+| `POST` | `/api/auth/auth-with-otp` | Authenticate with OTP code | `{{ "otpId": "...", "password": "123456", "remember": true, "mfaId": "..." }}` (`password` or `code`) |
+| `POST` | `/api/auth/auth-with-oauth2` | Authenticate with OAuth2 authorization code | `{{ "provider": "google", "code": "...", "redirectUrl": "...", "codeVerifier": "...", "mfaId": "..." }}` |
+| `GET` | `/api/auth/totp/status` | Check current user's Authenticator App status | Requires `Authorization: Bearer <token>` |
+| `POST` | `/api/auth/totp/setup` | Generate Base32 secret & `otpauth://` URI for QR code | Requires `Authorization: Bearer <token>` |
+| `POST` | `/api/auth/totp/confirm` | Confirm TOTP setup with first 6-digit code | `{{ "code": "123456" }}` (requires Bearer token) |
+| `POST` | `/api/auth/totp/disable` | Disable TOTP for current user | `{{ "code": "123456" }}` or `{{ "password": "..." }}` |
+| `POST` | `/api/auth/auth-with-totp` | Authenticate with Google Authenticator / TOTP code | `{{ "identity": "...", "code": "123456" }}` or `{{ "mfaId": "...", "code": "123456" }}` |
 | `POST` | `/api/auth/register` | Register a new user account | `{{ "email": "...", "password": "...", "passwordConfirm": "..." }}` |
 | `POST` | `/api/auth/logout` | Invalidate current session/token | Requires `Authorization: Bearer <token>` |
 | `GET` | `/api/auth/me` (or `/api/auth/profile`) | Get current authenticated user | Requires `Authorization: Bearer <token>` |
@@ -2408,7 +2419,16 @@ For any `auth`-type table (e.g. `users`, `customers`, `members`), the following 
 
 | Method | Endpoint |
 |---|---|
+| `GET` | `/api/{{table}}/auth-methods` |
 | `POST` | `/api/{{table}}/login` (alias: `/api/{{table}}/auth-with-password`) |
+| `POST` | `/api/{{table}}/request-otp` |
+| `POST` | `/api/{{table}}/auth-with-otp` |
+| `POST` | `/api/{{table}}/auth-with-oauth2` |
+| `GET` | `/api/{{table}}/totp/status` |
+| `POST` | `/api/{{table}}/totp/setup` |
+| `POST` | `/api/{{table}}/totp/confirm` |
+| `POST` | `/api/{{table}}/totp/disable` |
+| `POST` | `/api/{{table}}/auth-with-totp` |
 | `POST` | `/api/{{table}}/register` |
 | `POST` | `/api/{{table}}/logout` |
 | `GET` / `PATCH` / `PUT` | `/api/{{table}}/me` (alias: `/api/{{table}}/profile`) |
@@ -2433,6 +2453,190 @@ For any `auth`-type table (e.g. `users`, `customers`, `members`), the following 
 | `DELETE` | `/api/admins/{{id}}` | Delete a super admin account |
 | `POST` | `/api/admins/users/{{id}}/verify` | Manually verify a user (Admin) |
 | `POST` | `/api/admins/users/{{id}}/send-verification` | Send verification email to user (Admin) |
+
+---
+
+## 4. Multi-Method Auth & MFA Notes
+
+- Auth method settings are stored per auth table in `_tables.options.authOptions` and managed via **Studio → Tables → API & Rules → Settings → Auth Methods**.
+- **Password (`password`)**: Configurable `enabled` toggle and allowed `identityFields` (validated against table metadata; exact `email` matches take priority).
+- **Email OTP (`otp`)**: Backed by `_otps` (SHA-256 salted hash, single-use, max 5 attempts, expiry `30..=3600s`, length `4..=8` digits). Requires SMTP enabled for production delivery.
+- **OAuth2 (`oauth2`)**: Built-in presets for `apple`, `google`, `microsoft`, `yandex`, `facebook`, `github`, `gitlab`, `bitbucket`, `discord`, `twitter`, `spotify`, `slack`, `twitch`, `linkedin`, and `kakao`, plus custom OAuth2/OIDC providers with optional PKCE. Account links are stored in `_external_auths`.
+- **Google Authenticator / TOTP (`totp`)**: Pure-Rust RFC 6238 TOTP (6 digits, 30s period, ±30s skew, replay protection via `last_used_step`), backed by `_totp_secrets`. Users enroll via `POST .../totp/setup` → scan QR (`otpauthUrl`) → `POST .../totp/confirm`, and authenticate standalone or as MFA step 2 via `POST .../auth-with-totp`.
+- **MFA (`mfa`)**: When enabled, completing factor 1 returns `401 Unauthorized` with `{{ "mfaId": "...", "expiresIn": 1800, "firstMethod": "password" }}`. Submit a **different** enabled auth method (`password`, `otp`, `totp`, or `oauth2`) with `{{ "mfaId": "..." }}` to consume the single-use `_mfas` session and receive the JWT.
+
+---
+
+## 5. Client Code Examples (Fetch / JavaScript)
+
+```js
+const BASE = 'http://127.0.0.1:8085';
+const TABLE = 'users';
+
+// 5.1 Discover enabled auth methods & public OAuth2 providers (never returns clientSecret)
+async function getAuthMethods() {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/auth-methods`);
+  return res.json();
+}}
+
+// 5.2 Email OTP login
+async function requestEmailOtp(email) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/request-otp`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ email }}),
+  }});
+  return res.json(); // {{ otpId, expiresIn }}
+}}
+
+async function verifyEmailOtp(otpId, code, mfaId = undefined) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/auth-with-otp`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ otpId, code, mfaId, remember: true }}),
+  }});
+  return {{ status: res.status, data: await res.json() }};
+}}
+
+// 5.3 OAuth2 login (PKCE) — example with Google
+async function startOAuth2Login(providerName = 'google') {{
+  const methods = await getAuthMethods();
+  const provider = methods.oauth2?.providers?.find((p) => p.name === providerName);
+  if (!provider) throw new Error(`OAuth2 provider "${{providerName}}" is not enabled`);
+
+  const redirectUrl = `${{window.location.origin}}/auth/callback`;
+  const state = crypto.randomUUID();
+  const verifier = crypto.randomUUID() + crypto.randomUUID();
+  sessionStorage.setItem('oauth_state', state);
+  sessionStorage.setItem('oauth_verifier', verifier);
+  sessionStorage.setItem('oauth_provider', provider.name);
+
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  const params = new URLSearchParams({{
+    client_id: provider.clientId,
+    redirect_uri: redirectUrl,
+    response_type: 'code',
+    scope: provider.scopes,
+    state,
+    ...(provider.pkce ? {{ code_challenge: challenge, code_challenge_method: 'S256' }} : {{}}),
+  }});
+  window.location.href = `${{provider.authUrl}}?${{params.toString()}}`;
+}}
+
+async function completeOAuth2Callback() {{
+  const qs = new URLSearchParams(window.location.search);
+  const code = qs.get('code');
+  const state = qs.get('state');
+  if (!code || state !== sessionStorage.getItem('oauth_state')) {{
+    throw new Error('Invalid OAuth2 state or code');
+  }}
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/auth-with-oauth2`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{
+      provider: sessionStorage.getItem('oauth_provider'),
+      code,
+      codeVerifier: sessionStorage.getItem('oauth_verifier'),
+      redirectUrl: `${{window.location.origin}}/auth/callback`,
+    }}),
+  }});
+  return {{ status: res.status, data: await res.json() }}; // {{ token, record, meta }} or 401 {{ mfaId }}
+}}
+
+// 5.4 Google Authenticator / TOTP enrollment (authenticated user)
+async function getTotpStatus(token) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/totp/status`, {{
+    headers: {{ Authorization: `Bearer ${{token}}` }},
+  }});
+  return res.json(); // {{ available, enabled }}
+}}
+
+async function setupTotp(token) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/totp/setup`, {{
+    method: 'POST',
+    headers: {{ Authorization: `Bearer ${{token}}` }},
+  }});
+  return res.json(); // Render `otpauthUrl` as a QR code; show `secret` for manual entry
+}}
+
+async function confirmTotp(token, code) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/totp/confirm`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json', Authorization: `Bearer ${{token}}` }},
+    body: JSON.stringify({{ code }}),
+  }});
+  return res.json();
+}}
+
+async function disableTotp(token, {{ code, password }}) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/totp/disable`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json', Authorization: `Bearer ${{token}}` }},
+    body: JSON.stringify({{ code, password }}),
+  }});
+  return res.json();
+}}
+
+// 5.5 Two-step MFA login (Password -> Google Authenticator / TOTP or Email OTP)
+async function loginWithMfa(identity, password) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/auth-with-password`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ identity, password }}),
+  }});
+  const data = await res.json();
+  if (res.status === 401 && data.mfaId) {{
+    // Prompt user for 6-digit TOTP code (or call requestEmailOtp) and submit step 2:
+    return {{ requiresMfa: true, mfaId: data.mfaId, firstMethod: data.firstMethod }};
+  }}
+  if (!res.ok) throw new Error(data.message);
+  return {{ requiresMfa: false, token: data.token, record: data.record }};
+}}
+
+async function verifyTotpStep(code, {{ mfaId, identity }} = {{}}) {{
+  const res = await fetch(`${{BASE}}/api/${{TABLE}}/auth-with-totp`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ mfaId, identity, code, remember: true }}),
+  }});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message);
+  return data; // {{ token, record }}
+}}
+```
+
+---
+
+## 6. CLI Console for Auth Settings (`APP_ENV=development` Only)
+
+Agents and developers can inspect and update per-table `authOptions` directly from the terminal. All `padibase auth` commands strictly refuse to run outside `APP_ENV=development`.
+
+```bash
+# Show current authOptions (OAuth2 clientSecret is masked unless --reveal-secrets is passed)
+padibase auth show --table users
+
+# Identity/Password options
+padibase auth password --table users --enable --identity-fields email,username
+padibase auth password --table users --disable
+
+# Email OTP options
+padibase auth otp --table users --enable --duration 180 --length 6
+
+# Google Authenticator / TOTP options
+padibase auth totp --table users --enable --issuer "MyApp"
+
+# OAuth2 toggle & provider management (built-in preset URLs are auto-filled)
+padibase auth oauth2 --table users --enable
+padibase auth oauth2-set google --table users --client-id "..." --client-secret "..."
+padibase auth oauth2-set github --table users --client-id "..." --client-secret "..." --pkce true
+padibase auth oauth2-remove github --table users
+
+# MFA (2FA) options (requires at least 2 distinct enabled auth methods)
+padibase auth mfa --table users --enable --duration 1800
+```
 "#
     )
 }

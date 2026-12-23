@@ -28,6 +28,7 @@ import 'buefy/dist/css/buefy.css'
 import '@fortawesome/fontawesome-free/css/fontawesome.min.css'
 import '@fortawesome/fontawesome-free/css/solid.min.css'
 import '@fortawesome/fontawesome-free/css/regular.min.css'
+import '@fortawesome/fontawesome-free/css/brands.min.css'
 import './css/app.css'
 
 import App from './App.vue'

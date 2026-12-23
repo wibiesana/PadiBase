@@ -29,6 +29,8 @@ pub struct SmtpEvents {
     pub admin_created: bool,
     #[serde(default = "default_true")]
     pub verification: bool,
+    #[serde(default = "default_true")]
+    pub otp: bool,
 }
 
 fn default_true() -> bool {
@@ -47,6 +49,7 @@ impl Default for SmtpEvents {
             password_changed: true,
             admin_created: true,
             verification: true,
+            otp: true,
         }
     }
 }
@@ -71,6 +74,8 @@ pub struct SmtpTemplates {
     pub admin_created: Option<EmailTemplate>,
     #[serde(default)]
     pub verification: Option<EmailTemplate>,
+    #[serde(default)]
+    pub otp: Option<EmailTemplate>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -676,6 +681,103 @@ pub fn render_welcome_email(
         ("{appName}", esc_app_name.as_str()),
         ("{appUrl}", esc_app_url.as_str()),
         ("{date}", &now),
+    ];
+
+    let subject = replace_placeholders(&raw_subj, &pairs_subj);
+    let body = replace_placeholders(&raw_body, &pairs_html);
+
+    let html = if body.contains("<!DOCTYPE") || body.contains("<html") {
+        body
+    } else {
+        render_html_layout(&subject, &body, app_name, app_url)
+    };
+
+    (subject, html)
+}
+
+/// Template: One-Time Password (OTP) Login Code
+pub fn default_otp_template() -> EmailTemplate {
+    EmailTemplate {
+        subject: "Your one-time login code for {APP_NAME}".to_string(),
+        body: r#"<h2 style="margin-top: 0; color: #0f172a; font-size: 22px; font-weight: 800;">Your One-Time Login Code 🔐</h2>
+<p>Use the verification code below to sign in to your account (<strong>{EMAIL}</strong>) on <strong>{APP_NAME}</strong>:</p>
+
+<div style="margin: 24px 0; padding: 18px 24px; background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 10px; text-align: center; font-family: 'Courier New', monospace; font-size: 30px; font-weight: 800; letter-spacing: 6px; color: #0f172a;">
+  {OTP_CODE}
+</div>
+
+<p style="font-size: 14px; color: #475569;">This code will expire in <strong>{EXPIRES_LABEL}</strong> and can only be used once.</p>
+
+<div style="margin-top: 20px; padding: 12px 16px; background-color: #fef3c7; border-left: 4px solid #f59e0b; border-radius: 6px; font-size: 13px; color: #92400e;">
+  <strong>Security note:</strong> If you did not request this login code, you can safely ignore this email.
+</div>"#.to_string(),
+    }
+}
+
+pub fn render_otp_email(
+    custom_tmpl: Option<&EmailTemplate>,
+    recipient_email: &str,
+    otp_code: &str,
+    duration_secs: u64,
+    app_name: &str,
+    app_url: &str,
+) -> (String, String) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let expires_minutes = (duration_secs + 59) / 60;
+    let expires_label = if duration_secs % 60 == 0 && duration_secs >= 60 {
+        let m = duration_secs / 60;
+        if m == 1 {
+            "1 minute".to_string()
+        } else {
+            format!("{} minutes", m)
+        }
+    } else if duration_secs < 60 {
+        format!("{} seconds", duration_secs)
+    } else {
+        format!("{} minutes", expires_minutes)
+    };
+    let expires_minutes_str = expires_minutes.to_string();
+
+    let (raw_subj, raw_body) = if let Some(tmpl) = custom_tmpl {
+        if !tmpl.subject.trim().is_empty() && !tmpl.body.trim().is_empty() {
+            (tmpl.subject.clone(), tmpl.body.clone())
+        } else {
+            let def = default_otp_template();
+            (def.subject, def.body)
+        }
+    } else {
+        let def = default_otp_template();
+        (def.subject, def.body)
+    };
+
+    let pairs_subj = [
+        ("{APP_NAME}", app_name),
+        ("{appName}", app_name),
+        ("{EMAIL}", recipient_email),
+        ("{email}", recipient_email),
+        ("{OTP_CODE}", otp_code),
+        ("{EXPIRES_MINUTES}", expires_minutes_str.as_str()),
+        ("{EXPIRES_LABEL}", expires_label.as_str()),
+        ("{appUrl}", app_url),
+        ("{date}", now.as_str()),
+    ];
+
+    let esc_email = escape_html(recipient_email);
+    let esc_code = escape_html(otp_code);
+    let esc_app_name = escape_html(app_name);
+    let esc_app_url = escape_html(app_url);
+    let esc_expires_label = escape_html(&expires_label);
+
+    let pairs_html = [
+        ("{APP_NAME}", esc_app_name.as_str()),
+        ("{appName}", esc_app_name.as_str()),
+        ("{EMAIL}", esc_email.as_str()),
+        ("{email}", esc_email.as_str()),
+        ("{OTP_CODE}", esc_code.as_str()),
+        ("{EXPIRES_MINUTES}", expires_minutes_str.as_str()),
+        ("{EXPIRES_LABEL}", esc_expires_label.as_str()),
+        ("{appUrl}", esc_app_url.as_str()),
+        ("{date}", now.as_str()),
     ];
 
     let subject = replace_placeholders(&raw_subj, &pairs_subj);
