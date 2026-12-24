@@ -86,6 +86,13 @@ fn is_auth_sensitive_path(path: &str) -> bool {
         || path.ends_with("/change-password")
         || path.ends_with("/request-verification")
         || path.ends_with("/confirm-verification")
+        || path.ends_with("/request-otp")
+        || path.ends_with("/auth-with-otp")
+        || path.ends_with("/auth-with-oauth2")
+        || path.ends_with("/auth-with-totp")
+        || path.ends_with("/totp/setup")
+        || path.ends_with("/totp/confirm")
+        || path.ends_with("/totp/disable")
 }
 
 /// Check rate limit for bucket key if `max_per_min > 0`. Returns `Ok((limit, remaining))` or `Err(retry_after_secs)`.

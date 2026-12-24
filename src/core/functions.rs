@@ -2738,7 +2738,50 @@ const unsub = padi.authStore.onChange((token, record) => {
 });
 ```
 
-For custom `auth` tables (e.g. `customers`), use `padi.table('customers').authWithPassword(identity, password, { remember: true })`, `register(...)`, `requestPasswordReset(...)`, `confirmPasswordReset(...)`, etc.
+For custom `auth` tables (e.g. `customers`), use `padi.table('customers').authWithPassword(identity, password, { remember: true })`, `register(...)`, `requestPasswordReset(...)`, `confirmPasswordReset(...)`, `listAuthMethods()`, `requestOtp(...)`, `authWithOtp(...)`, `authWithOAuth2(...)`, `totpStatus()`, `totpSetup()`, `totpConfirm(...)`, `totpDisable(...)`, and `authWithTotp(...)`.
+
+### Multi-Method Auth (OTP, OAuth2, Google Authenticator/TOTP & MFA)
+
+```ts
+// 1. Discover enabled auth methods & public OAuth2 providers (never exposes clientSecret)
+const methods = await padi.auth.listAuthMethods();
+// or table-scoped: await padi.table('customers').listAuthMethods();
+
+// 2. Email OTP login
+const otpReq = await padi.auth.requestOtp('user@example.com');
+await padi.auth.authWithOtp(otpReq.otpId, '123456', { remember: true });
+
+// 3. OAuth2 login (after redirecting to provider.authUrl & receiving ?code=... callback)
+const oauthRes = await padi.auth.authWithOAuth2({
+  provider: 'google',
+  code: callbackCode,
+  codeVerifier: storedPkceVerifier,
+  redirectUrl: `${window.location.origin}/auth/callback`,
+});
+console.log(oauthRes.meta?.provider, oauthRes.meta?.isNew);
+
+// 4. Google Authenticator / TOTP enrollment (authenticated user)
+const status = await padi.auth.totpStatus(); // { available, enabled }
+const setup = await padi.auth.totpSetup();   // Render `setup.otpauthUrl` as QR code
+await padi.auth.totpConfirm('123456');
+await padi.auth.totpDisable({ code: '123456' }); // or { password: 'currentPassword' }
+
+// 5. Two-step MFA login (Password -> Google Authenticator/TOTP or Email OTP)
+try {
+  await padi.auth.login('user@example.com', 'password123', { remember: true });
+} catch (err: any) {
+  if (err.status === 401 && err.data?.mfaId) {
+    const mfaId = err.data.mfaId;
+    // Complete step 2 using a DIFFERENT enabled method:
+    await padi.auth.authWithTotp({ mfaId, code: '123456', remember: true });
+    // OR Email OTP:
+    // const otp = await padi.auth.requestOtp('user@example.com');
+    // await padi.auth.authWithOtp(otp.otpId, '123456', { mfaId, remember: true });
+  } else {
+    throw err;
+  }
+}
+```
 
 ---
 
