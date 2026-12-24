@@ -241,6 +241,15 @@ pub fn format_padi_json(
             out.insert("success".to_string(), Value::Bool(false));
             out.insert("code".to_string(), json!(status));
         }
+
+        // Preserve extra structured error fields (e.g. `mfaId`, `expiresIn`, `firstMethod` on 401 MFA).
+        if let Value::Object(obj) = raw {
+            for (k, v) in obj {
+                if !out.contains_key(&k) {
+                    out.insert(k, v);
+                }
+            }
+        }
     } else if let Value::Object(mut obj) = raw {
         let is_paginated_list =
             obj.contains_key("items") && obj.contains_key("totalItems") && obj.contains_key("page");
