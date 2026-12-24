@@ -1545,7 +1545,7 @@ async fn handle_seed_cli(
                 if is_system_schema_field(&field.name) {
                     continue;
                 }
-                let val = generate_mock_value(field, i, short_uid, &default_role, &relation_cache);
+                let val = generate_mock_value(&col.name, field, i, short_uid, &default_role, &relation_cache);
                 if !val.is_null() {
                     payload.insert(field.name.clone(), val);
                 }
@@ -1591,6 +1591,7 @@ async fn handle_seed_cli(
 }
 
 fn generate_mock_value(
+    table_name: &str,
     field: &crate::core::schema::SchemaField,
     idx: usize,
     short_uid: &str,
@@ -1601,6 +1602,13 @@ fn generate_mock_value(
     use serde_json::{json, Value};
 
     let lower = field.name.to_lowercase();
+    let table_lower = table_name.to_lowercase();
+    let is_product_table = ["product", "produk", "item", "barang", "menu", "goods", "merch", "catalog", "catalogue"]
+        .iter()
+        .any(|kw| table_lower.contains(kw));
+    let is_room_table = ["room", "channel", "group", "chat"]
+        .iter()
+        .any(|kw| table_lower.contains(kw));
 
     match field.field_type {
         FieldType::Bool => Value::Bool(idx % 2 == 0),
@@ -1658,10 +1666,10 @@ fn generate_mock_value(
                 return Value::String(format!("mock{}_{}@example.com", idx + 1, short_uid));
             }
             if lower.contains("phone") || lower.contains("telp") {
-                return Value::String(format!("0812{:08}", 10000000 + idx * 137));
+                return Value::String(format!("+1555{:07}", 1000000 + idx * 137));
             }
             if lower.contains("address") {
-                return Value::String(format!("Jl. Merdeka No. {}, Jakarta", (idx + 1) * 5));
+                return Value::String(format!("{} Market Street, Suite {}", (idx + 1) * 10, idx + 1));
             }
             if lower.contains("slug") {
                 return Value::String(format!("sample-slug-{}-{}", idx + 1, short_uid));
@@ -1669,9 +1677,55 @@ fn generate_mock_value(
             if lower.contains("code") || lower.contains("sku") || lower.contains("invoice") {
                 return Value::String(format!("MOCK-{:04}-{}", idx + 1, short_uid));
             }
+            if lower.contains("category") || lower.contains("kategori") {
+                let cats = if is_product_table {
+                    ["Beverages", "Food", "Snacks", "Desserts"]
+                } else {
+                    ["General", "Popular", "New", "Featured"]
+                };
+                return Value::String(cats[idx % cats.len()].to_string());
+            }
             if lower.contains("name") {
-                let names = ["Budi Santoso", "Siti Rahma", "Andi Wijaya", "Dewi Lestari", "Rizky Pratama"];
-                let base = names[idx % names.len()];
+                let is_person_col = lower.contains("customer")
+                    || lower.contains("user")
+                    || lower.contains("member")
+                    || lower.contains("owner")
+                    || lower.contains("author")
+                    || lower.contains("cashier")
+                    || lower.contains("staff")
+                    || lower.contains("employee")
+                    || lower.contains("full_name")
+                    || lower.contains("first_name")
+                    || lower.contains("last_name");
+                let is_product_col = lower.contains("product")
+                    || lower.contains("item")
+                    || lower.contains("barang")
+                    || lower.contains("produk")
+                    || (is_product_table && !is_person_col);
+
+                let base = if is_product_col {
+                    let products = [
+                        "Iced Latte",
+                        "Iced Americano",
+                        "Classic Burger",
+                        "Butter Croissant",
+                        "Green Tea",
+                        "Margherita Pizza",
+                        "French Fries",
+                        "Mineral Water 600ml",
+                        "Matcha Latte",
+                        "Grilled Cheese",
+                        "Fresh Lemonade",
+                        "Club Sandwich",
+                    ];
+                    products[idx % products.len()]
+                } else if is_room_table && !is_person_col {
+                    let rooms = ["Product Team", "General Chat", "Support Desk", "Daily Updates", "Announcements"];
+                    rooms[idx % rooms.len()]
+                } else {
+                    let names = ["Alex Johnson", "Maya Patel", "Daniel Kim", "Sofia Garcia", "Liam Brown"];
+                    names[idx % names.len()]
+                };
                 if field.unique {
                     return Value::String(format!("{} {}", base, short_uid));
                 }

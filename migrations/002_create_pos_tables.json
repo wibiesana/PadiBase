@@ -1,0 +1,75 @@
+[
+  {
+    "name": "pos_products",
+    "type": "base",
+    "realtime": true,
+    "blameable": true,
+    "listRule": "public",
+    "viewRule": "public",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id != \"\"",
+    "deleteRule": "@request.auth.role = \"admin\"",
+    "schema": [
+      { "name": "sku", "type": "text", "required": true, "unique": true },
+      { "name": "name", "type": "text", "required": true },
+      { "name": "category", "type": "text" },
+      { "name": "price", "type": "number", "required": true },
+      { "name": "stock", "type": "number", "required": true },
+      { "name": "is_active", "type": "bool" }
+    ]
+  },
+  {
+    "name": "pos_orders",
+    "type": "base",
+    "realtime": true,
+    "blameable": true,
+    "listRule": "@request.auth.id != \"\"",
+    "viewRule": "@request.auth.id != \"\"",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id != \"\"",
+    "deleteRule": "@request.auth.role = \"admin\"",
+    "schema": [
+      { "name": "invoice_no", "type": "text", "required": true, "unique": true },
+      { "name": "cashier_id", "type": "relation", "options": { "collectionId": "users" } },
+      { "name": "customer_name", "type": "text" },
+      { "name": "subtotal", "type": "number", "required": true },
+      { "name": "discount", "type": "number" },
+      { "name": "tax", "type": "number" },
+      { "name": "grand_total", "type": "number", "required": true },
+      { "name": "paid_amount", "type": "number", "required": true },
+      { "name": "change_amount", "type": "number" },
+      {
+        "name": "payment_method",
+        "type": "select",
+        "required": true,
+        "options": { "values": ["cash", "qris", "debit", "transfer"] }
+      },
+      {
+        "name": "status",
+        "type": "select",
+        "required": true,
+        "options": { "values": ["paid", "void"] }
+      },
+      { "name": "notes", "type": "text" }
+    ]
+  },
+  {
+    "name": "pos_order_items",
+    "type": "base",
+    "realtime": false,
+    "listRule": "@request.auth.id != \"\"",
+    "viewRule": "@request.auth.id != \"\"",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.role = \"admin\"",
+    "deleteRule": "@request.auth.role = \"admin\"",
+    "schema": [
+      { "name": "order_id", "type": "relation", "required": true, "options": { "collectionId": "pos_orders" } },
+      { "name": "product_id", "type": "relation", "required": true, "options": { "collectionId": "pos_products" } },
+      { "name": "sku", "type": "text" },
+      { "name": "product_name", "type": "text", "required": true },
+      { "name": "price", "type": "number", "required": true },
+      { "name": "qty", "type": "number", "required": true },
+      { "name": "line_total", "type": "number", "required": true }
+    ]
+  }
+]

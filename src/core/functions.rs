@@ -1272,7 +1272,7 @@ description: >-
   - `padibase auth show|register|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa --table users` — Configure auth table `authOptions` (development mode only)
   - `padibase cron list` / `padibase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
   - `padibase storage info` / `padibase storage list [bucket]` / `padibase storage read <path>` — Inspect storage buckets & read stored files
-  - `padibase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
+  - `padibase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate context-aware mock data (product names for product/item/menu tables, categories, group names for chat/room tables, person names for user/customer columns; development mode only)
   - `padibase migrate make <name>` — Generate a numbered schema migration in `./migrations/`
   - `padibase migrate` — Apply pending schema migrations (development mode only)
   - `padibase api-collection` — Export Postman v2.1.0 API collection JSON
