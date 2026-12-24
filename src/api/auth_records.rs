@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::core::app::AppState;
 use crate::core::auth::{
-    authenticate_headers, burn_dummy_verify, check_permission, check_session, create_jwt_with_key,
-    generate_token_key, hash_password, require_admin, verify_jwt, verify_password, RecordAction,
+    authenticate_headers, burn_dummy_verify, check_session, create_jwt_with_key,
+    generate_token_key, hash_password, require_admin, verify_jwt, verify_password,
 };
 use crate::core::db::{get_collection_by_name_or_id, get_table_metadata, json_get_str, Val};
 use crate::core::env::Env;
