@@ -629,8 +629,21 @@ async fn handle_register(
     payload: RegisterRecordRequest,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let col = resolve_auth_collection(&state, collection_name).await?;
-    let auth = authenticate_headers(&headers)?;
-    check_permission(RecordAction::Create, &col, auth.as_ref(), None)?;
+    // Public registration endpoint: intentionally separate from `POST /api/{table}` (`createRule`)
+    // so apps can lock down direct record creation while keeping user sign-up open.
+    // Non-admin callers are always restricted to `role = "user"` with privileged fields stripped below.
+    let auth = authenticate_headers(&headers).ok().flatten();
+    let is_admin = auth.as_ref().map(|c| c.is_admin()).unwrap_or(false);
+    let auth_opts = col.effective_auth_options();
+    if !auth_opts.allow_register && !is_admin {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Public registration is disabled for this table."
+            })),
+        ));
+    }
 
     let email = payload.email.trim().to_string();
     if email.is_empty() || !email.contains('@') {
@@ -2285,8 +2298,10 @@ pub struct RequestOtpRequest {
 pub struct AuthWithOtpRequest {
     #[serde(alias = "otp_id", default)]
     pub otpId: String,
-    #[serde(alias = "otp_code", alias = "code", default)]
+    #[serde(default)]
     pub password: String,
+    #[serde(alias = "otp_code", default)]
+    pub code: String,
     #[serde(alias = "mfa_id", default)]
     pub mfaId: Option<String>,
     #[serde(default)]
@@ -2326,6 +2341,7 @@ async fn handle_auth_methods(
         .collect();
 
     Ok(Json(json!({
+        "allowRegister": opts.allow_register,
         "password": {
             "enabled": opts.password.enabled,
             "identityFields": opts.password.identity_fields,
@@ -2559,7 +2575,11 @@ async fn handle_auth_with_otp(
     }
 
     let otp_id = payload.otpId.trim();
-    let code = payload.password.trim();
+    let code = if !payload.password.trim().is_empty() {
+        payload.password.trim()
+    } else {
+        payload.code.trim()
+    };
     if otp_id.is_empty() || code.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,

@@ -912,6 +912,27 @@
                 </div>
               </div>
 
+              <!-- Public Registration Toggle Card -->
+              <div class="p-3 padi-bg-card padi-border rounded-borders">
+                <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap">
+                  <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                    <i class="fa-solid fa-user-plus has-text-success text-body2"></i>
+                    <span class="is-size-7 has-text-weight-bold">Allow Public Register</span>
+                    <span
+                      :class="settingsForm.authOptions.allowRegister ? 'tag is-success is-light' : 'tag is-dark'"
+                      class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                    >
+                      {{ settingsForm.authOptions.allowRegister ? 'ON' : 'OFF' }}
+                    </span>
+                  </div>
+                  <b-switch v-model="settingsForm.authOptions.allowRegister" type="is-success" size="is-small" />
+                </div>
+                <div class="has-text-grey-light text-caption-11 lh-15 mt-1">
+                  When OFF, <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/register</code>
+                  returns <code class="is-family-monospace">403</code> for non-admins (only admins can create users).
+                </div>
+              </div>
+
               <div class="padi-auth-accordion padi-border rounded-borders overflow-hidden">
                 <!-- 1. Identity/Password -->
                 <div class="padi-auth-item">
@@ -1834,6 +1855,7 @@ function selectOAuth2Provider(preset) {
 
 function defaultAuthOptions() {
   return {
+    allowRegister: true,
     password: {
       enabled: true,
       identityFields: ['email', 'username'],
@@ -1941,6 +1963,7 @@ function normalizeAuthOptions(raw) {
     ? (pwd.identityFields ?? pwd.identity_fields).filter((s) => typeof s === 'string' && s.trim() && !isSensitiveColumn(s))
     : def.password.identityFields
   return {
+    allowRegister: raw.allowRegister !== false && raw.allow_register !== false,
     password: {
       enabled: pwd.enabled !== false,
       identityFields: idFields.length > 0 ? Array.from(new Set(idFields)) : ['email'],

@@ -156,6 +156,20 @@ pub enum AuthCommands {
         #[arg(long)]
         reveal_secrets: bool,
     },
+    /// Enable or disable public user registration (`POST .../register`)
+    Register {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Allow public registration
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+
+        /// Close public registration (admin only)
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+    },
     /// Configure Identity/Password login options
     Password {
         /// Target auth table name (default: users)
@@ -2145,6 +2159,20 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&masked_auth_options_json(&opts, reveal_secrets))?
             );
+        }
+        AuthCommands::Register {
+            table,
+            enable,
+            disable,
+        } => {
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            if enable {
+                opts.allow_register = true;
+            } else if disable {
+                opts.allow_register = false;
+            }
+            save_auth_options_cli(state, col, opts).await?;
         }
         AuthCommands::Password {
             table,

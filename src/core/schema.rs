@@ -184,8 +184,10 @@ impl Default for TotpAuthOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthOptions {
+    #[serde(rename = "allowRegister", alias = "allow_register", default = "default_true")]
+    pub allow_register: bool,
     #[serde(default)]
     pub password: PasswordAuthOptions,
     #[serde(default)]
@@ -196,6 +198,19 @@ pub struct AuthOptions {
     pub oauth2: OAuth2AuthOptions,
     #[serde(default)]
     pub mfa: MfaAuthOptions,
+}
+
+impl Default for AuthOptions {
+    fn default() -> Self {
+        Self {
+            allow_register: true,
+            password: PasswordAuthOptions::default(),
+            otp: OtpAuthOptions::default(),
+            totp: TotpAuthOptions::default(),
+            oauth2: OAuth2AuthOptions::default(),
+            mfa: MfaAuthOptions::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

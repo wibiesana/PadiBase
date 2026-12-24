@@ -713,7 +713,9 @@
             </label>
             <input
               v-model="testEmailForm.email"
+              name="test_recipient_email"
               type="email"
+              autocomplete="off"
               placeholder="you@example.com"
               class="input is-small is-fullwidth is-family-monospace rounded-borders"
               @keyup.enter="sendTestEmail"
@@ -972,9 +974,7 @@ async function saveSettings() {
 }
 
 function openTestEmailDialog() {
-  if (!testEmailForm.value.email) {
-    testEmailForm.value.email = admins.value?.[0]?.email || ''
-  }
+  testEmailForm.value.email = ''
   showTestEmailDialog.value = true
 }
 

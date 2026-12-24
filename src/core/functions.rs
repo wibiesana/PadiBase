@@ -1269,7 +1269,7 @@ description: >-
   - `padibase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
   - `padibase role list` / `padibase role add <name>` / `padibase role remove <name>` — Manage RBAC roles
   - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom>` — Configure table resource fields & relation mode
-  - `padibase auth show|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa --table users` — Configure auth table `authOptions` (development mode only)
+  - `padibase auth show|register|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa --table users` — Configure auth table `authOptions` (development mode only)
   - `padibase cron list` / `padibase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
   - `padibase storage info` / `padibase storage list [bucket]` / `padibase storage read <path>` — Inspect storage buckets & read stored files
   - `padibase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate mock data for tables (development mode only)
@@ -1290,7 +1290,7 @@ description: >-
 | `padibase cron list\|add\|enable\|disable\|remove\|run` | **Dev & Prod** | Safe for managing scheduled jobs; double-check SQL/function before `cron run` in prod. |
 | `padibase storage info\|list\|read` | **Dev & Prod** | Read-only inspection of storage buckets and files (supports local & S3). |
 | `padibase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
-| `padibase auth show\|password\|otp\|totp\|oauth2\|oauth2-set\|oauth2-remove\|mfa` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; modifies `_tables.options.authOptions` and masks `clientSecret` by default. |
+| `padibase auth show\|register\|password\|otp\|totp\|oauth2\|oauth2-set\|oauth2-remove\|mfa` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; modifies `_tables.options.authOptions` and masks `clientSecret` by default. |
 | `padibase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padibase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
 "#
@@ -2398,7 +2398,7 @@ fn generate_auth_api_md(collections: &[Collection]) -> String {
 | `POST` | `/api/auth/totp/confirm` | Confirm TOTP setup with first 6-digit code | `{{ "code": "123456" }}` (requires Bearer token) |
 | `POST` | `/api/auth/totp/disable` | Disable TOTP for current user | `{{ "code": "123456" }}` or `{{ "password": "..." }}` |
 | `POST` | `/api/auth/auth-with-totp` | Authenticate with Google Authenticator / TOTP code | `{{ "identity": "...", "code": "123456" }}` or `{{ "mfaId": "...", "code": "123456" }}` |
-| `POST` | `/api/auth/register` | Register a new user account | `{{ "email": "...", "password": "...", "passwordConfirm": "..." }}` |
+| `POST` | `/api/auth/register` | Register a new user account (always public) | `{{ "email": "...", "password": "...", "passwordConfirm": "..." }}` (independent of `createRule`; non-admins forced to `role = "user"`) |
 | `POST` | `/api/auth/logout` | Invalidate current session/token | Requires `Authorization: Bearer <token>` |
 | `GET` | `/api/auth/me` (or `/api/auth/profile`) | Get current authenticated user | Requires `Authorization: Bearer <token>` |
 | `PATCH` / `PUT` | `/api/auth/me` (or `/api/auth/profile`) | Update current user profile | Requires `Authorization: Bearer <token>` |
@@ -2459,6 +2459,7 @@ For any `auth`-type table (e.g. `users`, `customers`, `members`), the following 
 ## 4. Multi-Method Auth & MFA Notes
 
 - Auth method settings are stored per auth table in `_tables.options.authOptions` and managed via **Studio → Tables → API & Rules → Settings → Auth Methods**.
+- **Public Registration (`allowRegister`)**: Defaults to `true` (ON). `POST .../register` is independent of `createRule`. When set to `false` (OFF), non-admin callers receive `403 Forbidden` while admins can still create users.
 - **Password (`password`)**: Configurable `enabled` toggle and allowed `identityFields` (validated against table metadata; exact `email` matches take priority).
 - **Email OTP (`otp`)**: Backed by `_otps` (SHA-256 salted hash, single-use, max 5 attempts, expiry `30..=3600s`, length `4..=8` digits). Requires SMTP enabled for production delivery.
 - **OAuth2 (`oauth2`)**: Built-in presets for `apple`, `google`, `microsoft`, `yandex`, `facebook`, `github`, `gitlab`, `bitbucket`, `discord`, `twitter`, `spotify`, `slack`, `twitch`, `linkedin`, and `kakao`, plus custom OAuth2/OIDC providers with optional PKCE. Account links are stored in `_external_auths`.
@@ -2617,6 +2618,10 @@ Agents and developers can inspect and update per-table `authOptions` directly fr
 ```bash
 # Show current authOptions (OAuth2 clientSecret is masked unless --reveal-secrets is passed)
 padibase auth show --table users
+
+# Toggle public self-registration (default: enabled)
+padibase auth register --table users --enable
+padibase auth register --table users --disable
 
 # Identity/Password options
 padibase auth password --table users --enable --identity-fields email,username
