@@ -2742,6 +2742,8 @@ For custom `auth` tables (e.g. `customers`), use `padi.table('customers').authWi
 
 ### Multi-Method Auth (OTP, OAuth2, Google Authenticator/TOTP & MFA)
 
+> **SDK Version Check (For AI Agents):** If any method below (`listAuthMethods`, `requestOtp`, `authWithOtp`, `authWithOAuth2`, `totpStatus`, `totpSetup`, `totpConfirm`, `totpDisable`, `authWithTotp`) is missing in `node_modules/padibase` or throws `... is not a function`, the installed `padibase` JS SDK is outdated — notify the user to update it (`npm i padibase@latest` / rebuild `padi_js_sdk`) or use `padi.get(...)` / `padi.post(...)` against the REST endpoints in [auth-api.md](auth-api.md) as a fallback.
+
 ```ts
 // 1. Discover enabled auth methods & public OAuth2 providers (never exposes clientSecret)
 const methods = await padi.auth.listAuthMethods();
