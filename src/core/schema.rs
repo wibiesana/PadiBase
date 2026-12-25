@@ -152,7 +152,7 @@ pub struct MfaAuthOptions {
     pub enabled: bool,
     #[serde(default = "default_mfa_duration")]
     pub duration: u64,
-    #[serde(rename = "skipForOAuth2", alias = "skip_for_oauth2", default)]
+    #[serde(rename = "skipForOAuth2", alias = "skip_for_oauth2", default = "default_true")]
     pub skip_for_oauth2: bool,
 }
 
@@ -161,7 +161,7 @@ impl Default for MfaAuthOptions {
         Self {
             enabled: false,
             duration: default_mfa_duration(),
-            skip_for_oauth2: false,
+            skip_for_oauth2: true,
         }
     }
 }
@@ -191,6 +191,10 @@ impl Default for TotpAuthOptions {
 pub struct AuthOptions {
     #[serde(rename = "allowRegister", alias = "allow_register", default = "default_true")]
     pub allow_register: bool,
+    #[serde(rename = "requireEmailVerification", alias = "require_email_verification", default)]
+    pub require_email_verification: bool,
+    #[serde(rename = "sendWelcomeEmail", alias = "send_welcome_email", default)]
+    pub send_welcome_email: bool,
     #[serde(default)]
     pub password: PasswordAuthOptions,
     #[serde(default)]
@@ -207,6 +211,8 @@ impl Default for AuthOptions {
     fn default() -> Self {
         Self {
             allow_register: true,
+            require_email_verification: false,
+            send_welcome_email: false,
             password: PasswordAuthOptions::default(),
             otp: OtpAuthOptions::default(),
             totp: TotpAuthOptions::default(),

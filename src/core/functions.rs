@@ -2461,12 +2461,14 @@ For any `auth`-type table (e.g. `users`, `customers`, `members`), the following 
 ## 4. Multi-Method Auth & MFA Notes
 
 - Auth method settings are stored per auth table in `_tables.options.authOptions` and managed via **Studio → Tables → API & Rules → Settings → Auth Methods**.
-- **Public Registration (`allowRegister`)**: Defaults to `true` (ON). `POST .../register` is independent of `createRule`. When set to `false` (OFF), non-admin callers receive `403 Forbidden` while admins can still create users.
+- **Public Registration (`allowRegister`)**: Defaults to `true` (ON). `POST .../register` is strictly for public self-signup and is independent of `createRule` (use `POST /api/:table` with `createRule` when admins/staff create users). When set to `false` (OFF), non-admin callers receive `403 Forbidden`.
+- **Require Email Verification (`requireEmailVerification`) & Welcome Email (`sendWelcomeEmail`)**: Both default to `false` (OFF) per auth table and live inside **`AUTH & SECURITY → Register`**. When `requireEmailVerification` is `true`, `POST .../register` (for non-admins) sends a verification email (skipping Welcome Email) and returns `{{ verificationRequired: true, message, record }}` without a JWT token, while password/TOTP logins return `403 Forbidden` until `verified` is true. When `false`, Welcome Email is sent only if `sendWelcomeEmail` is `true`.
+- **Superuser Created Email (`email_events.admin_created`)**: Defaults to `false` (OFF) and lives in **Settings → Superusers → Add New Superuser**, with optional custom recipient `email_events.admin_created_to` (empty = new superuser's email). All automatic emails run asynchronously (`tokio::spawn`, 15s SMTP timeout) and are skipped when `SMTP_ENABLED=false`.
 - **Password (`password`)**: Configurable `enabled` toggle and allowed `identityFields` (validated against table metadata; exact `email` matches take priority).
 - **Email OTP (`otp`)**: Backed by `_otps` (SHA-256 salted hash, single-use, max 5 attempts, expiry `30..=3600s`, length `4..=8` digits). Requires SMTP enabled for production delivery.
 - **OAuth2 (`oauth2`)**: Built-in presets for `apple`, `google`, `microsoft`, `yandex`, `facebook`, `github`, `gitlab`, `bitbucket`, `discord`, `twitter`, `spotify`, `slack`, `twitch`, `linkedin`, and `kakao`, plus custom OAuth2/OIDC providers with optional PKCE. Account links are stored in `_external_auths`.
 - **Google Authenticator / TOTP (`totp`)**: Pure-Rust RFC 6238 TOTP (6 digits, 30s period, ±30s skew, replay protection via `last_used_step`), backed by `_totp_secrets`. Users enroll via `POST .../totp/setup` → scan QR (`otpauthUrl`) → `POST .../totp/confirm`, and authenticate standalone or as MFA step 2 via `POST .../auth-with-totp`.
-- **MFA (`mfa`)**: When enabled, completing factor 1 returns `401 Unauthorized` with `{{ "mfaId": "...", "expiresIn": 1800, "firstMethod": "password" }}`. Submit a **different** enabled auth method (`password`, `otp`, `totp`, or `oauth2`) with `{{ "mfaId": "..." }}` to consume the single-use `_mfas` session and receive the JWT. Set `mfa.skipForOAuth2: true` (default `false`) to allow standalone OAuth2 logins (without `mfaId`) to sign in directly without a second factor while password logins still require MFA.
+- **MFA (`mfa`)**: When enabled, completing factor 1 returns `401 Unauthorized` with `{{ "mfaId": "...", "expiresIn": 1800, "firstMethod": "password" }}`. Submit a **different** enabled auth method (`password`, `otp`, `totp`, or `oauth2`) with `{{ "mfaId": "..." }}` to consume the single-use `_mfas` session and receive the JWT. Set `mfa.skipForOAuth2: true` (default `true`) to allow standalone OAuth2 logins (without `mfaId`) to sign in directly without a second factor while password logins still require MFA.
 - **Email Templates (`email_templates`)**: Subject and HTML body for `welcome`, `verification`, `otp`, `forgot_password`, `password_changed`, and `admin_created` emails are stored in system settings (`email_templates`) and editable live via **Studio → Settings → Mail & SMTP → Email Templates** (with clickable variable chips, **Load Example**, and **Reset to Default**). No restart required; test via `POST /api/settings/test-email` (supports `template: "otp"`, `"verification"`, `"welcome"`, `"forgot_password"`, `"password_changed"`, `"admin_created"`, `"test"`).
 
 ---
@@ -2624,6 +2626,7 @@ padibase auth show --table users
 
 # Toggle public self-registration (default: enabled)
 padibase auth register --table users --enable
+padibase auth register --table users --require-verification true
 padibase auth register --table users --disable
 
 # Identity/Password options

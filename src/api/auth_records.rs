@@ -268,6 +268,18 @@ async fn issue_auth_session(
     })))
 }
 
+fn is_record_verified(row: &Value) -> bool {
+    match row.get("verified") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            t == "1" || t.eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    }
+}
+
 async fn finalize_auth_or_mfa(
     state: &AppState,
     col: &Collection,
@@ -277,6 +289,20 @@ async fn finalize_auth_or_mfa(
     remember: Option<bool>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let opts = col.effective_auth_options();
+    if opts.require_email_verification
+        && !method.eq_ignore_ascii_case("oauth2")
+        && !method.eq_ignore_ascii_case("otp")
+        && !is_record_verified(row)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": 403,
+                "message": "Email address is not verified. Please verify your email before signing in.",
+                "verificationRequired": true,
+            })),
+        ));
+    }
     let provided_mfa_id = mfa_id.map(str::trim).unwrap_or("");
     if !opts.mfa.enabled
         || (opts.mfa.skip_for_oauth2
@@ -764,6 +790,70 @@ async fn handle_register(
         .unwrap_or("user")
         .to_string();
 
+    let auth_opts = col.effective_auth_options();
+    let must_verify = auth_opts.require_email_verification && !is_admin;
+
+    if col.realtime {
+        if let Ok(val) = serde_json::to_value(&record) {
+            state.realtime.broadcast(RealtimeMessage::new("create", &col.name, val));
+        }
+    }
+
+    if must_verify {
+        let verify_token = create_jwt_with_key(
+            &record.id,
+            &email,
+            "verification",
+            Some(col.id.clone()),
+            7,
+            Some(&initial_token_key),
+        )
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Failed to generate verification token: {}", e) })),
+            )
+        })?;
+
+        let (_app_name, app_url) = crate::core::email::get_app_meta(&state.db).await;
+        let verify_url = format!(
+            "{}/api/auth/confirm-verification?token={}",
+            app_url.trim_end_matches('/'),
+            verify_token
+        );
+
+        if !email.is_empty() && email.contains('@') {
+            let recipient_email = email.clone();
+            let token_str = verify_token.clone();
+            let verify_url_str = verify_url.clone();
+            let db_clone = state.db.clone();
+            tokio::spawn(async move {
+                let config = crate::core::email::get_smtp_config(&db_clone).await;
+                if config.enabled && config.events.verification {
+                    let (app_name, app_url) = crate::core::email::get_app_meta(&db_clone).await;
+                    let (subject, html) = crate::core::email::render_verification_email(
+                        config.templates.verification.as_ref(),
+                        &recipient_email,
+                        &token_str,
+                        &verify_url_str,
+                        &app_name,
+                        &app_url,
+                    );
+                    let _ = crate::core::email::send_email_with_config(&config, &recipient_email, &subject, &html).await;
+                }
+            });
+        }
+
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "verificationRequired": true,
+                "message": "Account created. Please check your email to verify your account before signing in.",
+                "record": record
+            })),
+        ));
+    }
+
     let token = create_jwt_with_key(
         &record.id,
         &email,
@@ -779,13 +869,8 @@ async fn handle_register(
         )
     })?;
 
-    if col.realtime {
-        if let Ok(val) = serde_json::to_value(&record) {
-            state.realtime.broadcast(RealtimeMessage::new("create", &col.name, val));
-        }
-    }
-
-    // Asynchronously send welcome email to newly registered user if enabled in settings
+    // Asynchronously send welcome email to newly registered user if enabled for this auth table
+    let should_send_welcome = auth_opts.send_welcome_email;
     let user_name = record
         .data
         .get("name")
@@ -798,7 +883,7 @@ async fn handle_register(
     let db_clone = state.db.clone();
     tokio::spawn(async move {
         let config = crate::core::email::get_smtp_config(&db_clone).await;
-        if config.enabled && config.events.welcome {
+        if config.enabled && (should_send_welcome || config.events.welcome) {
             let (app_name, app_url) = crate::core::email::get_app_meta(&db_clone).await;
             let (subject, html) = crate::core::email::render_welcome_email(
                 config.templates.welcome.as_ref(),
@@ -2346,6 +2431,7 @@ async fn handle_auth_methods(
 
     Ok(Json(json!({
         "allowRegister": opts.allow_register,
+        "requireEmailVerification": opts.require_email_verification,
         "password": {
             "enabled": opts.password.enabled,
             "identityFields": opts.password.identity_fields,

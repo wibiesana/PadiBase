@@ -227,8 +227,9 @@ padibase resource set posts --mode custom
 # Lihat pengaturan authOptions saat ini (tambahkan --reveal-secrets untuk menampilkan secret OAuth2)
 padibase auth show --table users
 
-# Aktifkan / nonaktifkan registrasi publik (POST .../register)
+# Aktifkan / nonaktifkan registrasi publik (POST .../register) & wajib verifikasi email
 padibase auth register --table users --enable
+padibase auth register --table users --require-verification true
 padibase auth register --table users --disable
 
 # Login Identity / Password & kolom identitas yang diizinkan
@@ -379,7 +380,7 @@ Route shortcut `/api/auth/*` menargetkan tabel auth default `users`; ganti denga
   }
   ```
 - Kirim metode kedua yang **berbeda** (`otp`, `totp`, `oauth2`, atau `password`) dengan menyertakan `"mfaId": "abc123..."` untuk memakai sesi `_mfas` sekali pakai dan mendapatkan token JWT.
-- **`mfa.skipForOAuth2`** (default `false`):
+- **`mfa.skipForOAuth2`** (default `true`):
   - Jika **`true`**, login OAuth2 standalone (misalnya Google/GitHub **tanpa** `mfaId`) langsung masuk tanpa faktor kedua, sedangkan login email/password tetap wajib MFA (OTP atau TOTP).
   - Mengirim `mfaId` secara eksplisit ke `auth-with-oauth2` tetap memvalidasi MFA tahap 2 seperti biasa.
 

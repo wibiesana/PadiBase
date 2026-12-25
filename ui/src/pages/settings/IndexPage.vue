@@ -293,7 +293,7 @@
           </div>
         </div>
 
-        <!-- 3. Admin Accounts -->
+        <!-- 3. Superusers -->
         <div v-else-if="activeTab === 'admins'" class="settings-stack">
           <div class="settings-card">
             <div class="settings-card-header">
@@ -361,6 +361,45 @@
                 <input v-model="newAdminPassword" type="password" placeholder="Min 8 characters" class="input is-small is-fullwidth rounded-borders" />
               </div>
             </div>
+            <div class="mt-3 pt-3 padi-border-t">
+              <div class="is-flex is-align-items-center is-justify-content-space-between">
+                <div class="min-width-0 pr-3">
+                  <div class="is-flex is-align-items-center is-gap-2">
+                    <span class="is-size-7 has-text-weight-semibold">Send Superuser Created Email</span>
+                    <span
+                      :class="sendAdminCreatedEmail ? 'tag is-success is-light' : 'tag is-dark'"
+                      class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                    >
+                      {{ sendAdminCreatedEmail ? 'ON' : 'OFF' }}
+                    </span>
+                  </div>
+                  <div class="has-text-grey-light text-caption-11 lh-14">
+                    Sends to the new superuser's email by default, or to a custom recipient below.
+                    <span v-if="!runtimeEnv?.smtp?.enabled" class="has-text-warning">Ignored while SMTP is disabled in <code class="is-family-monospace">.env</code>.</span>
+                  </div>
+                </div>
+                <b-switch v-model="sendAdminCreatedEmail" type="is-success" size="is-small" @update:model-value="saveAdminCreatedEmailToggle" />
+              </div>
+
+              <div v-if="sendAdminCreatedEmail" class="mt-2 is-flex is-align-items-center is-gap-2">
+                <input
+                  v-model="adminCreatedEmailTo"
+                  type="email"
+                  autocomplete="off"
+                  placeholder="Optional recipient (leave empty = new superuser's email)"
+                  class="input is-small is-fullwidth rounded-borders is-family-monospace"
+                  @keyup.enter="saveAdminCreatedEmailToggle(sendAdminCreatedEmail)"
+                />
+                <button
+                  type="button"
+                  class="button is-dark is-outlined is-small rounded-borders is-flex-shrink-0"
+                  @click="saveAdminCreatedEmailToggle(sendAdminCreatedEmail)"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+
             <div class="settings-card-footer is-justify-content-flex-end">
               <button type="button" class="button is-primary is-small rounded-borders" @click="createAdmin">
                 <i class="fa-solid fa-plus text-caption-10"></i>
@@ -842,7 +881,7 @@
               <option value="otp">Email OTP Code</option>
               <option value="forgot_password">Forgot Password</option>
               <option value="password_changed">Password Changed</option>
-              <option value="admin_created">Admin Created</option>
+              <option value="admin_created">Superuser Created</option>
             </select>
           </div>
         </section>
@@ -942,7 +981,7 @@ const tablesStore = useTablesStore()
 const settingTabs = [
   { id: 'app', title: 'Application & DB', sub: 'engine • tokens', badge: 'system', icon: 'fa-solid fa-server' },
   { id: 'roles', title: 'Roles (RBAC)', sub: 'permissions • access', badge: 'security', icon: 'fa-solid fa-shield-halved' },
-  { id: 'admins', title: 'Admin Accounts', sub: 'manage • credentials', badge: 'admins', icon: 'fa-solid fa-user-shield' },
+  { id: 'admins', title: 'Superusers', sub: 'manage • credentials', badge: 'admins', icon: 'fa-solid fa-user-shield' },
   { id: 'backups', title: 'Backups & Restore', sub: 'database • storage', badge: 'unified', icon: 'fa-solid fa-box-archive' },
   { id: 'email', title: 'Mail & SMTP', sub: 'notifications • alerts', badge: '.env', icon: 'fa-solid fa-envelope' },
   { id: 'cron', title: 'Cron & Tasks', sub: 'scheduler • sql • http', badge: 'cron', icon: 'fa-solid fa-clock' },
@@ -992,7 +1031,7 @@ const EMAIL_TEMPLATE_META = [
   { key: 'otp', label: 'OTP Code', vars: ['{APP_NAME}', '{EMAIL}', '{OTP_CODE}', '{EXPIRES_LABEL}'] },
   { key: 'forgot_password', label: 'Forgot Password', vars: ['{appName}', '{appUrl}', '{email}', '{token}'] },
   { key: 'password_changed', label: 'Password Changed', vars: ['{appName}', '{appUrl}', '{email}', '{date}'] },
-  { key: 'admin_created', label: 'Admin Created', vars: ['{appName}', '{appUrl}', '{email}'] },
+  { key: 'admin_created', label: 'Superuser Created', vars: ['{appName}', '{appUrl}', '{email}'] },
 ]
 
 const emailTemplates = ref({})
@@ -1055,6 +1094,8 @@ const newRole = ref('')
 const admins = ref([])
 const newAdminEmail = ref('')
 const newAdminPassword = ref('')
+const sendAdminCreatedEmail = ref(false)
+const adminCreatedEmailTo = ref('')
 const showChangePasswordDialog = ref(false)
 const changingPassword = ref(false)
 const changePasswordForm = ref({
@@ -1103,6 +1144,10 @@ onMounted(async () => {
       if (Array.isArray(res.roles)) roles.value = res.roles
       if (res.runtime_env && typeof res.runtime_env === 'object') {
         runtimeEnv.value = res.runtime_env
+      }
+      if (res.email_events && typeof res.email_events === 'object') {
+        sendAdminCreatedEmail.value = Boolean(res.email_events.admin_created)
+        adminCreatedEmailTo.value = String(res.email_events.admin_created_to || '').trim()
       }
       if (res.email_templates && typeof res.email_templates === 'object') {
         emailTemplates.value = { ...res.email_templates }
@@ -1241,6 +1286,30 @@ function addRole() {
 function removeRole(r) {
   roles.value = roles.value.filter((x) => x !== r)
   saveSettings()
+}
+
+async function saveAdminCreatedEmailToggle(val) {
+  try {
+    const current = await apiFetch('/api/settings')
+    const payload = {
+      ...current,
+      email_events: {
+        ...(current?.email_events && typeof current.email_events === 'object' ? current.email_events : {}),
+        admin_created: Boolean(val),
+        admin_created_to: String(adminCreatedEmailTo.value || '').trim(),
+      },
+    }
+    delete payload.runtime_env
+    delete payload.smtp
+    await apiFetch('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    rawSettingsCache.value = payload
+    ui.notify({ type: 'positive', message: `Superuser Created email ${val ? 'enabled' : 'disabled'}` })
+  } catch (e) {
+    ui.notify({ type: 'negative', message: e.message || 'Failed to update Superuser Created email setting' })
+  }
 }
 
 async function createAdmin() {

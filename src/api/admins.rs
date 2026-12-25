@@ -190,6 +190,14 @@ pub async fn create_admin(
     tokio::spawn(async move {
         let config = crate::core::email::get_smtp_config(&db_clone).await;
         if config.enabled && config.events.admin_created {
+            let target_email = {
+                let custom = config.events.admin_created_to.trim();
+                if custom.contains('@') {
+                    custom.to_string()
+                } else {
+                    admin_email.clone()
+                }
+            };
             let (app_name, app_url) = crate::core::email::get_app_meta(&db_clone).await;
             let (subject, html) = crate::core::email::render_admin_created_email(
                 config.templates.admin_created.as_ref(),
@@ -197,7 +205,7 @@ pub async fn create_admin(
                 &app_name,
                 &app_url,
             );
-            let _ = crate::core::email::send_email_with_config(&config, &admin_email, &subject, &html).await;
+            let _ = crate::core::email::send_email_with_config(&config, &target_email, &subject, &html).await;
         }
     });
 

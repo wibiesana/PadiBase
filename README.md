@@ -227,8 +227,9 @@ padibase resource set posts --mode custom
 # Inspect current authOptions (add --reveal-secrets to unmask OAuth2 secrets)
 padibase auth show --table users
 
-# Toggle public registration (POST .../register)
+# Toggle public registration (POST .../register) & require email verification
 padibase auth register --table users --enable
+padibase auth register --table users --require-verification true
 padibase auth register --table users --disable
 
 # Identity / Password login & allowed identity columns
@@ -379,7 +380,7 @@ Shortcut `/api/auth/*` routes target the default `users` auth table; replace wit
   }
   ```
 - Submit a **different** enabled method (`otp`, `totp`, `oauth2`, or `password`) including `"mfaId": "abc123..."` to consume the single-use `_mfas` session and receive the JWT token.
-- **`mfa.skipForOAuth2`** (default `false`):
+- **`mfa.skipForOAuth2`** (default `true`):
   - When **`true`**, standalone OAuth2 logins (e.g., Google/GitHub **without** `mfaId`) sign in immediately without requiring a second factor, while email/password logins still require MFA (OTP or TOTP).
   - Explicitly passing `mfaId` to `auth-with-oauth2` still validates MFA step 2 as normal.
 

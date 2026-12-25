@@ -912,27 +912,6 @@
                 </div>
               </div>
 
-              <!-- Public Registration Toggle Card -->
-              <div class="p-3 padi-bg-card padi-border rounded-borders">
-                <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap">
-                  <div class="is-flex is-align-items-center is-gap-2 min-width-0">
-                    <i class="fa-solid fa-user-plus has-text-success text-body2"></i>
-                    <span class="is-size-7 has-text-weight-bold">Allow Public Register</span>
-                    <span
-                      :class="settingsForm.authOptions.allowRegister ? 'tag is-success is-light' : 'tag is-dark'"
-                      class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
-                    >
-                      {{ settingsForm.authOptions.allowRegister ? 'ON' : 'OFF' }}
-                    </span>
-                  </div>
-                  <b-switch v-model="settingsForm.authOptions.allowRegister" type="is-success" size="is-small" />
-                </div>
-                <div class="has-text-grey-light text-caption-11 lh-15 mt-1">
-                  When OFF, <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/register</code>
-                  returns <code class="is-family-monospace">403</code> for non-admins (only admins can create users).
-                </div>
-              </div>
-
               <div class="padi-auth-accordion padi-border rounded-borders overflow-hidden">
                 <!-- 1. Identity/Password -->
                 <div class="padi-auth-item">
@@ -1399,6 +1378,116 @@
               </div>
             </div>
 
+            <!-- Contextual Auth & Email Settings per Endpoint Tab -->
+            <div
+              v-if="activeTab === 'register' && isAuthTable"
+              class="p-3 padi-bg-card padi-border rounded-borders is-flex is-flex-direction-column is-gap-3"
+            >
+              <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap">
+                <div class="min-width-0 pr-3">
+                  <div class="is-flex is-align-items-center is-gap-2">
+                    <i class="fa-solid fa-user-plus has-text-success text-body2"></i>
+                    <span class="is-size-7 has-text-weight-bold">Allow Public Register</span>
+                    <span
+                      :class="settingsForm.authOptions.allowRegister ? 'tag is-success is-light' : 'tag is-dark'"
+                      class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                    >
+                      {{ settingsForm.authOptions.allowRegister ? 'ON' : 'OFF' }}
+                    </span>
+                  </div>
+                  <div class="has-text-grey-light text-caption-11 lh-14 mt-1">
+                    Controls <code class="is-family-monospace has-text-info">POST /api/{{ collection.name }}/register</code> (public sign-up).
+                  </div>
+                </div>
+                <b-switch v-model="settingsForm.authOptions.allowRegister" type="is-success" size="is-small" @update:model-value="saveRulesAndResources" />
+              </div>
+
+              <div class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap pt-3 padi-border-t">
+                <div class="min-width-0 pr-3">
+                  <div class="is-flex is-align-items-center is-gap-2">
+                    <i class="fa-solid fa-envelope-circle-check has-text-info text-body2"></i>
+                    <span class="is-size-7 has-text-weight-bold">Require Email Verification</span>
+                    <span
+                      :class="settingsForm.authOptions.requireEmailVerification ? 'tag is-info is-light' : 'tag is-dark'"
+                      class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                    >
+                      {{ settingsForm.authOptions.requireEmailVerification ? 'ON' : 'OFF' }}
+                    </span>
+                  </div>
+                  <div class="has-text-grey-light text-caption-11 lh-14 mt-1">
+                    When ON, sends a verification email instead of returning a token (Welcome Email is skipped).
+                  </div>
+                </div>
+                <b-switch v-model="settingsForm.authOptions.requireEmailVerification" type="is-info" size="is-small" @update:model-value="saveRulesAndResources" />
+              </div>
+
+              <div
+                v-if="!settingsForm.authOptions.requireEmailVerification"
+                class="is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap pt-3 padi-border-t"
+              >
+                <div class="min-width-0 pr-3">
+                  <div class="is-flex is-align-items-center is-gap-2">
+                    <i class="fa-regular fa-paper-plane has-text-warning text-body2"></i>
+                    <span class="is-size-7 has-text-weight-bold">Send Welcome Email</span>
+                    <span
+                      :class="settingsForm.authOptions.sendWelcomeEmail ? 'tag is-success is-light' : 'tag is-dark'"
+                      class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                    >
+                      {{ settingsForm.authOptions.sendWelcomeEmail ? 'ON' : 'OFF' }}
+                    </span>
+                  </div>
+                  <div class="has-text-grey-light text-caption-11 lh-14 mt-1">
+                    Default: OFF. Sends the Welcome Email template on registration.
+                  </div>
+                </div>
+                <b-switch v-model="settingsForm.authOptions.sendWelcomeEmail" type="is-success" size="is-small" @update:model-value="saveRulesAndResources" />
+              </div>
+            </div>
+
+            <div
+              v-else-if="activeTab === 'forgot' && isAuthTable"
+              class="p-3 padi-bg-card padi-border rounded-borders is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap"
+            >
+              <div class="min-width-0 pr-3">
+                <div class="is-flex is-align-items-center is-gap-2">
+                  <i class="fa-solid fa-envelope has-text-info text-body2"></i>
+                  <span class="is-size-7 has-text-weight-bold">Send Forgot Password Email</span>
+                  <span
+                    :class="emailEvents.forgot_password ? 'tag is-success is-light' : 'tag is-dark'"
+                    class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                  >
+                    {{ emailEvents.forgot_password ? 'ON' : 'OFF' }}
+                  </span>
+                </div>
+                <div class="has-text-grey-light text-caption-11 lh-14 mt-1">
+                  Automatically send the password reset token email when <code class="is-family-monospace has-text-info">forgot-password</code> is called.
+                </div>
+              </div>
+              <b-switch v-model="emailEvents.forgot_password" type="is-success" size="is-small" @update:model-value="saveEmailEventToggle" />
+            </div>
+
+            <div
+              v-else-if="(activeTab === 'reset' || activeTab === 'change_pw') && isAuthTable"
+              class="p-3 padi-bg-card padi-border rounded-borders is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-nowrap"
+            >
+              <div class="min-width-0 pr-3">
+                <div class="is-flex is-align-items-center is-gap-2">
+                  <i class="fa-solid fa-shield-halved has-text-warning text-body2"></i>
+                  <span class="is-size-7 has-text-weight-bold">Send Password Changed Email</span>
+                  <span
+                    :class="emailEvents.password_changed ? 'tag is-success is-light' : 'tag is-dark'"
+                    class="is-family-monospace is-uppercase badge-mini-6 rounded-borders text-caption-9"
+                  >
+                    {{ emailEvents.password_changed ? 'ON' : 'OFF' }}
+                  </span>
+                </div>
+                <div class="has-text-grey-light text-caption-11 lh-14 mt-1">
+                  Send a security confirmation email whenever a user resets or changes their password.
+                </div>
+              </div>
+              <b-switch v-model="emailEvents.password_changed" type="is-success" size="is-small" @update:model-value="saveEmailEventToggle" />
+            </div>
+
             <!-- Active Rule Bar -->
             <div
               v-if="currentDoc.ruleKey"
@@ -1655,6 +1744,15 @@ const availableRoles = ref(['admin', 'user', 'editor', 'staff', 'manager'])
 const customRoleInputs = ref({})
 const roleSearchQuery = ref('')
 
+const emailEvents = ref({
+  welcome: false,
+  verification: true,
+  otp: true,
+  forgot_password: true,
+  password_changed: true,
+  admin_created: false,
+})
+
 async function fetchAvailableRoles() {
   try {
     const res = await apiFetch('/api/settings')
@@ -1663,8 +1761,40 @@ async function fetchAvailableRoles() {
         new Set(res.roles.map((r) => String(r).trim().toLowerCase()).filter(Boolean))
       )
     }
+    if (res?.email_events && typeof res.email_events === 'object') {
+      emailEvents.value = {
+        welcome: Boolean(res.email_events.welcome),
+        verification: res.email_events.verification !== false,
+        otp: res.email_events.otp !== false,
+        forgot_password: res.email_events.forgot_password !== false,
+        password_changed: res.email_events.password_changed !== false,
+        admin_created: Boolean(res.email_events.admin_created),
+      }
+    }
   } catch {
     // Keep current fallback roles
+  }
+}
+
+async function saveEmailEventToggle() {
+  try {
+    const current = await apiFetch('/api/settings')
+    const payload = {
+      ...current,
+      email_events: {
+        ...(current?.email_events && typeof current.email_events === 'object' ? current.email_events : {}),
+        ...emailEvents.value,
+      },
+    }
+    delete payload.runtime_env
+    delete payload.smtp
+    await apiFetch('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    ui.notify({ type: 'positive', message: 'Email event setting updated' })
+  } catch (e) {
+    ui.notify({ type: 'negative', message: e.message || 'Failed to update email event setting' })
   }
 }
 
@@ -1866,6 +1996,8 @@ function selectOAuth2Provider(preset) {
 function defaultAuthOptions() {
   return {
     allowRegister: true,
+    requireEmailVerification: false,
+    sendWelcomeEmail: false,
     password: {
       enabled: true,
       identityFields: ['email', 'username'],
@@ -1886,7 +2018,7 @@ function defaultAuthOptions() {
     mfa: {
       enabled: false,
       duration: 1800,
-      skipForOAuth2: false,
+      skipForOAuth2: true,
     },
   }
 }
@@ -1975,6 +2107,8 @@ function normalizeAuthOptions(raw) {
     : def.password.identityFields
   return {
     allowRegister: raw.allowRegister !== false && raw.allow_register !== false,
+    requireEmailVerification: Boolean(raw.requireEmailVerification ?? raw.require_email_verification),
+    sendWelcomeEmail: Boolean(raw.sendWelcomeEmail ?? raw.send_welcome_email),
     password: {
       enabled: pwd.enabled !== false,
       identityFields: idFields.length > 0 ? Array.from(new Set(idFields)) : ['email'],
@@ -2007,7 +2141,7 @@ function normalizeAuthOptions(raw) {
     mfa: {
       enabled: Boolean(raw.mfa?.enabled),
       duration: Math.max(60, Math.min(7200, Number(raw.mfa?.duration) || def.mfa.duration)),
-      skipForOAuth2: Boolean(raw.mfa?.skipForOAuth2 ?? raw.mfa?.skip_for_oauth2),
+      skipForOAuth2: raw.mfa?.skipForOAuth2 !== false && raw.mfa?.skip_for_oauth2 !== false,
     },
   }
 }
@@ -2164,7 +2298,9 @@ const ruleConfigs = computed(() => {
     {
       key: 'create_rule',
       label: '4. Create New Record (POST Create)',
-      desc: `Who is allowed to insert new records into /api/${cName}?`,
+      desc: isAuthTable.value
+        ? `Who is allowed to create records via POST /api/${cName}? (Separate from POST /api/${cName}/register, controlled by Auth Methods → Allow Public Register.)`
+        : `Who is allowed to insert new records into /api/${cName}?`,
       endpoint: `/api/${cName}`,
     },
     {

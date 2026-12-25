@@ -19,14 +19,16 @@ use super::env::Env;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SmtpEvents {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub welcome: bool,
     #[serde(default = "default_true")]
     pub forgot_password: bool,
     #[serde(default = "default_true")]
     pub password_changed: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub admin_created: bool,
+    #[serde(default)]
+    pub admin_created_to: String,
     #[serde(default = "default_true")]
     pub verification: bool,
     #[serde(default = "default_true")]
@@ -44,10 +46,11 @@ fn default_auth_method() -> String {
 impl Default for SmtpEvents {
     fn default() -> Self {
         Self {
-            welcome: true,
+            welcome: false,
             forgot_password: true,
             password_changed: true,
-            admin_created: true,
+            admin_created: false,
+            admin_created_to: String::new(),
             verification: true,
             otp: true,
         }
@@ -188,6 +191,11 @@ pub async fn get_smtp_config(pool: &DbPool) -> SmtpConfig {
     }
 
     if let Ok(settings) = get_system_settings(pool).await {
+        if let Some(raw_events) = settings.get("email_events") {
+            if let Ok(parsed_events) = serde_json::from_value::<SmtpEvents>(raw_events.clone()) {
+                config.events = parsed_events;
+            }
+        }
         if let Some(raw_templates) = settings.get("email_templates") {
             if let Ok(parsed) = serde_json::from_value::<SmtpTemplates>(raw_templates.clone()) {
                 let clean = |t: Option<EmailTemplate>| -> Option<EmailTemplate> {
@@ -561,9 +569,9 @@ pub fn default_password_changed_template() -> EmailTemplate {
 
 pub fn default_admin_created_template() -> EmailTemplate {
     EmailTemplate {
-        subject: "Administrator Access Granted - {appName}".to_string(),
-        body: r#"<h2 style="margin-top: 0; color: #0f172a; font-size: 22px; font-weight: 800;">Administrator Account Created 👑</h2>
-<p>You have been granted administrator access to <strong>{appName}</strong> with the email address <strong>{email}</strong>.</p>
+        subject: "Superuser Access Granted - {appName}".to_string(),
+        body: r#"<h2 style="margin-top: 0; color: #0f172a; font-size: 22px; font-weight: 800;">Superuser Account Created 👑</h2>
+<p>You have been granted superuser access to <strong>{appName}</strong> with the email address <strong>{email}</strong>.</p>
 
 <p>You can now access the management console and configure databases, collections, and security settings:</p>
 
@@ -571,7 +579,7 @@ pub fn default_admin_created_template() -> EmailTemplate {
   <a href="{appUrl}" class="btn">Open Admin Console &rarr;</a>
 </div>
 
-<p style="color: #64748b; font-size: 13px; margin-top: 25px;">Please ensure your administrator credentials are stored securely and never shared.</p>"#.to_string(),
+<p style="color: #64748b; font-size: 13px; margin-top: 25px;">Please ensure your superuser credentials are stored securely and never shared.</p>"#.to_string(),
     }
 }
 

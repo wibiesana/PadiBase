@@ -205,6 +205,10 @@ pub enum AuthCommands {
         /// Close public registration (admin only)
         #[arg(long, conflicts_with = "enable")]
         disable: bool,
+
+        /// Require email verification before sign-in after registration (true/false)
+        #[arg(long = "require-verification")]
+        require_verification: Option<bool>,
     },
     /// Configure Identity/Password login options
     Password {
@@ -2270,6 +2274,7 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
             table,
             enable,
             disable,
+            require_verification,
         } => {
             let col = load_auth_table_cli(state, &table).await?;
             let mut opts = col.effective_auth_options();
@@ -2277,6 +2282,9 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
                 opts.allow_register = true;
             } else if disable {
                 opts.allow_register = false;
+            }
+            if let Some(req_ver) = require_verification {
+                opts.require_email_verification = req_ver;
             }
             save_auth_options_cli(state, col, opts).await?;
         }
