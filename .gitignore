@@ -7,6 +7,7 @@
 /padi_public
 /.agents
 /api_collection
+/migrations
 /src/ui/static/*
 !/src/ui/static/.gitkeep
 *.db
