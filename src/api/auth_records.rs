@@ -277,7 +277,12 @@ async fn finalize_auth_or_mfa(
     remember: Option<bool>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let opts = col.effective_auth_options();
-    if !opts.mfa.enabled {
+    let provided_mfa_id = mfa_id.map(str::trim).unwrap_or("");
+    if !opts.mfa.enabled
+        || (opts.mfa.skip_for_oauth2
+            && method.eq_ignore_ascii_case("oauth2")
+            && provided_mfa_id.is_empty())
+    {
         return issue_auth_session(state, col, row, remember).await;
     }
 
@@ -300,7 +305,6 @@ async fn finalize_auth_or_mfa(
     let record_id = json_get_str(row, "id");
     let now_ts = chrono::Utc::now().timestamp();
     let duration = opts.mfa.duration.clamp(60, 7200);
-    let provided_mfa_id = mfa_id.map(str::trim).unwrap_or("");
 
     if provided_mfa_id.is_empty() {
         // Factor 1 succeeded: create a short-lived MFA session and require a second distinct method.
@@ -2366,6 +2370,7 @@ async fn handle_auth_methods(
         "mfa": {
             "enabled": opts.mfa.enabled,
             "duration": opts.mfa.duration.clamp(60, 7200),
+            "skipForOAuth2": opts.mfa.skip_for_oauth2,
         },
     })))
 }

@@ -1332,6 +1332,16 @@
                       <b-switch v-model="settingsForm.authOptions.mfa.enabled" type="is-success" size="is-small" />
                     </div>
 
+                    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                      <div class="min-width-0 pr-3">
+                        <div class="is-size-7 has-text-weight-medium">Skip MFA for OAuth2 logins</div>
+                        <div class="has-text-grey-light text-caption-11 lh-14">
+                          When enabled, standalone OAuth2 logins (e.g. Google/GitHub) sign in directly without a second factor, while password logins still require MFA.
+                        </div>
+                      </div>
+                      <b-switch v-model="settingsForm.authOptions.mfa.skipForOAuth2" type="is-info" size="is-small" />
+                    </div>
+
                     <div class="columns is-multiline is-variable is-2 mb-2">
                       <div class="column is-12 is-6-tablet">
                         <b-field label="MFA session duration (seconds)">
@@ -1876,6 +1886,7 @@ function defaultAuthOptions() {
     mfa: {
       enabled: false,
       duration: 1800,
+      skipForOAuth2: false,
     },
   }
 }
@@ -1996,6 +2007,7 @@ function normalizeAuthOptions(raw) {
     mfa: {
       enabled: Boolean(raw.mfa?.enabled),
       duration: Math.max(60, Math.min(7200, Number(raw.mfa?.duration) || def.mfa.duration)),
+      skipForOAuth2: Boolean(raw.mfa?.skipForOAuth2 ?? raw.mfa?.skip_for_oauth2),
     },
   }
 }

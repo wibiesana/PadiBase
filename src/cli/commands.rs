@@ -140,8 +140,44 @@ pub enum Commands {
         #[command(subcommand)]
         action: AuthCommands,
     },
+    /// Inspect, customize, and reset email templates (development mode only)
+    Email {
+        #[command(subcommand)]
+        action: EmailCommands,
+    },
     /// Print padibase version
     Version,
+}
+
+#[derive(Subcommand)]
+pub enum EmailCommands {
+    /// Show all email templates status or full content for a specific template
+    Show {
+        /// Template key: welcome | verification | otp | forgot_password | password_changed | admin_created
+        template: Option<String>,
+    },
+    /// Set custom subject and/or HTML body for an email template
+    Set {
+        /// Template key: welcome | verification | otp | forgot_password | password_changed | admin_created
+        template: String,
+
+        /// Custom email subject line
+        #[arg(long)]
+        subject: Option<String>,
+
+        /// Custom HTML body string
+        #[arg(long, conflicts_with = "body_file")]
+        body: Option<String>,
+
+        /// Path to a file containing the custom HTML body
+        #[arg(long = "body-file", conflicts_with = "body")]
+        body_file: Option<String>,
+    },
+    /// Reset an email template (or 'all') back to its built-in default
+    Reset {
+        /// Template key (welcome | verification | otp | forgot_password | password_changed | admin_created | all)
+        template: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -245,6 +281,10 @@ pub enum AuthCommands {
         /// MFA session duration in seconds (60..=7200)
         #[arg(long)]
         duration: Option<u64>,
+
+        /// Skip MFA challenge for standalone OAuth2 logins (true/false)
+        #[arg(long = "skip-for-oauth2")]
+        skip_for_oauth2: Option<bool>,
     },
     /// Enable or disable OAuth2 login for an auth table
     Oauth2 {
@@ -798,6 +838,18 @@ pub async fn run_cli() -> Result<()> {
             }
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             handle_auth_cli(&state, action).await?;
+        }
+        Commands::Email { action } => {
+            Env::load(".env");
+            if !Env::is_development() {
+                let current_env = Env::get_or("APP_ENV", "production");
+                anyhow::bail!(
+                    "Refusing to run 'padibase email': email template CLI is strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to manage email templates via CLI.",
+                    current_env
+                );
+            }
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_email_cli(&state, action).await?;
         }
         Commands::Version => {
             println!("padibase v{}", env!("PADIBASE_VERSION"));
@@ -2302,6 +2354,7 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
             enable,
             disable,
             duration,
+            skip_for_oauth2,
         } => {
             let col = load_auth_table_cli(state, &table).await?;
             let mut opts = col.effective_auth_options();
@@ -2312,6 +2365,9 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
             }
             if let Some(d) = duration {
                 opts.mfa.duration = d.clamp(60, 7200);
+            }
+            if let Some(skip) = skip_for_oauth2 {
+                opts.mfa.skip_for_oauth2 = skip;
             }
             save_auth_options_cli(state, col, opts).await?;
         }
@@ -2420,5 +2476,176 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
             save_auth_options_cli(state, col, opts).await?;
         }
     }
+    Ok(())
+}
+
+const EMAIL_TEMPLATE_KEYS: &[&str] = &[
+    "welcome",
+    "verification",
+    "otp",
+    "forgot_password",
+    "password_changed",
+    "admin_created",
+];
+
+fn normalize_email_template_key(raw: &str) -> Result<String> {
+    let key = raw.trim().to_ascii_lowercase().replace('-', "_");
+    if EMAIL_TEMPLATE_KEYS.contains(&key.as_str()) {
+        Ok(key)
+    } else {
+        anyhow::bail!(
+            "Unknown email template '{}'. Valid keys: {}",
+            raw,
+            EMAIL_TEMPLATE_KEYS.join(", ")
+        );
+    }
+}
+
+fn default_email_template_by_key(key: &str) -> crate::core::email::EmailTemplate {
+    match key {
+        "welcome" => crate::core::email::default_welcome_template(),
+        "verification" => crate::core::email::default_verification_template(),
+        "otp" => crate::core::email::default_otp_template(),
+        "forgot_password" => crate::core::email::default_forgot_password_template(),
+        "password_changed" => crate::core::email::default_password_changed_template(),
+        "admin_created" => crate::core::email::default_admin_created_template(),
+        _ => unreachable!(),
+    }
+}
+
+async fn handle_email_cli(state: &AppState, action: EmailCommands) -> Result<()> {
+    let mut settings = crate::core::db::get_system_settings(&state.db).await?;
+    if !settings.is_object() {
+        settings = serde_json::json!({});
+    }
+
+    match action {
+        EmailCommands::Show { template } => {
+            let map = settings
+                .get("email_templates")
+                .and_then(|v| v.as_object());
+
+            if let Some(raw_key) = template {
+                let key = normalize_email_template_key(&raw_key)?;
+                let def = default_email_template_by_key(&key);
+                let custom = map
+                    .and_then(|m| m.get(&key))
+                    .and_then(|v| serde_json::from_value::<crate::core::email::EmailTemplate>(v.clone()).ok())
+                    .filter(|t| !t.subject.trim().is_empty() || !t.body.trim().is_empty());
+
+                let (status, active) = match custom {
+                    Some(c) => ("CUSTOM", c),
+                    None => ("DEFAULT", def),
+                };
+
+                println!("Template : {} [{}]", key, status);
+                println!("Subject  : {}", active.subject);
+                println!("Body     :\n{}", active.body);
+            } else {
+                println!("Email Templates (stored in system settings 'email_templates'):");
+                for key in EMAIL_TEMPLATE_KEYS {
+                    let def = default_email_template_by_key(key);
+                    let custom = map
+                        .and_then(|m| m.get(*key))
+                        .and_then(|v| serde_json::from_value::<crate::core::email::EmailTemplate>(v.clone()).ok())
+                        .filter(|t| !t.subject.trim().is_empty() || !t.body.trim().is_empty());
+
+                    let (status, subject) = match custom {
+                        Some(c) => (
+                            "CUSTOM ",
+                            if c.subject.trim().is_empty() {
+                                def.subject
+                            } else {
+                                c.subject
+                            },
+                        ),
+                        None => ("DEFAULT", def.subject),
+                    };
+                    println!("  - {:<17} [{}]  {}", key, status, subject);
+                }
+            }
+        }
+        EmailCommands::Set {
+            template,
+            subject,
+            body,
+            body_file,
+        } => {
+            if subject.is_none() && body.is_none() && body_file.is_none() {
+                anyhow::bail!("Provide at least one of --subject, --body, or --body-file.");
+            }
+            let key = normalize_email_template_key(&template)?;
+            let def = default_email_template_by_key(&key);
+
+            let resolved_body = if let Some(path) = body_file {
+                Some(fs::read_to_string(&path).map_err(|e| {
+                    anyhow::anyhow!("Failed to read body file '{}': {}", path, e)
+                })?)
+            } else {
+                body
+            };
+
+            let obj = settings
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("Invalid system settings object"))?;
+            let tpl_map = obj
+                .entry("email_templates".to_string())
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("Invalid email_templates object"))?;
+
+            let existing = tpl_map
+                .get(&key)
+                .and_then(|v| serde_json::from_value::<crate::core::email::EmailTemplate>(v.clone()).ok())
+                .unwrap_or(def);
+
+            let next = crate::core::email::EmailTemplate {
+                subject: subject.unwrap_or(existing.subject),
+                body: resolved_body.unwrap_or(existing.body),
+            };
+
+            if next.subject.trim().is_empty() && next.body.trim().is_empty() {
+                tpl_map.remove(&key);
+            } else {
+                tpl_map.insert(key.clone(), serde_json::to_value(&next)?);
+            }
+
+            obj.remove("runtime_env");
+            obj.remove("smtp");
+            crate::core::db::save_system_settings(&state.db, settings).await?;
+            println!("\x1b[32m✓ Updated email template '{}'\x1b[0m", key);
+            println!("Subject: {}", next.subject);
+        }
+        EmailCommands::Reset { template } => {
+            let raw = template.trim().to_ascii_lowercase();
+            let obj = settings
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("Invalid system settings object"))?;
+
+            if raw == "all" {
+                obj.insert("email_templates".to_string(), serde_json::json!({}));
+                obj.remove("runtime_env");
+                obj.remove("smtp");
+                crate::core::db::save_system_settings(&state.db, settings).await?;
+                println!("\x1b[32m✓ Reset all email templates to built-in defaults.\x1b[0m");
+            } else {
+                let key = normalize_email_template_key(&raw)?;
+                if let Some(tpl_map) = obj
+                    .get_mut("email_templates")
+                    .and_then(|v| v.as_object_mut())
+                {
+                    tpl_map.remove(&key);
+                }
+                obj.remove("runtime_env");
+                obj.remove("smtp");
+                crate::core::db::save_system_settings(&state.db, settings).await?;
+                println!(
+                    "\x1b[32m✓ Reset email template '{}' to built-in default.\x1b[0m",
+                    key
+                );
+            }
+        }
+    }
+
     Ok(())
 }

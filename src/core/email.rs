@@ -141,8 +141,9 @@ impl Default for SmtpConfig {
     }
 }
 
-/// Retrieve the active SMTP configuration strictly from `.env` / environment variables.
-pub async fn get_smtp_config(_pool: &DbPool) -> SmtpConfig {
+/// Retrieve the active SMTP configuration from `.env` / environment variables,
+/// and load optional custom email template overrides from system settings (`email_templates`).
+pub async fn get_smtp_config(pool: &DbPool) -> SmtpConfig {
     let mut config = SmtpConfig::default();
 
     let env_enabled = Env::get_or("SMTP_ENABLED", "false");
@@ -184,6 +185,24 @@ pub async fn get_smtp_config(_pool: &DbPool) -> SmtpConfig {
 
     if let Some(ehlo) = Env::get("SMTP_EHLO_DOMAIN").or_else(|| Env::get("SMTP_HELO_DOMAIN")) {
         config.ehlo_domain = ehlo;
+    }
+
+    if let Ok(settings) = get_system_settings(pool).await {
+        if let Some(raw_templates) = settings.get("email_templates") {
+            if let Ok(parsed) = serde_json::from_value::<SmtpTemplates>(raw_templates.clone()) {
+                let clean = |t: Option<EmailTemplate>| -> Option<EmailTemplate> {
+                    t.filter(|x| !x.subject.trim().is_empty() || !x.body.trim().is_empty())
+                };
+                config.templates = SmtpTemplates {
+                    welcome: clean(parsed.welcome),
+                    forgot_password: clean(parsed.forgot_password),
+                    password_changed: clean(parsed.password_changed),
+                    admin_created: clean(parsed.admin_created),
+                    verification: clean(parsed.verification),
+                    otp: clean(parsed.otp),
+                };
+            }
+        }
     }
 
     config

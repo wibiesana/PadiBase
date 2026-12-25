@@ -1270,6 +1270,7 @@ description: >-
   - `padibase role list` / `padibase role add <name>` / `padibase role remove <name>` — Manage RBAC roles
   - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom>` — Configure table resource fields & relation mode
   - `padibase auth show|register|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa --table users` — Configure auth table `authOptions` (development mode only)
+  - `padibase email show|set|reset` — Inspect, customize, and reset email templates (development mode only)
   - `padibase cron list` / `padibase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
   - `padibase storage info` / `padibase storage list [bucket]` / `padibase storage read <path>` — Inspect storage buckets & read stored files
   - `padibase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate context-aware mock data (product names for product/item/menu tables, categories, group names for chat/room tables, person names for user/customer columns; development mode only)
@@ -1291,6 +1292,7 @@ description: >-
 | `padibase storage info\|list\|read` | **Dev & Prod** | Read-only inspection of storage buckets and files (supports local & S3). |
 | `padibase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padibase auth show\|register\|password\|otp\|totp\|oauth2\|oauth2-set\|oauth2-remove\|mfa` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; modifies `_tables.options.authOptions` and masks `clientSecret` by default. |
+| `padibase email show\|set\|reset` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; manages `email_templates` in system settings (`--subject`, `--body`, `--body-file`). |
 | `padibase migrate` / `migrate make` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
 | `padibase seed` / `mock` (`--fresh`) | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; `--fresh` deletes existing rows before seeding. |
 "#
@@ -2464,7 +2466,8 @@ For any `auth`-type table (e.g. `users`, `customers`, `members`), the following 
 - **Email OTP (`otp`)**: Backed by `_otps` (SHA-256 salted hash, single-use, max 5 attempts, expiry `30..=3600s`, length `4..=8` digits). Requires SMTP enabled for production delivery.
 - **OAuth2 (`oauth2`)**: Built-in presets for `apple`, `google`, `microsoft`, `yandex`, `facebook`, `github`, `gitlab`, `bitbucket`, `discord`, `twitter`, `spotify`, `slack`, `twitch`, `linkedin`, and `kakao`, plus custom OAuth2/OIDC providers with optional PKCE. Account links are stored in `_external_auths`.
 - **Google Authenticator / TOTP (`totp`)**: Pure-Rust RFC 6238 TOTP (6 digits, 30s period, ±30s skew, replay protection via `last_used_step`), backed by `_totp_secrets`. Users enroll via `POST .../totp/setup` → scan QR (`otpauthUrl`) → `POST .../totp/confirm`, and authenticate standalone or as MFA step 2 via `POST .../auth-with-totp`.
-- **MFA (`mfa`)**: When enabled, completing factor 1 returns `401 Unauthorized` with `{{ "mfaId": "...", "expiresIn": 1800, "firstMethod": "password" }}`. Submit a **different** enabled auth method (`password`, `otp`, `totp`, or `oauth2`) with `{{ "mfaId": "..." }}` to consume the single-use `_mfas` session and receive the JWT.
+- **MFA (`mfa`)**: When enabled, completing factor 1 returns `401 Unauthorized` with `{{ "mfaId": "...", "expiresIn": 1800, "firstMethod": "password" }}`. Submit a **different** enabled auth method (`password`, `otp`, `totp`, or `oauth2`) with `{{ "mfaId": "..." }}` to consume the single-use `_mfas` session and receive the JWT. Set `mfa.skipForOAuth2: true` (default `false`) to allow standalone OAuth2 logins (without `mfaId`) to sign in directly without a second factor while password logins still require MFA.
+- **Email Templates (`email_templates`)**: Subject and HTML body for `welcome`, `verification`, `otp`, `forgot_password`, `password_changed`, and `admin_created` emails are stored in system settings (`email_templates`) and editable live via **Studio → Settings → Mail & SMTP → Email Templates** (with clickable variable chips, **Load Example**, and **Reset to Default**). No restart required; test via `POST /api/settings/test-email` (supports `template: "otp"`, `"verification"`, `"welcome"`, `"forgot_password"`, `"password_changed"`, `"admin_created"`, `"test"`).
 
 ---
 
@@ -2640,7 +2643,16 @@ padibase auth oauth2-set github --table users --client-id "..." --client-secret 
 padibase auth oauth2-remove github --table users
 
 # MFA (2FA) options (requires at least 2 distinct enabled auth methods)
-padibase auth mfa --table users --enable --duration 1800
+padibase auth mfa --table users --enable --duration 1800 --skip-for-oauth2 true
+
+# Email templates (development mode only)
+padibase email show
+padibase email show otp
+padibase email set welcome --subject "Selamat datang di {{appName}}!"
+padibase email set otp --subject "Kode Login {{APP_NAME}}" --body "<h2>{{OTP_CODE}}</h2><p>Berlaku {{EXPIRES_LABEL}}</p>"
+padibase email set verification --body-file ./templates/verify.html
+padibase email reset otp
+padibase email reset all
 ```
 "#
     )

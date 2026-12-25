@@ -493,73 +493,183 @@
         </div>
 
         <!-- 5. Mail & SMTP (.env) -->
-        <div v-else-if="activeTab === 'email'" class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-title-wrap">
-              <div class="settings-card-icon settings-card-icon--cyan">
-                <i class="fa-regular fa-envelope"></i>
+        <div v-else-if="activeTab === 'email'" class="settings-stack">
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--cyan">
+                  <i class="fa-regular fa-envelope"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Mail &amp; SMTP (.env)</div>
+                  <div class="settings-card-sub">
+                    Configured via <code class="is-family-monospace has-text-info">.env</code> (<code class="is-family-monospace has-text-info">SMTP_*</code>). Edit and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+                  </div>
+                </div>
               </div>
-              <div>
-                <div class="settings-card-title">Mail &amp; SMTP (.env)</div>
-                <div class="settings-card-sub">
-                  Configured via <code class="is-family-monospace has-text-info">.env</code> (<code class="is-family-monospace has-text-info">SMTP_*</code>). Edit and restart <code class="is-family-monospace has-text-primary">padiBase</code> to apply changes.
+              <span class="settings-readonly-pill is-family-monospace">READ-ONLY</span>
+            </div>
+
+            <div v-if="runtimeEnv?.smtp" class="env-grid">
+              <div class="env-tile">
+                <div class="env-tile-key">SMTP_ENABLED</div>
+                <div class="env-tile-val" :class="runtimeEnv.smtp.enabled ? 'has-text-primary' : 'has-text-grey-light'">
+                  {{ runtimeEnv.smtp.enabled ? 'Enabled (true)' : 'Disabled (false)' }}
+                </div>
+              </div>
+              <div class="env-tile">
+                <div class="env-tile-key">SMTP_HOST : SMTP_PORT</div>
+                <div class="env-tile-val">
+                  {{ runtimeEnv.smtp.host ? `${runtimeEnv.smtp.host}:${runtimeEnv.smtp.port}` : 'Not configured' }}
+                </div>
+              </div>
+              <div class="env-tile">
+                <div class="env-tile-key">SMTP_FROM_NAME / SMTP_FROM_ADDRESS</div>
+                <div class="env-tile-val ellipsis">
+                  {{ runtimeEnv.smtp.from_name }} &lt;{{ runtimeEnv.smtp.from_address }}&gt;
+                </div>
+              </div>
+              <div class="env-tile">
+                <div class="env-tile-key">SMTP_USERNAME / SMTP_PASSWORD</div>
+                <div class="env-tile-val">
+                  {{ runtimeEnv.smtp.username || '-' }} •
+                  <span :class="runtimeEnv.smtp.password_configured ? 'has-text-primary' : 'has-text-grey-light'">
+                    {{ runtimeEnv.smtp.password_configured ? 'Password set' : 'No password' }}
+                  </span>
+                </div>
+              </div>
+              <div class="env-tile">
+                <div class="env-tile-key">SMTP_ENCRYPTION / SMTP_AUTH_METHOD</div>
+                <div class="env-tile-val">
+                  {{ runtimeEnv.smtp.encryption }} • {{ runtimeEnv.smtp.auth_method }}
+                </div>
+              </div>
+              <div class="env-tile">
+                <div class="env-tile-key">SMTP_EHLO_DOMAIN</div>
+                <div class="env-tile-val">
+                  {{ runtimeEnv.smtp.ehlo_domain || 'Default (localhost)' }}
                 </div>
               </div>
             </div>
-            <span class="settings-readonly-pill is-family-monospace">READ-ONLY</span>
-          </div>
 
-          <div v-if="runtimeEnv?.smtp" class="env-grid">
-            <div class="env-tile">
-              <div class="env-tile-key">SMTP_ENABLED</div>
-              <div class="env-tile-val" :class="runtimeEnv.smtp.enabled ? 'has-text-primary' : 'has-text-grey-light'">
-                {{ runtimeEnv.smtp.enabled ? 'Enabled (true)' : 'Disabled (false)' }}
-              </div>
-            </div>
-            <div class="env-tile">
-              <div class="env-tile-key">SMTP_HOST : SMTP_PORT</div>
-              <div class="env-tile-val">
-                {{ runtimeEnv.smtp.host ? `${runtimeEnv.smtp.host}:${runtimeEnv.smtp.port}` : 'Not configured' }}
-              </div>
-            </div>
-            <div class="env-tile">
-              <div class="env-tile-key">SMTP_FROM_NAME / SMTP_FROM_ADDRESS</div>
-              <div class="env-tile-val ellipsis">
-                {{ runtimeEnv.smtp.from_name }} &lt;{{ runtimeEnv.smtp.from_address }}&gt;
-              </div>
-            </div>
-            <div class="env-tile">
-              <div class="env-tile-key">SMTP_USERNAME / SMTP_PASSWORD</div>
-              <div class="env-tile-val">
-                {{ runtimeEnv.smtp.username || '-' }} •
-                <span :class="runtimeEnv.smtp.password_configured ? 'has-text-primary' : 'has-text-grey-light'">
-                  {{ runtimeEnv.smtp.password_configured ? 'Password set' : 'No password' }}
-                </span>
-              </div>
-            </div>
-            <div class="env-tile">
-              <div class="env-tile-key">SMTP_ENCRYPTION / SMTP_AUTH_METHOD</div>
-              <div class="env-tile-val">
-                {{ runtimeEnv.smtp.encryption }} • {{ runtimeEnv.smtp.auth_method }}
-              </div>
-            </div>
-            <div class="env-tile">
-              <div class="env-tile-key">SMTP_EHLO_DOMAIN</div>
-              <div class="env-tile-val">
-                {{ runtimeEnv.smtp.ehlo_domain || 'Default (localhost)' }}
-              </div>
+            <div class="settings-card-footer is-justify-content-flex-end">
+              <button
+                type="button"
+                class="button is-dark is-outlined is-small rounded-borders"
+                @click="openTestEmailDialog"
+              >
+                <i class="fa-regular fa-envelope has-text-primary text-caption-11"></i>
+                <span>Send test email</span>
+              </button>
             </div>
           </div>
 
-          <div class="settings-card-footer is-justify-content-flex-end">
-            <button
-              type="button"
-              class="button is-dark is-outlined is-small rounded-borders"
-              @click="openTestEmailDialog"
-            >
-              <i class="fa-regular fa-envelope has-text-primary text-caption-11"></i>
-              <span>Send test email</span>
-            </button>
+          <!-- Email Templates Editor -->
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <div class="settings-card-icon settings-card-icon--gold">
+                  <i class="fa-solid fa-file-code"></i>
+                </div>
+                <div>
+                  <div class="settings-card-title">Email Templates</div>
+                  <div class="settings-card-sub">
+                    Customize subject and HTML body saved in database (<code class="is-family-monospace has-text-info">email_templates</code>). Changes take effect immediately without restart.
+                  </div>
+                </div>
+              </div>
+              <span
+                class="tag is-family-monospace text-caption-9"
+                :class="isSelectedTemplateCustom ? 'is-info is-light' : 'is-dark'"
+              >
+                {{ isSelectedTemplateCustom ? 'CUSTOM' : 'DEFAULT' }}
+              </span>
+            </div>
+
+            <div class="is-flex is-flex-wrap-wrap is-gap-2 mb-4">
+              <button
+                v-for="tpl in EMAIL_TEMPLATE_META"
+                :key="tpl.key"
+                type="button"
+                class="button is-small rounded-borders"
+                :class="selectedTemplateKey === tpl.key ? 'is-primary' : 'is-dark is-outlined'"
+                @click="selectedTemplateKey = tpl.key"
+              >
+                <span>{{ tpl.label }}</span>
+              </button>
+            </div>
+
+            <div class="mb-3">
+              <label class="settings-field-label">Subject</label>
+              <input
+                v-model="emailTemplateDraft.subject"
+                type="text"
+                class="input is-small is-fullwidth rounded-borders is-family-monospace"
+                :placeholder="currentTemplateDefault.subject"
+              />
+            </div>
+
+            <div class="mb-3">
+              <div class="is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between is-gap-2 mb-1">
+                <label class="settings-field-label mb-0">HTML Body</label>
+                <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1">
+                  <span class="has-text-grey-light text-caption-10 mr-1">Insert variable:</span>
+                  <button
+                    v-for="v in activeTemplateMeta.vars"
+                    :key="v"
+                    type="button"
+                    class="tag is-dark is-family-monospace text-caption-9 is-clickable"
+                    style="border: 1px solid rgba(255,255,255,0.12);"
+                    @click="insertTemplateVar(v)"
+                  >
+                    {{ v }}
+                  </button>
+                </div>
+              </div>
+              <textarea
+                v-model="emailTemplateDraft.body"
+                rows="12"
+                class="textarea is-small is-fullwidth rounded-borders is-family-monospace"
+                style="line-height: 1.45;"
+                :placeholder="currentTemplateDefault.body"
+              ></textarea>
+            </div>
+
+            <div class="has-text-grey-light text-caption-11 mb-3">
+              Templates are automatically wrapped in PadiBase's base HTML email layout (header, footer, and button styles). Leave empty or click <strong>Reset to Default</strong> to use the built-in template.
+            </div>
+
+            <div class="settings-card-footer is-justify-content-space-between">
+              <div class="is-flex is-flex-wrap-wrap is-gap-2">
+                <button
+                  type="button"
+                  class="button is-dark is-outlined is-small rounded-borders"
+                  :disabled="savingEmailTemplates || !currentTemplateDefault.body"
+                  @click="loadExampleEmailTemplate"
+                >
+                  <i class="fa-solid fa-wand-magic-sparkles text-caption-10"></i>
+                  <span>Load Example</span>
+                </button>
+                <button
+                  type="button"
+                  class="button is-dark is-outlined is-small rounded-borders"
+                  :disabled="savingEmailTemplates || !isSelectedTemplateCustom"
+                  @click="resetSelectedEmailTemplate"
+                >
+                  <i class="fa-solid fa-rotate-left text-caption-10"></i>
+                  <span>Reset to Default</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="button is-primary is-small rounded-borders"
+                :disabled="savingEmailTemplates"
+                @click="saveSelectedEmailTemplate"
+              >
+                <i class="fa-solid fa-floppy-disk text-caption-10"></i>
+                <span>{{ savingEmailTemplates ? 'Saving...' : 'Save Template' }}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -728,6 +838,8 @@
             <select v-model="testEmailForm.template" class="input is-small is-fullwidth rounded-borders">
               <option value="test">SMTP Test Email</option>
               <option value="welcome">Welcome Email</option>
+              <option value="verification">Email Verification</option>
+              <option value="otp">Email OTP Code</option>
               <option value="forgot_password">Forgot Password</option>
               <option value="password_changed">Password Changed</option>
               <option value="admin_created">Admin Created</option>
@@ -874,6 +986,69 @@ const testEmailForm = ref({
   template: 'test',
 })
 
+const EMAIL_TEMPLATE_META = [
+  { key: 'welcome', label: 'Welcome', vars: ['{appName}', '{appUrl}', '{name}', '{email}', '{collection}'] },
+  { key: 'verification', label: 'Verification', vars: ['{appName}', '{appUrl}', '{email}', '{token}', '{verifyUrl}'] },
+  { key: 'otp', label: 'OTP Code', vars: ['{APP_NAME}', '{EMAIL}', '{OTP_CODE}', '{EXPIRES_LABEL}'] },
+  { key: 'forgot_password', label: 'Forgot Password', vars: ['{appName}', '{appUrl}', '{email}', '{token}'] },
+  { key: 'password_changed', label: 'Password Changed', vars: ['{appName}', '{appUrl}', '{email}', '{date}'] },
+  { key: 'admin_created', label: 'Admin Created', vars: ['{appName}', '{appUrl}', '{email}'] },
+]
+
+const emailTemplates = ref({})
+const selectedTemplateKey = ref('welcome')
+const savingEmailTemplates = ref(false)
+const emailTemplateDraft = ref({ subject: '', body: '' })
+
+const activeTemplateMeta = computed(
+  () => EMAIL_TEMPLATE_META.find((t) => t.key === selectedTemplateKey.value) || EMAIL_TEMPLATE_META[0]
+)
+
+const currentTemplateDefault = computed(() => {
+  const def = runtimeEnv.value?.email_template_defaults?.[selectedTemplateKey.value]
+  return {
+    subject: def?.subject || '',
+    body: def?.body || '',
+  }
+})
+
+const isSelectedTemplateCustom = computed(() => {
+  const saved = emailTemplates.value?.[selectedTemplateKey.value]
+  return Boolean(saved && (String(saved.subject || '').trim() || String(saved.body || '').trim()))
+})
+
+function syncEmailTemplateDraft() {
+  const saved = emailTemplates.value?.[selectedTemplateKey.value]
+  const def = currentTemplateDefault.value
+  if (saved && (String(saved.subject || '').trim() || String(saved.body || '').trim())) {
+    emailTemplateDraft.value = {
+      subject: saved.subject || '',
+      body: saved.body || '',
+    }
+  } else {
+    emailTemplateDraft.value = {
+      subject: def.subject || '',
+      body: def.body || '',
+    }
+  }
+}
+
+watch(selectedTemplateKey, syncEmailTemplateDraft)
+
+function insertTemplateVar(variable) {
+  emailTemplateDraft.value.body = `${emailTemplateDraft.value.body || ''}${variable}`
+}
+
+function loadExampleEmailTemplate() {
+  const def = currentTemplateDefault.value
+  if (!def.subject && !def.body) return
+  emailTemplateDraft.value = {
+    subject: def.subject,
+    body: def.body,
+  }
+  ui.notify({ type: 'info', message: `Loaded default ${activeTemplateMeta.value.label} example into editor` })
+}
+
 const roles = ref(['admin', 'user', 'editor', 'staff', 'manager'])
 const newRole = ref('')
 
@@ -929,6 +1104,10 @@ onMounted(async () => {
       if (res.runtime_env && typeof res.runtime_env === 'object') {
         runtimeEnv.value = res.runtime_env
       }
+      if (res.email_templates && typeof res.email_templates === 'object') {
+        emailTemplates.value = { ...res.email_templates }
+      }
+      syncEmailTemplateDraft()
     }
   } catch {
     // fallback
@@ -1004,6 +1183,51 @@ async function sendTestEmail() {
   } finally {
     sendingTestEmail.value = false
   }
+}
+
+async function persistEmailTemplates(nextMap, successMessage) {
+  savingEmailTemplates.value = true
+  try {
+    const current = await apiFetch('/api/settings')
+    const payload = {
+      ...current,
+      email_templates: nextMap,
+    }
+    delete payload.runtime_env
+    delete payload.smtp
+    await apiFetch('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    emailTemplates.value = { ...nextMap }
+    rawSettingsCache.value = payload
+    syncEmailTemplateDraft()
+    ui.notify({ type: 'positive', message: successMessage })
+  } catch (e) {
+    ui.notify({ type: 'negative', message: e.message || 'Failed to save email template' })
+  } finally {
+    savingEmailTemplates.value = false
+  }
+}
+
+async function saveSelectedEmailTemplate() {
+  const key = selectedTemplateKey.value
+  const subject = String(emailTemplateDraft.value.subject || '').trim()
+  const body = String(emailTemplateDraft.value.body || '')
+  const next = { ...emailTemplates.value }
+  if (!subject && !body.trim()) {
+    delete next[key]
+  } else {
+    next[key] = { subject, body }
+  }
+  await persistEmailTemplates(next, `${activeTemplateMeta.value.label} template saved`)
+}
+
+async function resetSelectedEmailTemplate() {
+  const key = selectedTemplateKey.value
+  const next = { ...emailTemplates.value }
+  delete next[key]
+  await persistEmailTemplates(next, `${activeTemplateMeta.value.label} template reset to default`)
 }
 
 function addRole() {

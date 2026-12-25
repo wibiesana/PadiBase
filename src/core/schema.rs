@@ -152,6 +152,8 @@ pub struct MfaAuthOptions {
     pub enabled: bool,
     #[serde(default = "default_mfa_duration")]
     pub duration: u64,
+    #[serde(rename = "skipForOAuth2", alias = "skip_for_oauth2", default)]
+    pub skip_for_oauth2: bool,
 }
 
 impl Default for MfaAuthOptions {
@@ -159,6 +161,7 @@ impl Default for MfaAuthOptions {
         Self {
             enabled: false,
             duration: default_mfa_duration(),
+            skip_for_oauth2: false,
         }
     }
 }

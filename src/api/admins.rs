@@ -336,6 +336,17 @@ pub async fn get_settings(
                         "from_address": smtp.from_address,
                     }),
                 ),
+                (
+                    "email_template_defaults",
+                    json!({
+                        "welcome": crate::core::email::default_welcome_template(),
+                        "forgot_password": crate::core::email::default_forgot_password_template(),
+                        "password_changed": crate::core::email::default_password_changed_template(),
+                        "admin_created": crate::core::email::default_admin_created_template(),
+                        "verification": crate::core::email::default_verification_template(),
+                        "otp": crate::core::email::default_otp_template(),
+                    }),
+                ),
             ] {
                 runtime_env.insert(k.to_string(), v);
             }
@@ -442,6 +453,14 @@ pub async fn test_email(
             to,
             "demo_verification_token_123456",
             &format!("{}/api/auth/confirm-verification?token=demo_token", app_url.trim_end_matches('/')),
+            &app_name,
+            &app_url,
+        ),
+        "otp" => crate::core::email::render_otp_email(
+            config.templates.otp.as_ref(),
+            to,
+            "123456",
+            180,
             &app_name,
             &app_url,
         ),
