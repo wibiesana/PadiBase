@@ -766,6 +766,11 @@ PADI_PUBLIC_ENABLED={padi_public_enabled}
 # Multi-Node, Redis Cache & Horizontal Scaling (Optional)
 # ============================================================================
 # REDIS_URL: Enable Redis cache (ctx.cache & search query caching). Falls back to RAM when empty.
+#   No auth          : redis://127.0.0.1:6379
+#   Password only    : redis://:your_password@127.0.0.1:6379
+#   Username + pass  : redis://your_username:your_password@127.0.0.1:6379/0
+#   TLS (cloud/etc.) : rediss://your_username:your_password@your-redis-host:6379
+#   Note: URL-encode special chars in passwords (e.g. @ -> %40, : -> %3A, / -> %2F, # -> %23).
 # REDIS_URL=redis://127.0.0.1:6379
 REDIS_CACHE_PREFIX=padibase:cache:
 # CACHE_SEARCH_TTL_SECS: Cache GET /api/{{table}} search/list responses for N seconds (0 = disabled)
