@@ -418,16 +418,14 @@
           </div>
         </div>
 
-        <textarea
+        <CodeEditor
           ref="codeEditorRef"
           v-model="code"
-          rows="16"
-          spellcheck="false"
-          class="is-fullwidth padi-bg-code padi-border is-family-monospace fn-code-editor rounded-borders p-4"
+          lang="js"
+          :rows="18"
           @input="onCodeManualInput"
-          @keydown.ctrl.s.prevent="handlePrimarySave"
-          @keydown.tab.prevent="handleTabKey"
-        ></textarea>
+          @save="handlePrimarySave"
+        />
       </div>
 
       <!-- Card 2.5: API Address & Example Params -->
@@ -636,6 +634,7 @@ import { apiFetch } from '../../utils/api'
 import { buildSampleParamValue } from '../../utils/sampleParams'
 import { useTablesStore } from '../../stores/table'
 import ApiExampleCard from './_apiExampleCard.vue'
+import CodeEditor from '../../components/CodeEditor.vue'
 import {
   RULE_PUBLIC,
   RULE_REQUIRE_AUTH,

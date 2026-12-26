@@ -665,13 +665,13 @@
                   </button>
                 </div>
               </div>
-              <textarea
+              <CodeEditor
+                ref="htmlEditorRef"
                 v-model="emailTemplateDraft.body"
-                rows="12"
-                class="textarea is-small is-fullwidth rounded-borders is-family-monospace"
-                style="line-height: 1.45;"
+                lang="html"
+                :rows="13"
                 :placeholder="currentTemplateDefault.body"
-              ></textarea>
+              />
             </div>
 
             <div class="has-text-grey-light text-caption-11 mb-3">
@@ -970,6 +970,7 @@ import { useBuefyUi } from '@/utils/buefyUi'
 import { useTablesStore } from '../../stores/table'
 import { apiFetch, getAdminToken } from '../../utils/api'
 import ApiExportModal from '../../components/ApiExportModal.vue'
+import CodeEditor from '../../components/CodeEditor.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import CronSettingsTab from './_cron.vue'
 
@@ -1038,6 +1039,7 @@ const emailTemplates = ref({})
 const selectedTemplateKey = ref('welcome')
 const savingEmailTemplates = ref(false)
 const emailTemplateDraft = ref({ subject: '', body: '' })
+const htmlEditorRef = ref(null)
 
 const activeTemplateMeta = computed(
   () => EMAIL_TEMPLATE_META.find((t) => t.key === selectedTemplateKey.value) || EMAIL_TEMPLATE_META[0]
@@ -1075,7 +1077,11 @@ function syncEmailTemplateDraft() {
 watch(selectedTemplateKey, syncEmailTemplateDraft)
 
 function insertTemplateVar(variable) {
-  emailTemplateDraft.value.body = `${emailTemplateDraft.value.body || ''}${variable}`
+  if (htmlEditorRef.value?.insertAtCursor) {
+    htmlEditorRef.value.insertAtCursor(variable)
+  } else {
+    emailTemplateDraft.value.body = `${emailTemplateDraft.value.body || ''}${variable}`
+  }
 }
 
 function loadExampleEmailTemplate() {

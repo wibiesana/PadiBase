@@ -815,12 +815,12 @@
             </div>
 
             <!-- Code Display Area -->
-            <textarea
-              :value="generatedPreviewCode"
-              rows="13"
+            <CodeEditor
+              :model-value="generatedPreviewCode"
+              :lang="previewTab === 'sql' ? 'sql' : 'js'"
+              :rows="13"
               readonly
-              class="qb-sql-textarea padi-textarea is-fullwidth is-family-monospace padi-bg-code has-text-white rounded-borders"
-            ></textarea>
+            />
           </div>
 
           <!-- Card 2: Live Parameters Binder (if query has :params) -->
@@ -978,6 +978,7 @@ import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { useTablesStore } from '../../stores/table'
 import { apiFetch } from '../../utils/api'
 import SearchableSelect from '../../components/SearchableSelect.vue'
+import CodeEditor from '../../components/CodeEditor.vue'
 import {
   buildSampleParamValue as buildTypedSampleParam,
   coerceParamValue,
