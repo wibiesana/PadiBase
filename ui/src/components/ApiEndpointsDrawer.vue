@@ -555,9 +555,13 @@
                     :
                   </div>
 
-                  <pre
-                    class="is-flex-grow-1 min-width-0 p-3 padi-bg-code padi-border is-family-monospace has-text-white overflow-auto my-0 code-box-360 rounded-borders text-caption-11 lh-15"
-                  >{{ resourceJsonPreview }}</pre>
+                  <CodeEditor
+                    :model-value="resourceJsonPreview"
+                    lang="json"
+                    :rows="18"
+                    :line-numbers="false"
+                    readonly
+                  />
 
                   <div class="is-flex is-align-items-center is-justify-content-space-between pt-1 padi-border-t has-text-grey text-caption-10">
                     <span>Reflects active columns &amp; relations</span>
@@ -1706,6 +1710,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useBuefyUi, copyToClipboard } from '@/utils/buefyUi'
 import { useTablesStore } from '../stores/table'
 import ApiExportModal from './ApiExportModal.vue'
+import CodeEditor from './CodeEditor.vue'
 import VisualRuleBuilderModal from './VisualRuleBuilderModal.vue'
 import { exportApiCollection, fetchAllExportData } from '../utils/apiExporter'
 import { apiFetch } from '../utils/api'

@@ -34,7 +34,7 @@ const props = defineProps({
   },
   lang: {
     type: String,
-    default: 'js', // 'js' | 'javascript' | 'html' | 'sql'
+    default: 'js', // 'js' | 'javascript' | 'html' | 'sql' | 'json'
   },
   readonly: {
     type: Boolean,
@@ -216,11 +216,54 @@ function highlightSql(code) {
   return out
 }
 
+function highlightJson(code) {
+  const tokenRe =
+    /("(?:\\.|[^"\\\n])*")(\s*:)?|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([{}\[\],:])/g
+
+  let out = ''
+  let lastIndex = 0
+  let m
+
+  while ((m = tokenRe.exec(code)) !== null) {
+    if (m.index > lastIndex) {
+      out += escapeHtml(code.slice(lastIndex, m.index))
+    }
+
+    if (m[1]) {
+      if (m[2]) {
+        out += `<span class="tok-tag">${escapeHtml(m[1])}</span><span class="tok-punct">${escapeHtml(m[2])}</span>`
+      } else {
+        out += `<span class="tok-string">${escapeHtml(m[1])}</span>`
+      }
+    } else if (m[3]) {
+      out += `<span class="tok-bool">${escapeHtml(m[3])}</span>`
+    } else if (m[4]) {
+      out += `<span class="tok-number">${escapeHtml(m[4])}</span>`
+    } else if (m[5]) {
+      out += `<span class="tok-punct">${escapeHtml(m[5])}</span>`
+    }
+
+    lastIndex = tokenRe.lastIndex
+  }
+
+  if (lastIndex < code.length) {
+    out += escapeHtml(code.slice(lastIndex))
+  }
+
+  return out
+}
+
 const highlightedHtml = computed(() => {
   const raw = String(props.modelValue || '')
   const lang = String(props.lang || '').toLowerCase()
   const rendered =
-    lang === 'html' ? highlightHtml(raw) : lang === 'sql' ? highlightSql(raw) : highlightJs(raw)
+    lang === 'html'
+      ? highlightHtml(raw)
+      : lang === 'sql'
+        ? highlightSql(raw)
+        : lang === 'json'
+          ? highlightJson(raw)
+          : highlightJs(raw)
   // Trailing newline keeps bottom line height aligned with textarea
   return rendered.endsWith('\n') ? rendered + ' ' : rendered + '\n'
 })
