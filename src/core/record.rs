@@ -79,6 +79,94 @@ fn resolve_timestamp_val(meta: &TableMetadata, col_name: &str, rfc_now: &str) ->
     Value::String(rfc_now.to_string())
 }
 
+fn is_valid_uuid_str(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() == 36 {
+        bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+    } else if bytes.len() == 32 {
+        bytes.iter().all(|b| b.is_ascii_hexdigit())
+    } else {
+        false
+    }
+}
+
+fn sanitize_blame_column(meta: &TableMetadata, payload: &mut Map<String, Value>, col_name: &str) {
+    let key = match payload.keys().find(|k| k.eq_ignore_ascii_case(col_name)) {
+        Some(k) => k.clone(),
+        None => return,
+    };
+    let col = match meta.columns.iter().find(|c| c.name.eq_ignore_ascii_case(col_name)) {
+        Some(c) => c,
+        None => return,
+    };
+
+    let dt = col.data_type.to_lowercase();
+    let ct = col.column_type.to_lowercase();
+
+    if dt.contains("int") || ct.contains("int") || dt.contains("serial") {
+        match payload.get(&key) {
+            Some(Value::Null) => {}
+            Some(Value::Number(n)) if n.is_i64() || n.is_u64() => {}
+            Some(Value::String(s)) => {
+                if let Ok(n) = s.trim().parse::<i64>() {
+                    payload.insert(key, Value::Number(n.into()));
+                } else {
+                    payload.remove(&key);
+                }
+            }
+            _ => {
+                payload.remove(&key);
+            }
+        }
+        return;
+    }
+
+    if dt.contains("dec") || dt.contains("num") || dt.contains("float") || dt.contains("double") {
+        if let Some(Value::String(s)) = payload.get(&key) {
+            if s.trim().parse::<f64>().is_err() {
+                payload.remove(&key);
+            }
+        }
+        return;
+    }
+
+    if dt == "uuid" || ct == "uuid" {
+        if let Some(Value::String(s)) = payload.get(&key) {
+            if !is_valid_uuid_str(s.trim()) {
+                payload.remove(&key);
+            }
+        }
+        return;
+    }
+
+    if dt == "enum" || ct.starts_with("enum(") {
+        if let Some(Value::String(s)) = payload.get(&key) {
+            let quoted = format!("'{}'", s.to_lowercase());
+            if !ct.contains(&quoted) {
+                payload.remove(&key);
+            }
+        }
+        return;
+    }
+
+    let max_len_opt = ct
+        .strip_prefix("varchar(")
+        .or_else(|| ct.strip_prefix("char("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|n| n.trim().parse::<usize>().ok());
+    if let Some(max_len) = max_len_opt {
+        if let Some(Value::String(s)) = payload.get(&key) {
+            if s.chars().count() > max_len {
+                let truncated: String = s.chars().take(max_len).collect();
+                payload.insert(key, Value::String(truncated));
+            }
+        }
+    }
+}
+
 fn apply_schema_defaults(col: &Collection, payload: &mut Map<String, Value>) {
     for field in &col.schema {
         let missing_or_null = match payload.get(&field.name) {
@@ -155,6 +243,8 @@ pub async fn create_record(
     if meta.has_updated_at && !payload.contains_key("updated_at") {
         payload.insert("updated_at".to_string(), resolve_timestamp_val(&meta, "updated_at", &now));
     }
+    sanitize_blame_column(&meta, &mut payload, "created_by");
+    sanitize_blame_column(&meta, &mut payload, "updated_by");
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -350,6 +440,7 @@ pub async fn update_record(
     if meta.has_updated_at {
         payload.insert("updated_at".to_string(), resolve_timestamp_val(&meta, "updated_at", &now));
     }
+    sanitize_blame_column(&meta, &mut payload, "updated_by");
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -501,6 +592,8 @@ pub async fn create_record_tx(
     if meta.has_updated_at && !payload.contains_key("updated_at") {
         payload.insert("updated_at".to_string(), resolve_timestamp_val(&meta, "updated_at", &now));
     }
+    sanitize_blame_column(&meta, &mut payload, "created_by");
+    sanitize_blame_column(&meta, &mut payload, "updated_by");
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -643,6 +736,7 @@ pub async fn update_record_tx(
     if meta.has_updated_at {
         payload.insert("updated_at".to_string(), resolve_timestamp_val(&meta, "updated_at", &now));
     }
+    sanitize_blame_column(&meta, &mut payload, "updated_by");
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
