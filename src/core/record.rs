@@ -167,6 +167,122 @@ fn sanitize_blame_column(meta: &TableMetadata, payload: &mut Map<String, Value>,
     }
 }
 
+/// Normalize client/JS-function input values against introspected SQL column metadata
+/// so empty strings on nullable numeric/bool/date/uuid columns become `NULL` instead of
+/// triggering strict-mode SQL errors (e.g. MariaDB 1366), and boolean/int representations
+/// coerce cleanly.
+fn normalize_payload_for_metadata(
+    meta: &TableMetadata,
+    payload: &mut Map<String, Value>,
+    is_create: bool,
+) -> Result<()> {
+    let keys: Vec<String> = payload.keys().cloned().collect();
+    for key in keys {
+        if key.eq_ignore_ascii_case(&meta.pk_column)
+            || key.eq_ignore_ascii_case("id")
+            || key.eq_ignore_ascii_case("created")
+            || key.eq_ignore_ascii_case("updated")
+            || key.eq_ignore_ascii_case("created_at")
+            || key.eq_ignore_ascii_case("updated_at")
+            || key.eq_ignore_ascii_case("created_by")
+            || key.eq_ignore_ascii_case("updated_by")
+            || key.eq_ignore_ascii_case("password")
+            || key.eq_ignore_ascii_case("passwordHash")
+        {
+            continue;
+        }
+
+        let Some(col) = meta.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&key)) else {
+            continue;
+        };
+
+        let dt = col.data_type.to_lowercase();
+        let ct = col.column_type.to_lowercase();
+        let is_bool = dt == "bool" || dt == "boolean" || ct == "tinyint(1)";
+        let is_int = !is_bool && (dt.contains("int") || ct.contains("int") || dt.contains("serial"));
+        let is_float = dt.contains("dec")
+            || dt.contains("num")
+            || dt.contains("float")
+            || dt.contains("double")
+            || dt.contains("real");
+        let is_date = dt == "date"
+            || dt == "datetime"
+            || dt == "timestamp"
+            || dt == "time"
+            || dt.starts_with("timestamp");
+        let is_uuid = dt == "uuid" || ct == "uuid";
+
+        match payload.get(&key).cloned() {
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() && (is_bool || is_int || is_float || is_date || is_uuid) {
+                    if col.is_nullable {
+                        payload.insert(key, Value::Null);
+                    } else if is_create && col.default_value.is_some() {
+                        payload.remove(&key);
+                    } else {
+                        return Err(anyhow!(
+                            "Validation error: column '{}' ({}) cannot be empty (NOT NULL).",
+                            col.name,
+                            col.column_type
+                        ));
+                    }
+                } else if is_bool {
+                    if trimmed.eq_ignore_ascii_case("true")
+                        || trimmed == "1"
+                        || trimmed.eq_ignore_ascii_case("yes")
+                        || trimmed.eq_ignore_ascii_case("on")
+                    {
+                        payload.insert(key, Value::Bool(true));
+                    } else if trimmed.eq_ignore_ascii_case("false")
+                        || trimmed == "0"
+                        || trimmed.eq_ignore_ascii_case("no")
+                        || trimmed.eq_ignore_ascii_case("off")
+                    {
+                        payload.insert(key, Value::Bool(false));
+                    } else {
+                        return Err(anyhow!(
+                            "Validation error: invalid boolean value '{}' for column '{}'.",
+                            trimmed,
+                            col.name
+                        ));
+                    }
+                } else if is_int {
+                    if let Ok(n) = trimmed.parse::<i64>() {
+                        payload.insert(key, Value::Number(n.into()));
+                    } else if trimmed.eq_ignore_ascii_case("true") {
+                        payload.insert(key, Value::Number(1.into()));
+                    } else if trimmed.eq_ignore_ascii_case("false") {
+                        payload.insert(key, Value::Number(0.into()));
+                    } else {
+                        return Err(anyhow!(
+                            "Validation error: invalid integer value '{}' for column '{}'.",
+                            trimmed,
+                            col.name
+                        ));
+                    }
+                } else if is_float && trimmed.parse::<f64>().is_err() {
+                    return Err(anyhow!(
+                        "Validation error: invalid numeric value '{}' for column '{}'.",
+                        trimmed,
+                        col.name
+                    ));
+                }
+            }
+            Some(Value::Bool(b)) if is_int => {
+                payload.insert(key, Value::Number((if b { 1 } else { 0 }).into()));
+            }
+            Some(Value::Number(n)) if is_bool => {
+                if let Some(i) = n.as_i64() {
+                    payload.insert(key, Value::Bool(i != 0));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn apply_schema_defaults(col: &Collection, payload: &mut Map<String, Value>) {
     for field in &col.schema {
         let missing_or_null = match payload.get(&field.name) {
@@ -245,6 +361,7 @@ pub async fn create_record(
     }
     sanitize_blame_column(&meta, &mut payload, "created_by");
     sanitize_blame_column(&meta, &mut payload, "updated_by");
+    normalize_payload_for_metadata(&meta, &mut payload, true)?;
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -381,6 +498,54 @@ pub async fn get_record(pool: &DbPool, col: &Collection, id: &str) -> Result<Opt
     get_record_with(pool, col, id, None).await
 }
 
+/// Fetch a single record by primary key without eager-loading relations.
+/// Useful for internal permission/file-cleanup checks prior to update or delete.
+pub async fn get_record_raw(pool: &DbPool, col: &Collection, id: &str) -> Result<Option<Record>> {
+    let meta = super::db::get_table_metadata(pool, &col.name).await?;
+    let cols_sql = build_select_columns(&meta);
+    let sql = format!(
+        "SELECT {} FROM `{}` WHERE `{}` = ? LIMIT 1;",
+        cols_sql, col.name, meta.pk_column
+    );
+    let row_opt = pool.fetch_optional(&sql, &[pk_to_val(id, &meta)]).await?;
+
+    if let Some(row) = row_opt {
+        Ok(Some(json_row_to_record(&row, col, &meta)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Fetch multiple records by primary key without eager-loading relations.
+/// Useful for batch permission/file-cleanup checks prior to deletion without N+1 queries.
+pub async fn get_records_raw_by_ids(
+    pool: &DbPool,
+    col: &Collection,
+    ids: &[String],
+) -> Result<Vec<Record>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let meta = super::db::get_table_metadata(pool, &col.name).await?;
+    let cols_sql = build_select_columns(&meta);
+    let mut records = Vec::with_capacity(ids.len());
+
+    for chunk in ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT {} FROM `{}` WHERE `{}` IN ({});",
+            cols_sql, col.name, meta.pk_column, placeholders
+        );
+        let params: Vec<Val> = chunk.iter().map(|id| pk_to_val(id, &meta)).collect();
+        let rows = pool.fetch_all(&sql, &params).await?;
+        for row in rows {
+            records.push(json_row_to_record(&row, col, &meta)?);
+        }
+    }
+
+    Ok(records)
+}
+
 pub async fn get_record_with(
     pool: &DbPool,
     col: &Collection,
@@ -408,7 +573,7 @@ pub async fn get_record_with_auth(
     if let Some(row) = row_opt {
         let rec = json_row_to_record(&row, col, &meta)?;
         let mut items = vec![rec];
-        let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
+        let _ = eager_load_relations_for_collection(pool, col, &mut items, with_relations, auth).await;
         Ok(items.pop())
     } else {
         Ok(None)
@@ -441,6 +606,7 @@ pub async fn update_record(
         payload.insert("updated_at".to_string(), resolve_timestamp_val(&meta, "updated_at", &now));
     }
     sanitize_blame_column(&meta, &mut payload, "updated_by");
+    normalize_payload_for_metadata(&meta, &mut payload, false)?;
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -594,6 +760,7 @@ pub async fn create_record_tx(
     }
     sanitize_blame_column(&meta, &mut payload, "created_by");
     sanitize_blame_column(&meta, &mut payload, "updated_by");
+    normalize_payload_for_metadata(&meta, &mut payload, true)?;
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -737,6 +904,7 @@ pub async fn update_record_tx(
         payload.insert("updated_at".to_string(), resolve_timestamp_val(&meta, "updated_at", &now));
     }
     sanitize_blame_column(&meta, &mut payload, "updated_by");
+    normalize_payload_for_metadata(&meta, &mut payload, false)?;
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -1202,6 +1370,68 @@ fn is_hidden_sensitive_column(name: &str) -> bool {
         .any(|h| name.eq_ignore_ascii_case(h))
 }
 
+/// Eager-load relations for a collection and strip raw foreign-key columns when
+/// `col.hide_foreign_keys` is enabled and the embedded relation object is active.
+pub async fn eager_load_relations_for_collection(
+    pool: &DbPool,
+    col: &Collection,
+    records: &mut [Record],
+    with_relations: Option<&[&str]>,
+    auth: Option<&crate::core::auth::Claims>,
+) -> Result<()> {
+    let res = eager_load_relations_with_auth(
+        pool,
+        &col.name,
+        col.auto_load_relations,
+        records,
+        with_relations,
+        col.resource_relation_fields.as_ref(),
+        auth,
+    )
+    .await;
+
+    if col.hide_foreign_keys && !records.is_empty() {
+        let should_skip = with_relations
+            .map(|list| list.iter().any(|w| w.eq_ignore_ascii_case("none") || w.eq_ignore_ascii_case("false")))
+            .unwrap_or_else(|| !crate::core::env::Env::auto_load_relations() && !col.auto_load_relations);
+        if !should_skip {
+            if let Ok(all_relations) = super::db::get_table_relations(pool, &col.name).await {
+                let active_rels: Vec<&super::db::DetectedRelation> = if let Some(with_list) = with_relations {
+                    if with_list.iter().any(|w| *w == "*" || w.eq_ignore_ascii_case("all")) {
+                        all_relations.iter().collect()
+                    } else {
+                        all_relations
+                            .iter()
+                            .filter(|r| {
+                                with_list.iter().any(|item| {
+                                    let (spec_name, _) = parse_relation_token(item);
+                                    spec_name.eq_ignore_ascii_case(&r.relation_name)
+                                        || spec_name.eq_ignore_ascii_case(&r.column)
+                                })
+                            })
+                            .collect()
+                    }
+                } else {
+                    all_relations.iter().collect()
+                };
+
+                for rel in active_rels {
+                    if rel.column.eq_ignore_ascii_case(&rel.relation_name) {
+                        continue;
+                    }
+                    for rec in records.iter_mut() {
+                        if rec.data.contains_key(&rel.relation_name) {
+                            rec.data.remove(&rel.column);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    res
+}
+
 pub async fn eager_load_relations(
     pool: &DbPool,
     table_name: &str,
@@ -1223,18 +1453,19 @@ pub async fn eager_load_relations(
 }
 
 struct PreparedRelationFetch<'a> {
-    rel: &'a super::db::DetectedRelation,
+    rels: Vec<&'a super::db::DetectedRelation>,
     requested_fields: Option<Vec<String>>,
     ids: Vec<Val>,
 }
 
 async fn fetch_relation_map<'a>(
     pool: &'a DbPool,
-    rel: &'a super::db::DetectedRelation,
+    rels: Vec<&'a super::db::DetectedRelation>,
     requested_fields: Option<Vec<String>>,
     ids: Vec<Val>,
     auth: Option<&'a crate::core::auth::Claims>,
-) -> (&'a super::db::DetectedRelation, std::collections::HashMap<String, Value>) {
+) -> (Vec<&'a super::db::DetectedRelation>, std::collections::HashMap<String, Value>) {
+    let rel = rels[0];
     let target_col = super::db::get_collection_by_name_or_id(pool, &rel.target_table)
         .await
         .ok()
@@ -1340,7 +1571,7 @@ async fn fetch_relation_map<'a>(
         map.insert(pk_val, Value::Object(rel_obj));
     }
 
-    (rel, map)
+    (rels, map)
 }
 
 pub async fn eager_load_relations_with_auth(
@@ -1400,11 +1631,14 @@ pub async fn eager_load_relations_with_auth(
         all_relations.iter().map(|r| (r, None)).collect()
     };
 
+    type RelationGroupKey = (String, String, String, Option<Vec<String>>);
+    let mut group_indices: std::collections::HashMap<RelationGroupKey, usize> =
+        std::collections::HashMap::with_capacity(target_relations.len());
+    let mut group_seen: Vec<std::collections::HashSet<String>> = Vec::with_capacity(target_relations.len());
     let mut prepared: Vec<PreparedRelationFetch<'_>> = Vec::with_capacity(target_relations.len());
-    for (rel, requested_fields) in target_relations {
-        let mut ids = Vec::new();
-        let mut seen = std::collections::HashSet::new();
 
+    for (rel, requested_fields) in target_relations {
+        let mut raw_ids = Vec::new();
         for rec in records.iter() {
             let val_opt = rec.data.get(&rel.column).or_else(|| rec.data.get(&rel.relation_name));
             if let Some(val) = val_opt {
@@ -1416,22 +1650,53 @@ pub async fn eager_load_relations_with_auth(
                     Value::Number(n) => n.to_string(),
                     _ => String::new(),
                 };
-                if !id_str.is_empty() && id_str != "0" && seen.insert(id_str.clone()) {
-                    if let Ok(num) = id_str.parse::<i64>() {
-                        ids.push(Val::Int(num));
-                    } else {
-                        ids.push(Val::from(id_str));
-                    }
+                if !id_str.is_empty() && id_str != "0" {
+                    raw_ids.push(id_str);
                 }
             }
         }
 
-        if !ids.is_empty() {
+        if raw_ids.is_empty() {
+            continue;
+        }
+
+        let fields_key = requested_fields.as_ref().map(|fields| {
+            let mut norm: Vec<String> = fields.iter().map(|f| f.trim().to_ascii_lowercase()).collect();
+            norm.sort();
+            norm
+        });
+        let key: RelationGroupKey = (
+            rel.target_table.to_ascii_lowercase(),
+            rel.target_pk.to_ascii_lowercase(),
+            rel.display_col.to_ascii_lowercase(),
+            fields_key,
+        );
+
+        let idx = if let Some(&existing_idx) = group_indices.get(&key) {
+            prepared[existing_idx].rels.push(rel);
+            existing_idx
+        } else {
+            let new_idx = prepared.len();
+            group_indices.insert(key, new_idx);
+            group_seen.push(std::collections::HashSet::new());
             prepared.push(PreparedRelationFetch {
-                rel,
+                rels: vec![rel],
                 requested_fields,
-                ids,
+                ids: Vec::new(),
             });
+            new_idx
+        };
+
+        let seen = &mut group_seen[idx];
+        let ids = &mut prepared[idx].ids;
+        for id_str in raw_ids {
+            if seen.insert(id_str.clone()) {
+                if let Ok(num) = id_str.parse::<i64>() {
+                    ids.push(Val::Int(num));
+                } else {
+                    ids.push(Val::from(id_str));
+                }
+            }
         }
     }
 
@@ -1441,27 +1706,29 @@ pub async fn eager_load_relations_with_auth(
 
     let fetched_maps = if prepared.len() == 1 {
         let item = prepared.pop().unwrap();
-        vec![fetch_relation_map(pool, item.rel, item.requested_fields, item.ids, auth).await]
+        vec![fetch_relation_map(pool, item.rels, item.requested_fields, item.ids, auth).await]
     } else {
         let futs = prepared.into_iter().map(|item| {
-            fetch_relation_map(pool, item.rel, item.requested_fields, item.ids, auth)
+            fetch_relation_map(pool, item.rels, item.requested_fields, item.ids, auth)
         });
         futures::future::join_all(futs).await
     };
 
-    for (rel, map) in fetched_maps {
-        for rec in records.iter_mut() {
-            let fk_val = rec.data.get(&rel.column).cloned();
-            if let Some(val) = fk_val {
-                let id_str = match val {
-                    Value::String(ref s) => s.trim().to_string(),
-                    Value::Number(ref n) => n.to_string(),
-                    _ => String::new(),
-                };
-                if let Some(related_data) = map.get(&id_str) {
-                    rec.data.insert(rel.relation_name.clone(), related_data.clone());
-                } else if !id_str.is_empty() && id_str != "0" {
-                    rec.data.insert(rel.relation_name.clone(), Value::Null);
+    for (rels, map) in fetched_maps {
+        for rel in rels {
+            for rec in records.iter_mut() {
+                let fk_val = rec.data.get(&rel.column).cloned();
+                if let Some(val) = fk_val {
+                    let id_str = match val {
+                        Value::String(ref s) => s.trim().to_string(),
+                        Value::Number(ref n) => n.to_string(),
+                        _ => String::new(),
+                    };
+                    if let Some(related_data) = map.get(&id_str) {
+                        rec.data.insert(rel.relation_name.clone(), related_data.clone());
+                    } else if !id_str.is_empty() && id_str != "0" {
+                        rec.data.insert(rel.relation_name.clone(), Value::Null);
+                    }
                 }
             }
         }
@@ -1549,7 +1816,7 @@ pub async fn get_all_records_with_limit_auth(
         items.push(json_row_into_record_fast(row, col, &meta, has_bool_or_json)?);
     }
 
-    let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
+    let _ = eager_load_relations_for_collection(pool, col, &mut items, with_relations, auth).await;
 
     Ok(items)
 }
@@ -1673,7 +1940,7 @@ pub async fn list_records_with_options(
         items.push(json_row_into_record_fast(row, col, &meta, has_bool_or_json)?);
     }
 
-    let _ = eager_load_relations_with_auth(pool, &col.name, col.auto_load_relations, &mut items, with_relations, col.resource_relation_fields.as_ref(), auth).await;
+    let _ = eager_load_relations_for_collection(pool, col, &mut items, with_relations, auth).await;
 
     Ok(PaginatedRecords {
         page,

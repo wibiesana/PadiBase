@@ -1268,7 +1268,7 @@ description: >-
   - `padibase init` — Interactive setup wizard (`.env`, database driver/credentials, super admin)
   - `padibase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
   - `padibase role list` / `padibase role add <name>` / `padibase role remove <name>` — Manage RBAC roles
-  - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom>` — Configure table resource fields & relation mode
+  - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom> [--fields "id,name"] [--hide-fk true|false]` — Configure table resource fields, relation mode, and optional raw FK hiding (`hideForeignKeys`)
   - `padibase auth show|register|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa --table users` — Configure auth table `authOptions` (development mode only)
   - `padibase email show|set|reset` — Inspect, customize, and reset email templates (development mode only)
   - `padibase cron list` / `padibase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
@@ -1751,6 +1751,7 @@ export default function handler(req, ctx) {
 - **Route Overrides (`config.route`)**: set `route: "/api/collections/sales/records"` or `route: "/api/sales/:id"` to handle custom URLs or override built-in REST routes; matched path segments are available in `req.params`.
 - **Paginated SQL (`ctx.db.paginate(sql, params, { page, perPage })`)**: automatically strips any trailing `LIMIT`/`OFFSET`, counts `totalItems`/`totalPages`, and returns `{ page, perPage, totalItems, totalPages, items }`.
 - `ctx.db.*`, `ctx.table(name).*`, and `ctx.http.*` are **synchronous** inside PadiBase's embedded JS runtime (no `async`/`await` needed).
+- **Automatic Payload Normalization**: `ctx.table(name).create/update` and `tx.table(name).create/update` (as well as REST CRUD) automatically coerce `""` (empty string) to `null` on nullable numeric/boolean/date/uuid columns, coerce boolean/integer strings cleanly (avoiding strict-mode MariaDB `1366` errors), and return descriptive validation errors for invalid values or empty `NOT NULL` columns.
 - Always use `?` placeholders in raw SQL queries (`ctx.db.query("SELECT * FROM sales WHERE customer_id = ?", [req.query.customer_id])`).
 - Any uncaught `throw new Error(...)` inside `ctx.db.transaction((tx) => { ... })` automatically rolls back the entire transaction (both raw SQL and `tx.table(...)`) and discards queued realtime events.
 
@@ -2689,6 +2690,27 @@ export default padi;
 
 - Automatically persists JWT & user session in `localStorage` (`padi.authStore`) with in-memory fallback for Node/SSR.
 - Automatically injects `Authorization: Bearer <token>` on every request.
+- Supports global interceptors (`beforeRequest`, `afterResponse`, `onError`) and `unwrap` control (`true` by default for `RESPONSE_FORMAT=full`; read `padi.lastMeta` / `padi.lastDebug` without extra helpers):
+
+```ts
+export const padi = new PadiBase(
+  import.meta.env?.VITE_PADIBASE_URL || 'http://127.0.0.1:8085',
+  {
+    unwrap: true, // set false to receive raw { success, item, meta, debug } envelopes
+    beforeRequest(ctx) {
+      ctx.headers['X-Terminal-Id'] = localStorage.getItem('terminal_id') || '';
+    },
+    afterResponse(ctx) {
+      if (import.meta.env?.DEV) {
+        console.debug(`[PadiBase] ${ctx.method} ${ctx.path}`, ctx.status, ctx.debug);
+      }
+    },
+    onError(ctx) {
+      console.error(`[PadiBase Error] ${ctx.method} ${ctx.path}`, ctx.error);
+    },
+  }
+);
+```
 
 ---
 
@@ -3775,10 +3797,20 @@ fn init_worker_context(
 
                 if !is_raw_mode(&opts) {
                     let client_fields = parse_fields_list(&opts);
-                    let fields_vec = resolve_resource_fields(
+                    let mut fields_vec = resolve_resource_fields(
                         col.effective_resource_fields(Some("list")),
                         client_fields.as_deref(),
                     );
+                    if client_fields.is_none() {
+                        if let Some(ref mut fv) = fields_vec {
+                            inv.handle.block_on(crate::api::records::append_active_relation_names(
+                                &inv.pool,
+                                &col,
+                                with_refs.as_deref(),
+                                fv,
+                            ));
+                        }
+                    }
                     if let Some(ref fv) = fields_vec {
                         let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
                         for rec in &mut paginated.items {
@@ -3836,10 +3868,20 @@ fn init_worker_context(
                 if !is_raw_mode(&opts) {
                     if let Some(ref mut rec) = rec_opt {
                         let client_fields = parse_fields_list(&opts);
-                        let fields_vec = resolve_resource_fields(
+                        let mut fields_vec = resolve_resource_fields(
                             col.effective_resource_fields(Some("view")),
                             client_fields.as_deref(),
                         );
+                        if client_fields.is_none() {
+                            if let Some(ref mut fv) = fields_vec {
+                                h.block_on(crate::api::records::append_active_relation_names(
+                                    p,
+                                    &col,
+                                    with_refs.as_deref(),
+                                    fv,
+                                ));
+                            }
+                        }
                         if let Some(ref fv) = fields_vec {
                             let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
                             project_record_fields(rec, Some(&f_refs));
@@ -3905,10 +3947,20 @@ fn init_worker_context(
 
                 if !is_raw_mode(&opts) {
                     let client_fields = parse_fields_list(&opts);
-                    let fields_vec = resolve_resource_fields(
+                    let mut fields_vec = resolve_resource_fields(
                         col.effective_resource_fields(Some("view")),
                         client_fields.as_deref(),
                     );
+                    if client_fields.is_none() {
+                        if let Some(ref mut fv) = fields_vec {
+                            inv.handle.block_on(crate::api::records::append_active_relation_names(
+                                &inv.pool,
+                                &col,
+                                None,
+                                fv,
+                            ));
+                        }
+                    }
                     if let Some(ref fv) = fields_vec {
                         let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
                         project_record_fields(&mut created, Some(&f_refs));
@@ -3973,10 +4025,20 @@ fn init_worker_context(
 
                 if !is_raw_mode(&opts) {
                     let client_fields = parse_fields_list(&opts);
-                    let fields_vec = resolve_resource_fields(
+                    let mut fields_vec = resolve_resource_fields(
                         col.effective_resource_fields(Some("view")),
                         client_fields.as_deref(),
                     );
+                    if client_fields.is_none() {
+                        if let Some(ref mut fv) = fields_vec {
+                            inv.handle.block_on(crate::api::records::append_active_relation_names(
+                                &inv.pool,
+                                &col,
+                                None,
+                                fv,
+                            ));
+                        }
+                    }
                     if let Some(ref fv) = fields_vec {
                         let f_refs: Vec<&str> = fv.iter().map(String::as_str).collect();
                         project_record_fields(&mut updated, Some(&f_refs));

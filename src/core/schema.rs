@@ -265,6 +265,8 @@ pub struct Collection {
     pub resource_relations: Option<Vec<String>>,
     #[serde(rename = "resourceRelationFields", alias = "resource_relation_fields", default)]
     pub resource_relation_fields: Option<std::collections::HashMap<String, Vec<String>>>,
+    #[serde(rename = "hideForeignKeys", alias = "hide_foreign_keys", default)]
+    pub hide_foreign_keys: bool,
 
     #[serde(rename = "listFields", alias = "list_fields", default)]
     pub list_fields: Option<Vec<String>>,
@@ -317,6 +319,7 @@ impl Collection {
             resource_fields: None,
             resource_relations: None,
             resource_relation_fields: None,
+            hide_foreign_keys: false,
             list_fields: None,
             all_fields: None,
             view_fields: None,

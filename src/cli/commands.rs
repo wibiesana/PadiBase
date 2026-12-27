@@ -420,6 +420,9 @@ pub enum ResourceCommands {
         /// Custom relation sub-fields when --mode custom (e.g. "user:id,name;branch:id,code,name")
         #[arg(long)]
         relation_fields: Option<String>,
+        /// Hide raw foreign-key columns (e.g. berth_id) when their embedded relation object (e.g. berth) is active
+        #[arg(long)]
+        hide_fk: Option<bool>,
     },
 }
 
@@ -704,6 +707,15 @@ pub async fn run_cli() -> Result<()> {
                     "👉 Public site available at http://{}/ (dir: {})",
                     addr, public_dir_display
                 );
+            }
+
+            let prewarm_raw = Env::get_or("SCHEMA_PREWARM", "true");
+            let prewarm_enabled = !matches!(prewarm_raw.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off");
+            if prewarm_enabled {
+                let warm_db = state.db.clone();
+                tokio::spawn(async move {
+                    crate::core::db::prewarm_schema_cache(&warm_db).await;
+                });
             }
 
             use axum::serve::ListenerExt;
@@ -2045,6 +2057,7 @@ async fn handle_resource_cli(state: &AppState, action: ResourceCommands) -> Resu
             println!("Table             : {}", col.name);
             println!("Relation Mode     : {}", mode);
             println!("autoLoadRelations : {}", col.auto_load_relations);
+            println!("hideForeignKeys   : {}", col.hide_foreign_keys);
             println!(
                 "resourceFields    : {}",
                 col.resource_fields
@@ -2071,6 +2084,7 @@ async fn handle_resource_cli(state: &AppState, action: ResourceCommands) -> Resu
             fields,
             relations,
             relation_fields,
+            hide_fk,
         } => {
             let mut col = get_collection_by_name_or_id(&state.db, table.trim())
                 .await?
@@ -2151,14 +2165,18 @@ async fn handle_resource_cli(state: &AppState, action: ResourceCommands) -> Resu
                 col.view_fields = None;
             }
 
+            if let Some(hide) = hide_fk {
+                col.hide_foreign_keys = hide;
+            }
+
             col.updated = chrono::Utc::now().to_rfc3339();
             save_collection_metadata(&state.db, &col).await?;
             if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
                 tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
             }
             println!(
-                "\x1b[32m✓ Updated resource settings for '{}'\x1b[0m (mode: {}, .agents/tables.md synced)",
-                col.name, clean_mode
+                "\x1b[32m✓ Updated resource settings for '{}'\x1b[0m (mode: {}, hideForeignKeys: {}, .agents/tables.md synced)",
+                col.name, clean_mode, col.hide_foreign_keys
             );
         }
     }

@@ -49,6 +49,7 @@ export function sanitizeTablePayload(raw = {}) {
     deleteRule: raw.deleteRule ?? raw.delete_rule ?? null,
     resourceFields: raw.resourceFields ?? raw.resource_fields ?? null,
     resourceRelations: raw.resourceRelations ?? raw.resource_relations ?? null,
+    hideForeignKeys: Boolean(raw.hideForeignKeys ?? raw.hide_foreign_keys ?? false),
     resourceRelationFields:
       raw.resourceRelationFields ??
       raw.resource_relation_fields ??

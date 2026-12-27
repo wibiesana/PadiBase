@@ -799,6 +799,8 @@ CRON_ENABLED=true
 CRON_DISTRIBUTED_LOCK=true
 # SCHEMA_CACHE_TTL_SECS: Refresh `_tables` & `_params` RAM cache every N seconds (0 = never expire, default: 0)
 # SCHEMA_CACHE_TTL_SECS=0
+# SCHEMA_PREWARM: Load table metadata & relations into RAM in background at startup (default: true)
+# SCHEMA_PREWARM=true
 
 # ============================================================================
 # SMTP & Outgoing Email Configuration (PadiBase Standard)

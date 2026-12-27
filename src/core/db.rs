@@ -34,8 +34,9 @@ fn monotonic_ms() -> u64 {
 pub struct SchemaCache {
     pub table_metadata: RwLock<HashMap<String, TableMetadata>>,
     pub relations: RwLock<HashMap<String, Vec<DetectedRelation>>>,
-    pub collections: RwLock<HashMap<String, Collection>>,
-    pub collections_list: RwLock<Option<Vec<Collection>>>,
+    pub tables: RwLock<HashMap<String, Collection>>,
+    pub tables_list: RwLock<Option<Vec<Collection>>>,
+    pub missing_tables: RwLock<std::collections::HashSet<String>>,
     pub last_health_ok_ms: AtomicU64,
     pub last_cleared_ms: AtomicU64,
     pub settings: RwLock<Option<serde_json::Value>>,
@@ -366,11 +367,14 @@ impl DbPool {
         if let Ok(mut cache) = self.cache.relations.write() {
             cache.remove(table_or_col_name);
         }
-        if let Ok(mut cache) = self.cache.collections.write() {
+        if let Ok(mut cache) = self.cache.tables.write() {
             cache.remove(table_or_col_name);
         }
-        if let Ok(mut list_cache) = self.cache.collections_list.write() {
+        if let Ok(mut list_cache) = self.cache.tables_list.write() {
             *list_cache = None;
+        }
+        if let Ok(mut missing) = self.cache.missing_tables.write() {
+            missing.remove(table_or_col_name);
         }
     }
 
@@ -405,11 +409,14 @@ impl DbPool {
         if let Ok(mut cache) = self.cache.relations.write() {
             cache.clear();
         }
-        if let Ok(mut cache) = self.cache.collections.write() {
+        if let Ok(mut cache) = self.cache.tables.write() {
             cache.clear();
         }
-        if let Ok(mut list_cache) = self.cache.collections_list.write() {
+        if let Ok(mut list_cache) = self.cache.tables_list.write() {
             *list_cache = None;
+        }
+        if let Ok(mut missing) = self.cache.missing_tables.write() {
+            missing.clear();
         }
         self.cache.last_health_ok_ms.store(0, Ordering::Release);
         self.cache.last_cleared_ms.store(monotonic_ms(), Ordering::Release);
@@ -419,20 +426,24 @@ impl DbPool {
     }
 
     #[inline]
-    pub fn get_cached_collection(&self, name_or_id: &str) -> Option<Collection> {
+    pub fn get_cached_table(&self, name_or_id: &str) -> Option<Collection> {
         self.maybe_expire_cache();
-        let cache = self.cache.collections.read().ok()?;
+        let cache = self.cache.tables.read().ok()?;
         cache.get(name_or_id).cloned()
     }
 
     #[inline]
-    pub fn set_cached_collection(&self, col: &Collection) {
-        if let Ok(mut cache) = self.cache.collections.write() {
+    pub fn set_cached_table(&self, col: &Collection) {
+        if let Ok(mut cache) = self.cache.tables.write() {
             cache.insert(col.id.clone(), col.clone());
             cache.insert(col.name.clone(), col.clone());
         }
-        if let Ok(mut list_cache) = self.cache.collections_list.write() {
+        if let Ok(mut list_cache) = self.cache.tables_list.write() {
             *list_cache = None;
+        }
+        if let Ok(mut missing) = self.cache.missing_tables.write() {
+            missing.remove(&col.id);
+            missing.remove(&col.name);
         }
     }
 
@@ -1475,6 +1486,7 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
             resource_fields: None,
             resource_relations: None,
             resource_relation_fields: None,
+            hide_foreign_keys: false,
             list_fields: None,
             all_fields: None,
             view_fields: None,
@@ -1648,6 +1660,7 @@ pub async fn save_collection_metadata(pool: &DbPool, col: &Collection) -> Result
         "resourceFields": col.resource_fields,
         "resourceRelations": col.resource_relations,
         "resourceRelationFields": col.resource_relation_fields,
+        "hideForeignKeys": col.hide_foreign_keys,
         "listFields": col.list_fields,
         "allFields": col.all_fields,
         "viewFields": col.view_fields,
@@ -1725,7 +1738,7 @@ pub async fn save_collection_metadata(pool: &DbPool, col: &Collection) -> Result
     // Invalidate and update tenant in-memory cache
     pool.invalidate_schema_cache(&col.name);
     pool.invalidate_schema_cache(&col.id);
-    pool.set_cached_collection(col);
+    pool.set_cached_table(col);
 
     // Immediately pre-warm introspected table metadata & relations into RAM
     let _ = get_table_metadata(pool, &col.name).await;
@@ -1773,7 +1786,7 @@ fn value_to_collection(r: &Value) -> Collection {
         _ => false,
     };
 
-    let (resource_fields, resource_relations, resource_relation_fields, list_fields, all_fields, view_fields, list_relations, all_relations, view_relations, auth_options) = {
+    let (resource_fields, resource_relations, resource_relation_fields, hide_foreign_keys, list_fields, all_fields, view_fields, list_relations, all_relations, view_relations, auth_options) = {
         let opts_val = json_get(r, "options").and_then(|v| {
             if let Value::String(s) = v {
                 serde_json::from_str::<Value>(s).ok()
@@ -1836,10 +1849,22 @@ fn value_to_collection(r: &Value) -> Collection {
                 }
             });
 
+        let hide_foreign_keys = opts_val
+            .as_ref()
+            .and_then(|opts| opts.get("hideForeignKeys").or_else(|| opts.get("hide_foreign_keys")))
+            .map(|v| match v {
+                Value::Bool(b) => *b,
+                Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+                Value::String(s) => s == "1" || s.eq_ignore_ascii_case("true"),
+                _ => false,
+            })
+            .unwrap_or(false);
+
         (
             extract_vec("resourceFields").or_else(|| extract_vec("resource_fields")),
             extract_vec("resourceRelations").or_else(|| extract_vec("resource_relations")),
             extract_map("resourceRelationFields").or_else(|| extract_map("resource_relation_fields")),
+            hide_foreign_keys,
             extract_vec("listFields"),
             extract_vec("allFields"),
             extract_vec("viewFields"),
@@ -1867,6 +1892,7 @@ fn value_to_collection(r: &Value) -> Collection {
         resource_fields,
         resource_relations,
         resource_relation_fields,
+        hide_foreign_keys,
         list_fields,
         all_fields,
         view_fields,
@@ -1883,9 +1909,14 @@ pub async fn get_collection_by_name_or_id(
     pool: &DbPool,
     name_or_id: &str,
 ) -> Result<Option<Collection>> {
-    // Fast path: Check tenant in-memory cache first
-    if let Some(col) = pool.get_cached_collection(name_or_id) {
+    // Fast path: Check tenant in-memory cache first (positive then negative)
+    if let Some(col) = pool.get_cached_table(name_or_id) {
         return Ok(Some(col));
+    }
+    if let Ok(missing) = pool.cache.missing_tables.read() {
+        if missing.contains(name_or_id) {
+            return Ok(None);
+        }
     }
 
     let row = pool
@@ -1901,15 +1932,30 @@ pub async fn get_collection_by_name_or_id(
 
     let col_opt = row.as_ref().map(value_to_collection);
     if let Some(ref col) = col_opt {
-        pool.set_cached_collection(col);
+        pool.set_cached_table(col);
+    } else if let Ok(mut missing) = pool.cache.missing_tables.write() {
+        missing.insert(name_or_id.to_string());
     }
 
     Ok(col_opt)
 }
 
+/// Pre-warm table metadata & relation caches into RAM in the background at server startup
+/// so the first user requests do not pay `information_schema` cold-start queries.
+pub async fn prewarm_schema_cache(pool: &DbPool) {
+    if let Ok(cols) = list_collections(pool).await {
+        let count = cols.len();
+        for c in &cols {
+            let _ = get_table_metadata(pool, &c.name).await;
+            let _ = get_table_relations(pool, &c.name).await;
+        }
+        tracing::info!("Schema cache prewarmed ({} tables)", count);
+    }
+}
+
 pub async fn list_collections(pool: &DbPool) -> Result<Vec<Collection>> {
     pool.maybe_expire_cache();
-    if let Ok(list_guard) = pool.cache.collections_list.read() {
+    if let Ok(list_guard) = pool.cache.tables_list.read() {
         if let Some(ref cached_list) = *list_guard {
             return Ok(cached_list.clone());
         }
@@ -1945,13 +1991,13 @@ pub async fn list_collections(pool: &DbPool) -> Result<Vec<Collection>> {
         }
     });
     // Cache all collections in tenant memory
-    if let Ok(mut cache) = pool.cache.collections.write() {
+    if let Ok(mut cache) = pool.cache.tables.write() {
         for col in &list {
             cache.insert(col.id.clone(), col.clone());
             cache.insert(col.name.clone(), col.clone());
         }
     }
-    if let Ok(mut list_guard) = pool.cache.collections_list.write() {
+    if let Ok(mut list_guard) = pool.cache.tables_list.write() {
         *list_guard = Some(list.clone());
     }
     Ok(list)
@@ -2234,7 +2280,10 @@ pub async fn get_table_relations(pool: &DbPool, table_name: &str) -> Result<Vec<
                 from_col.clone()
             };
 
-            let target_cols = get_existing_table_columns(pool, &target_tbl).await.unwrap_or_default();
+            let target_cols: Vec<String> = get_table_metadata(pool, &target_tbl)
+                .await
+                .map(|m| m.columns.into_iter().map(|c| c.name).collect())
+                .unwrap_or_default();
             let display_col = pick_display_column(&target_tbl, &target_cols);
 
             relations.push(DetectedRelation {
@@ -2277,7 +2326,10 @@ pub async fn get_table_relations(pool: &DbPool, table_name: &str) -> Result<Vec<
                             field.name.clone()
                         };
 
-                        let target_cols = get_existing_table_columns(pool, target_tbl).await.unwrap_or_default();
+                        let target_cols: Vec<String> = get_table_metadata(pool, target_tbl)
+                            .await
+                            .map(|m| m.columns.into_iter().map(|c| c.name).collect())
+                            .unwrap_or_default();
                         let display_col = pick_display_column(target_tbl, &target_cols);
 
                         relations.push(DetectedRelation {
@@ -2295,38 +2347,48 @@ pub async fn get_table_relations(pool: &DbPool, table_name: &str) -> Result<Vec<
     }
 
     // 3. Convention Fallback (e.g. siswa_id -> siswa / siswas)
-    let all_tables = list_physical_tables(pool).await.unwrap_or_default();
-    let current_cols = get_existing_table_columns(pool, table_name).await.unwrap_or_default();
+    let current_cols: Vec<String> = get_table_metadata(pool, table_name)
+        .await
+        .map(|m| m.columns.into_iter().map(|c| c.name).collect())
+        .unwrap_or_default();
 
-    for col in current_cols {
-        if handled_cols.contains(&col) {
-            continue;
-        }
+    let unhandled_candidates: Vec<(String, String)> = current_cols
+        .into_iter()
+        .filter(|col| !handled_cols.contains(col))
+        .filter_map(|col| {
+            let cand_name = if let Some(stripped) = col.strip_suffix("_id") {
+                Some(stripped)
+            } else if let Some(stripped) = col.strip_suffix("Id") {
+                Some(stripped)
+            } else {
+                None
+            };
+            cand_name.map(|b| (col.clone(), b.to_string()))
+        })
+        .collect();
 
-        let cand_name = if let Some(stripped) = col.strip_suffix("_id") {
-            Some(stripped)
-        } else if let Some(stripped) = col.strip_suffix("Id") {
-            Some(stripped)
-        } else {
-            None
-        };
+    if !unhandled_candidates.is_empty() {
+        let all_tables = list_physical_tables(pool).await.unwrap_or_default();
 
-        if let Some(base_name) = cand_name {
+        for (col, base_name) in unhandled_candidates {
             let matched_tbl = all_tables.iter().find(|t| {
-                t.eq_ignore_ascii_case(base_name)
+                t.eq_ignore_ascii_case(&base_name)
                     || t.eq_ignore_ascii_case(&format!("{}s", base_name))
                     || t.eq_ignore_ascii_case(&format!("{}es", base_name))
             });
 
             if let Some(target_tbl) = matched_tbl {
-                let target_cols = get_existing_table_columns(pool, target_tbl).await.unwrap_or_default();
                 let target_meta = get_table_metadata(pool, target_tbl).await.ok();
+                let target_cols: Vec<String> = target_meta
+                    .as_ref()
+                    .map(|m| m.columns.iter().map(|c| c.name.clone()).collect())
+                    .unwrap_or_default();
                 let target_pk = target_meta.map(|m| m.pk_column).unwrap_or_else(|| "id".to_string());
                 let display_col = pick_display_column(target_tbl, &target_cols);
 
                 relations.push(DetectedRelation {
                     column: col.clone(),
-                    relation_name: base_name.to_string(),
+                    relation_name: base_name,
                     target_table: target_tbl.clone(),
                     target_pk,
                     display_col,
@@ -2819,6 +2881,7 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
             resource_fields: None,
             resource_relations: None,
             resource_relation_fields: None,
+            hide_foreign_keys: false,
             list_fields: None,
             all_fields: None,
             view_fields: None,

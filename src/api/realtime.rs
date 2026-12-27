@@ -125,7 +125,7 @@ pub async fn realtime_sse(
                     }
 
                     if !is_admin {
-                        let col_opt = match db.get_cached_collection(&event.table) {
+                        let col_opt = match db.get_cached_table(&event.table) {
                             Some(col) => Some(col),
                             None => get_collection_by_name_or_id(&db, &event.table).await.ok().flatten(),
                         };

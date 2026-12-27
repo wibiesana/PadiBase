@@ -17,8 +17,9 @@ use crate::core::db::get_collection_by_name_or_id;
 use crate::core::realtime::RealtimeMessage;
 use crate::core::record::{
     count_records, create_record, delete_record, delete_records_batch,
-    get_all_records_with_limit_auth, get_record, get_record_with_auth, list_records_with_options,
-    project_record_fields, update_record, PaginatedRecords,
+    get_all_records_with_limit_auth, get_record_raw, get_record_with_auth,
+    get_records_raw_by_ids, list_records_with_options, project_record_fields, update_record,
+    PaginatedRecords,
 };
 use crate::core::schema::{Collection, CollectionType, FieldType};
 
@@ -278,6 +279,41 @@ pub fn resolve_resource_fields(
     }
 }
 
+/// Ensure active embedded relation object keys (e.g. `berth`, `boardinggate`) are preserved
+/// when admin `resourceFields` projection is applied (without explicit client `?fields=`).
+pub async fn append_active_relation_names(
+    pool: &crate::core::db::DbPool,
+    col: &Collection,
+    with_refs: Option<&[&str]>,
+    fields: &mut Vec<String>,
+) {
+    let skip = with_refs
+        .map(|list| list.iter().any(|w| w.eq_ignore_ascii_case("none") || w.eq_ignore_ascii_case("false")))
+        .unwrap_or_else(|| !crate::core::env::Env::auto_load_relations() && !col.auto_load_relations);
+    if skip {
+        return;
+    }
+    let Ok(all_relations) = crate::core::db::get_table_relations(pool, &col.name).await else {
+        return;
+    };
+    for rel in all_relations {
+        let is_active = if let Some(with_list) = with_refs {
+            with_list.iter().any(|w| {
+                if *w == "*" || w.eq_ignore_ascii_case("all") {
+                    return true;
+                }
+                let name = w.split(':').next().unwrap_or(w).trim();
+                name.eq_ignore_ascii_case(&rel.relation_name) || name.eq_ignore_ascii_case(&rel.column)
+            })
+        } else {
+            true
+        };
+        if is_active && !fields.iter().any(|f| f.eq_ignore_ascii_case(&rel.relation_name)) {
+            fields.push(rel.relation_name);
+        }
+    }
+}
+
 /// Resolve relations to load based on client ?with= query parameter (highest priority)
 /// and admin Resource configuration per-endpoint (Level 2), which falls back to
 /// table default auto_load_relations (Level 1) if None.
@@ -507,7 +543,12 @@ pub async fn list(
     let with_vec = resolve_resource_relations(col.effective_resource_relations(Some("list")), client_with);
     let with_refs: Option<Vec<&str>> = with_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
     let client_fields = parse_fields_param(params.fields.as_deref(), params.select.as_deref());
-    let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("list")), client_fields.as_deref());
+    let mut fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("list")), client_fields.as_deref());
+    if client_fields.is_none() {
+        if let Some(ref mut fv) = fields_vec {
+            append_active_relation_names(&state.db, &col, with_refs.as_deref(), fv).await;
+        }
+    }
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
     let search_ttl = crate::core::cache::Cache::record_search_ttl_secs();
@@ -703,7 +744,12 @@ pub async fn all(
     let with_vec = resolve_resource_relations(col.effective_resource_relations(Some("all")), client_with);
     let with_refs: Option<Vec<&str>> = with_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
     let client_fields = parse_fields_param(params.fields.as_deref(), params.select.as_deref());
-    let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("all")), client_fields.as_deref());
+    let mut fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("all")), client_fields.as_deref());
+    if client_fields.is_none() {
+        if let Some(ref mut fv) = fields_vec {
+            append_active_relation_names(&state.db, &col, with_refs.as_deref(), fv).await;
+        }
+    }
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
     // Capped at maximum 5000 records to prevent excessive data fetching, while allowing user to specify a custom limit <= 5000
@@ -828,7 +874,12 @@ pub async fn first(
     let with_vec = resolve_resource_relations(col.effective_resource_relations(Some("view")), client_with);
     let with_refs: Option<Vec<&str>> = with_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
     let client_fields = parse_fields_param(params.fields.as_deref(), params.select.as_deref());
-    let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("view")), client_fields.as_deref());
+    let mut fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("view")), client_fields.as_deref());
+    if client_fields.is_none() {
+        if let Some(ref mut fv) = fields_vec {
+            append_active_relation_names(&state.db, &col, with_refs.as_deref(), fv).await;
+        }
+    }
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
     let mut records = get_all_records_with_limit_auth(
@@ -952,7 +1003,12 @@ pub async fn get_one(
     let with_vec = resolve_resource_relations(col.effective_resource_relations(Some("view")), client_with);
     let with_refs: Option<Vec<&str>> = with_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
     let client_fields = parse_fields_param(params.fields.as_deref(), params.select.as_deref());
-    let fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("view")), client_fields.as_deref());
+    let mut fields_vec = resolve_resource_fields(col.effective_resource_fields(Some("view")), client_fields.as_deref());
+    if client_fields.is_none() {
+        if let Some(ref mut fv) = fields_vec {
+            append_active_relation_names(&state.db, &col, with_refs.as_deref(), fv).await;
+        }
+    }
     let fields_refs: Option<Vec<&str>> = fields_vec.as_ref().map(|v| v.iter().map(String::as_str).collect());
 
     let mut record = get_record_with_auth(&state.db, &col, &id, with_refs.as_deref(), auth.as_ref())
@@ -1264,7 +1320,7 @@ pub async fn update(
         check_session(&state, req.headers()).await?;
     }
 
-    let existing = get_record(&state.db, &col, &id)
+    let existing = get_record_raw(&state.db, &col, &id)
         .await
         .map_err(|e| {
             (
@@ -1409,7 +1465,7 @@ pub async fn delete(
         check_session(&state, &headers).await?;
     }
 
-    let existing = get_record(&state.db, &col, &id)
+    let existing = get_record_raw(&state.db, &col, &id)
         .await
         .map_err(|e| {
             (
@@ -1518,7 +1574,8 @@ pub async fn export_records(
         })?;
 
     let mut items = items;
-    if let Some(fields_vec) = resolve_resource_fields(col.effective_resource_fields(Some("all")), None) {
+    if let Some(mut fields_vec) = resolve_resource_fields(col.effective_resource_fields(Some("all")), None) {
+        append_active_relation_names(&state.db, &col, None, &mut fields_vec).await;
         let f_refs: Vec<&str> = fields_vec.iter().map(String::as_str).collect();
         for rec in &mut items {
             project_record_fields(rec, Some(&f_refs));
@@ -1690,10 +1747,16 @@ pub async fn delete_batch(
         ));
     }
 
-    // Check delete permission on each record when ownership rule is active
+    // Fetch existing records in bulk (avoids N+1 queries) and check delete permission on each
+    let existing_records = get_records_raw_by_ids(&state.db, &col, &ids)
+        .await
+        .unwrap_or_default();
+    let mut existing_by_id: std::collections::HashMap<String, crate::core::record::Record> =
+        existing_records.into_iter().map(|r| (r.id.clone(), r)).collect();
+
     let mut authorized_ids = Vec::with_capacity(ids.len());
     for id in &ids {
-        if let Ok(Some(existing)) = get_record(&state.db, &col, id).await {
+        if let Some(existing) = existing_by_id.remove(id) {
             let existing_map = serde_json::to_value(&existing)
                 .ok()
                 .and_then(|v| v.as_object().cloned());
