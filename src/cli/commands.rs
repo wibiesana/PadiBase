@@ -712,7 +712,7 @@ pub async fn run_cli() -> Result<()> {
             let prewarm_raw = Env::get_or("SCHEMA_PREWARM", "true");
             let prewarm_enabled = !matches!(prewarm_raw.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off");
             if prewarm_enabled {
-                let warm_db = state.db.clone();
+                let warm_db = db_for_shutdown.clone();
                 tokio::spawn(async move {
                     crate::core::db::prewarm_schema_cache(&warm_db).await;
                 });
