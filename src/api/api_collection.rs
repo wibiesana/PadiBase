@@ -9,8 +9,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::core::api_collection::{
-    build_all_collections_with_custom_json, build_insomnia_v4_json, build_openapi_v3_json,
-    build_single_collection_json, build_single_insomnia_v4_json, build_single_openapi_v3_json,
+    build_all_collections_with_options, build_insomnia_v4_with_options,
+    build_openapi_v3_with_options, build_single_collection_json, build_single_insomnia_v4_json,
+    build_single_openapi_v3_json,
 };
 use crate::core::app::AppState;
 use crate::core::auth::authenticate_with_query_token;
@@ -24,6 +25,7 @@ pub struct ApiCollectionQuery {
     pub base_url: Option<String>,
     pub token: Option<String>,
     pub format: Option<String>,
+    pub include_admin: Option<bool>,
 }
 
 async fn ensure_admin(
@@ -86,17 +88,18 @@ pub async fn export_all(
         .map(|s| s.trim().to_lowercase())
         .unwrap_or_default();
 
+    let include_admin = query.include_admin.unwrap_or(false);
     let (collection_json, filename) = match fmt.as_str() {
         "insomnia" => (
-            build_insomnia_v4_json(&cols, &js_functions, &base_url),
+            build_insomnia_v4_with_options(&cols, &js_functions, &base_url, include_admin),
             "padi_base_api_insomnia.json",
         ),
         "openapi" | "swagger" => (
-            build_openapi_v3_json(&cols, &js_functions, &base_url),
+            build_openapi_v3_with_options(&cols, &js_functions, &base_url, include_admin),
             "padi_base_api_openapi.json",
         ),
         _ => (
-            build_all_collections_with_custom_json(&cols, &js_functions, &base_url),
+            build_all_collections_with_options(&cols, &js_functions, &base_url, include_admin),
             "padi_base_api_collection.json",
         ),
     };

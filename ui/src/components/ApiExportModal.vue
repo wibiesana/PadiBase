@@ -88,11 +88,6 @@
                 Storage &amp; File Upload
               </b-checkbox>
             </div>
-            <div class="column is-12 is-6-tablet">
-              <b-checkbox v-model="includeSystem" type="is-primary" size="is-small">
-                System, Admin, Schema, SQL &amp; Backups
-              </b-checkbox>
-            </div>
           </div>
         </div>
 
@@ -168,7 +163,6 @@ const baseUrl = ref('http://127.0.0.1:8085')
 const includeTables = ref(true)
 const includeCustomApis = ref(true)
 const includeStorage = ref(true)
-const includeSystem = ref(true)
 
 const collections = ref([])
 const customEndpoints = ref([])
@@ -181,7 +175,7 @@ const exportOptions = computed(() => ({
   baseUrl: baseUrl.value,
   scope: scope.value,
   singleCollection: props.activeTable,
-  includeSystem: includeSystem.value,
+  includeSystem: false,
   includeTables: includeTables.value,
   includeCustomApis: includeCustomApis.value,
   includeStorage: includeStorage.value,

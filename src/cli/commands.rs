@@ -8,7 +8,7 @@ use tracing::info;
 
 use crate::api::router::create_router;
 use crate::core::api_collection::{
-    build_all_collections_with_custom_json, build_single_collection_json,
+    build_all_collections_with_options, build_single_collection_json,
 };
 use crate::core::app::AppState;
 use crate::core::db::{
@@ -111,6 +111,10 @@ pub enum Commands {
         /// Overwrite existing files without asking
         #[arg(short, long)]
         force: bool,
+
+        /// Include Admin Gateway & Tables Schema Management folders (excluded by default)
+        #[arg(long, default_value_t = false)]
+        include_admin: bool,
     },
     /// Run local schema migrations from ./migrations/*.json (development mode only)
     Migrate {
@@ -511,6 +515,7 @@ async fn export_api_collection_cli(
     output_dir: &Path,
     base_url: &str,
     force: bool,
+    include_admin: bool,
 ) -> Result<()> {
     fs::create_dir_all(output_dir)?;
 
@@ -543,7 +548,7 @@ async fn export_api_collection_cli(
         // 1. Export master full collection
         let full_path = output_dir.join("padi_base_api_collection.json");
         if !full_path.exists() || force {
-            let full_json = build_all_collections_with_custom_json(&cols, &js_functions, base_url);
+            let full_json = build_all_collections_with_options(&cols, &js_functions, base_url, include_admin);
             let formatted = serde_json::to_string_pretty(&full_json)?;
             fs::write(&full_path, formatted)?;
             println!("\x1b[32m✓ Full System API Collection saved:\x1b[0m {:?}", full_path);
@@ -825,6 +830,7 @@ pub async fn run_cli() -> Result<()> {
             output,
             base_url,
             force,
+            include_admin,
         } => {
             Env::load(".env");
             if !Env::is_development() {
@@ -838,7 +844,7 @@ pub async fn run_cli() -> Result<()> {
             if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
                 tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
             }
-            export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force).await?;
+            export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force, include_admin).await?;
         }
         Commands::Update { check, force } => {
             crate::cli::updater::run_self_update(check, force).await?;

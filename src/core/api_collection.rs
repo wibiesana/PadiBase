@@ -1500,13 +1500,16 @@ fn build_all_canonical_spec(
     cols: &[Collection],
     functions: &[FunctionMeta],
     base_url: &str,
+    include_admin: bool,
 ) -> CanonicalSpec {
     let mut vars: BTreeMap<String, String> = BTreeMap::new();
     vars.insert("base_url".to_string(), base_url.to_string());
     vars.insert("auth_token".to_string(), String::new());
-    vars.insert("admin_token".to_string(), String::new());
-    vars.insert("admin_email".to_string(), "admin@example.com".to_string());
-    vars.insert("admin_password".to_string(), "password_rahasia_123".to_string());
+    if include_admin {
+        vars.insert("admin_token".to_string(), String::new());
+        vars.insert("admin_email".to_string(), "admin@example.com".to_string());
+        vars.insert("admin_password".to_string(), "password_rahasia_123".to_string());
+    }
     vars.insert("record_id".to_string(), "1".to_string());
     vars.insert("filename".to_string(), "sample.png".to_string());
 
@@ -1515,7 +1518,13 @@ fn build_all_canonical_spec(
         vars.entry(id_var).or_insert_with(|| "1".to_string());
     }
 
-    let mut folders = build_system_and_admin_folders(cols);
+    let mut folders: Vec<FolderSpec> = build_system_and_admin_folders(cols)
+        .into_iter()
+        .filter(|f| {
+            include_admin
+                || (f.id != "folder_admin_gateway" && f.id != "folder_tables_schema")
+        })
+        .collect();
     let custom_folder = build_js_functions_folder(functions);
     for ep in &custom_folder.endpoints {
         for pp in &ep.path_params {
@@ -2046,14 +2055,25 @@ pub fn build_single_collection_json(col: &Collection, base_url: &str) -> Value {
     canonical_to_postman(&spec)
 }
 
-/// Build complete Postman Collection v2.1.0 for all collections, JS functions, storage, and core system endpoints
+/// Build complete Postman Collection v2.1.0 for all collections, JS functions, storage, and core system endpoints.
+/// Excludes Admin Gateway & Tables Schema Management folders by default (`include_admin = false`).
+pub fn build_all_collections_with_options(
+    cols: &[Collection],
+    functions: &[FunctionMeta],
+    base_url: &str,
+    include_admin: bool,
+) -> Value {
+    let spec = build_all_canonical_spec(cols, functions, base_url, include_admin);
+    canonical_to_postman(&spec)
+}
+
+/// Build complete Postman Collection v2.1.0 for all collections, JS functions, storage, and core system endpoints (excludes Admin/Schema by default)
 pub fn build_all_collections_with_custom_json(
     cols: &[Collection],
     functions: &[FunctionMeta],
     base_url: &str,
 ) -> Value {
-    let spec = build_all_canonical_spec(cols, functions, base_url);
-    canonical_to_postman(&spec)
+    build_all_collections_with_options(cols, functions, base_url, false)
 }
 
 /// Build complete Postman Collection v2.1.0 for all collections and core system endpoints
@@ -2061,14 +2081,24 @@ pub fn build_all_collections_json(cols: &[Collection], base_url: &str) -> Value 
     build_all_collections_with_custom_json(cols, &[], base_url)
 }
 
-/// Build Insomnia Export v4 JSON for all collections, JS functions, storage, and system endpoints
+/// Build Insomnia Export v4 JSON with configurable admin/schema inclusion.
+pub fn build_insomnia_v4_with_options(
+    cols: &[Collection],
+    functions: &[FunctionMeta],
+    base_url: &str,
+    include_admin: bool,
+) -> Value {
+    let spec = build_all_canonical_spec(cols, functions, base_url, include_admin);
+    canonical_to_insomnia(&spec)
+}
+
+/// Build Insomnia Export v4 JSON for all collections, JS functions, storage, and system endpoints (excludes Admin/Schema by default)
 pub fn build_insomnia_v4_json(
     cols: &[Collection],
     functions: &[FunctionMeta],
     base_url: &str,
 ) -> Value {
-    let spec = build_all_canonical_spec(cols, functions, base_url);
-    canonical_to_insomnia(&spec)
+    build_insomnia_v4_with_options(cols, functions, base_url, false)
 }
 
 /// Build Insomnia Export v4 JSON for a single collection
@@ -2077,14 +2107,24 @@ pub fn build_single_insomnia_v4_json(col: &Collection, base_url: &str) -> Value 
     canonical_to_insomnia(&spec)
 }
 
-/// Build OpenAPI 3.0.3 JSON for all collections, JS functions, storage, and system endpoints
+/// Build OpenAPI 3.0.3 JSON with configurable admin/schema inclusion.
+pub fn build_openapi_v3_with_options(
+    cols: &[Collection],
+    functions: &[FunctionMeta],
+    base_url: &str,
+    include_admin: bool,
+) -> Value {
+    let spec = build_all_canonical_spec(cols, functions, base_url, include_admin);
+    canonical_to_openapi(&spec)
+}
+
+/// Build OpenAPI 3.0.3 JSON for all collections, JS functions, storage, and system endpoints (excludes Admin/Schema by default)
 pub fn build_openapi_v3_json(
     cols: &[Collection],
     functions: &[FunctionMeta],
     base_url: &str,
 ) -> Value {
-    let spec = build_all_canonical_spec(cols, functions, base_url);
-    canonical_to_openapi(&spec)
+    build_openapi_v3_with_options(cols, functions, base_url, false)
 }
 
 /// Build OpenAPI 3.0.3 JSON for a single collection
