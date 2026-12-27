@@ -656,6 +656,146 @@ fn build_table_endpoints(col: &Collection) -> Vec<EndpointSpec> {
         });
 
         items.push(EndpointSpec {
+            id: format!("{}_auth_methods", c_name),
+            name: format!("🧭 Auth Methods ({})", title_name),
+            method: "GET".to_string(),
+            path_template: format!("/api/{}/auth-methods", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::None,
+            auth_required: false,
+            description: format!("Discover enabled auth methods (password, OTP, TOTP, OAuth2 providers, MFA) for '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_request_otp", c_name),
+            name: format!("📨 Request Email OTP ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/request-otp", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::Json(json!({ "email": "user@example.com" })),
+            auth_required: false,
+            description: format!("Request a one-time login code (OTP) via email for '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_auth_with_otp", c_name),
+            name: format!("🔢 Auth With Email OTP ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/auth-with-otp", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::Json(json!({
+                "otpId": "PASTE_OTP_ID_HERE",
+                "password": "123456",
+                "remember": true
+            })),
+            auth_required: false,
+            description: format!("Verify an email OTP code (standalone or MFA step 2 with mfaId) for '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_auth_with_oauth2", c_name),
+            name: format!("🌐 Auth With OAuth2 ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/auth-with-oauth2", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::Json(json!({
+                "provider": "google",
+                "code": "PASTE_OAUTH_CODE_HERE",
+                "redirectUrl": "http://localhost:5173/auth/callback",
+                "codeVerifier": "",
+                "remember": true
+            })),
+            auth_required: false,
+            description: format!("Exchange an OAuth2 authorization code (supports PKCE and optional mfaId) for a session token in '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_totp_status", c_name),
+            name: format!("📱 TOTP Status ({})", title_name),
+            method: "GET".to_string(),
+            path_template: format!("/api/{}/totp/status", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::None,
+            auth_required: true,
+            description: format!("Check Google Authenticator / TOTP enrollment status for the current user in '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_totp_setup", c_name),
+            name: format!("🛠️ TOTP Setup ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/totp/setup", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::None,
+            auth_required: true,
+            description: format!("Start Google Authenticator / TOTP setup and obtain secret + otpauthUrl for '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_totp_confirm", c_name),
+            name: format!("✅ TOTP Confirm ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/totp/confirm", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::Json(json!({ "code": "123456" })),
+            auth_required: true,
+            description: format!("Confirm Google Authenticator / TOTP enrollment with the first 6-digit code in '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_totp_disable", c_name),
+            name: format!("🚫 TOTP Disable ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/totp/disable", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::Json(json!({ "code": "123456" })),
+            auth_required: true,
+            description: format!("Disable Google Authenticator / TOTP using a valid TOTP code or account password in '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
+            id: format!("{}_auth_with_totp", c_name),
+            name: format!("🔐 Auth With TOTP ({})", title_name),
+            method: "POST".to_string(),
+            path_template: format!("/api/{}/auth-with-totp", c_name),
+            path_params: vec![],
+            query: vec![],
+            headers: vec![],
+            body: BodySpec::Json(json!({
+                "identity": "user@example.com",
+                "code": "123456",
+                "remember": true
+            })),
+            auth_required: false,
+            description: format!("Authenticate with a 6-digit Google Authenticator / TOTP code (standalone or MFA step 2 with mfaId) in '{}'.", c_name),
+            test_script: None,
+        });
+
+        items.push(EndpointSpec {
             id: format!("{}_change_pw", c_name),
             name: format!("🔒 Change Password ({})", title_name),
             method: "POST".to_string(),
