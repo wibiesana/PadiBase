@@ -3295,6 +3295,7 @@ struct WorkerJob {
     pool: DbPool,
     handle: Handle,
     realtime: Option<RealtimeHub>,
+    query_log: Option<Arc<std::sync::Mutex<Vec<crate::core::db::QueryLog>>>>,
     req: FunctionRequest,
     auth: Option<FunctionAuth>,
     reply: tokio::sync::oneshot::Sender<Result<FunctionRawResult>>,
@@ -4706,6 +4707,7 @@ fn run_js_worker_loop(queue: Arc<SharedJobQueue>) {
         let pool = job.pool;
         let handle = job.handle;
         let realtime = job.realtime;
+        let query_log = job.query_log;
         let reply = job.reply;
 
         let needs_compile = compiled_versions.get(&cache_key) != Some(&version);
@@ -4771,22 +4773,29 @@ globalThis.__padi_handlers[{key_json}] = (() => {{
         });
 
         deadline_ms.store(now_ms().saturating_add(timeout_ms), Ordering::Relaxed);
-        let exec_res: Result<()> = context.with(|ctx| {
-            if let Some(ref script) = compile_script {
-                ctx.eval::<(), _>(script.as_str())
+        let run_exec = || -> Result<()> {
+            context.with(|ctx| {
+                if let Some(ref script) = compile_script {
+                    ctx.eval::<(), _>(script.as_str())
+                        .catch(&ctx)
+                        .map_err(|e| anyhow!("JS compile error: {}", format_caught(e)))?;
+                }
+                let invoke_fn: Function = ctx
+                    .globals()
+                    .get("__padi_invoke")
+                    .map_err(|e| anyhow!("Missing __padi_invoke: {}", e))?;
+                invoke_fn
+                    .call::<_, ()>((cache_key.as_str(), req_json.as_str(), auth_json.as_str()))
                     .catch(&ctx)
-                    .map_err(|e| anyhow!("JS compile error: {}", format_caught(e)))?;
-            }
-            let invoke_fn: Function = ctx
-                .globals()
-                .get("__padi_invoke")
-                .map_err(|e| anyhow!("Missing __padi_invoke: {}", e))?;
-            invoke_fn
-                .call::<_, ()>((cache_key.as_str(), req_json.as_str(), auth_json.as_str()))
-                .catch(&ctx)
-                .map_err(|e| anyhow!("JS execution error: {}", format_caught(e)))?;
-            Ok(())
-        });
+                    .map_err(|e| anyhow!("JS execution error: {}", format_caught(e)))?;
+                Ok(())
+            })
+        };
+        let exec_res: Result<()> = if let Some(qlog) = query_log {
+            crate::core::db::REQUEST_QUERIES.sync_scope(qlog, run_exec)
+        } else {
+            run_exec()
+        };
         deadline_ms.store(u64::MAX, Ordering::Relaxed);
 
         if compile_script.is_some() && exec_res.is_ok() {
@@ -4858,6 +4867,7 @@ pub async fn execute_function_cached_raw_with_realtime(
         pool: pool.clone(),
         handle: Handle::current(),
         realtime,
+        query_log: crate::core::db::REQUEST_QUERIES.try_with(|c| c.clone()).ok(),
         req,
         auth,
         reply: reply_tx,
