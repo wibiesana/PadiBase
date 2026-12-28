@@ -13,8 +13,8 @@ use crate::core::api_collection::{
 };
 use crate::core::app::AppState;
 use crate::core::db::{
-    create_or_update_collection_table, get_collection_by_name_or_id, is_system_schema_field,
-    list_collections, save_collection_metadata, Val,
+    apply_custom_indexes, create_or_update_collection_table, get_collection_by_name_or_id,
+    is_system_schema_field, list_collections, save_collection_metadata, Val,
 };
 use crate::core::env::{Env, InitDbDriver, InitEnvConfig};
 use crate::core::functions::list_functions;
@@ -1081,6 +1081,11 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
         for raw_item in raw_items {
             let explicit_auto_load = raw_item.get("autoLoadRelations").is_some()
                 || raw_item.get("auto_load_relations").is_some();
+            let raw_indexes = raw_item
+                .get("indexes")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
             let mut col: Collection = serde_json::from_value(raw_item)?;
             col.name = col.name.trim().to_lowercase();
             if col.name.is_empty() || col.name.len() > 64 || !is_safe_identifier(&col.name) {
@@ -1134,6 +1139,12 @@ async fn run_migrations_cli(state: &AppState, migrations_dir: &Path, force: bool
             }
 
             create_or_update_collection_table(&state.db, &col).await?;
+            if !raw_indexes.is_empty() {
+                let idx_count = apply_custom_indexes(&state.db, &col.name, &raw_indexes).await?;
+                if idx_count > 0 {
+                    println!("  ✓ Applied {} custom index(es) on '{}'", idx_count, col.name);
+                }
+            }
             save_collection_metadata(&state.db, &col).await?;
             println!("  ✓ Synced table '{}'", col.name);
         }

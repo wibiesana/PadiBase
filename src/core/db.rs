@@ -3347,32 +3347,31 @@ pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) 
     pool.invalidate_schema_cache(&col.id);
 
     // 3. Auto-create database indexes on common filter, sort, and foreign-key relation columns for fast SQL execution
+    let latest_cols = get_existing_table_columns(pool, &col.name).await.unwrap_or(existing_cols);
+    let has_latest_col = |target: &str| latest_cols.iter().any(|c| c.eq_ignore_ascii_case(target));
+
+    let mut indexed_cols: Vec<String> = Vec::new();
+    for std_col in ["created_at", "updated_at", "created_by", "updated_by", "user_id", "status", "role"] {
+        if has_latest_col(std_col) {
+            indexed_cols.push(std_col.to_string());
+        }
+    }
+    for field in &col.schema {
+        if field.field_type == FieldType::Relation
+            && has_latest_col(&field.name)
+            && !indexed_cols.iter().any(|c| c.eq_ignore_ascii_case(&field.name))
+        {
+            indexed_cols.push(field.name.clone());
+        }
+    }
+
+    let safe_tbl: String = col
+        .name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+
     if pool.is_sqlite() || pool.is_postgres() {
-        let latest_cols = get_existing_table_columns(pool, &col.name).await.unwrap_or(existing_cols);
-        let has_latest_col = |target: &str| latest_cols.iter().any(|c| c.eq_ignore_ascii_case(target));
-
-        let mut indexed_cols: Vec<String> = Vec::new();
-        for std_col in ["created_at", "updated_at", "created", "updated", "created_by", "user_id", "status", "role"] {
-            if has_latest_col(std_col) {
-                indexed_cols.push(std_col.to_string());
-            }
-        }
-        for field in &col.schema {
-            if (field.field_type == FieldType::Relation
-                || field.name.ends_with("_id")
-                || field.name.ends_with("Id"))
-                && has_latest_col(&field.name)
-                && !indexed_cols.iter().any(|c| c.eq_ignore_ascii_case(&field.name))
-            {
-                indexed_cols.push(field.name.clone());
-            }
-        }
-
-        let safe_tbl: String = col
-            .name
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
         for idx_col in indexed_cols {
             let safe_col: String = idx_col
                 .chars()
@@ -3384,9 +3383,238 @@ pub async fn create_or_update_collection_table(pool: &DbPool, col: &Collection) 
             );
             let _ = pool.execute(&idx_sql, &[]).await;
         }
+    } else if pool.is_mysql() {
+        let mut existing_lead_cols: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Ok(rows) = pool
+            .fetch_all(
+                "SELECT DISTINCT COLUMN_NAME FROM information_schema.statistics WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND SEQ_IN_INDEX = 1",
+                &[Val::from(col.name.clone())],
+            )
+            .await
+        {
+            for r in rows {
+                if let Some(cn) = r.get("COLUMN_NAME").or_else(|| r.get("column_name")).and_then(|v| v.as_str()) {
+                    existing_lead_cols.insert(cn.to_lowercase());
+                }
+            }
+        }
+
+        let mut col_types: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        if let Ok(rows) = pool
+            .fetch_all(
+                "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                &[Val::from(col.name.clone())],
+            )
+            .await
+        {
+            for r in rows {
+                if let (Some(cn), Some(dt)) = (
+                    r.get("COLUMN_NAME").or_else(|| r.get("column_name")).and_then(|v| v.as_str()),
+                    r.get("DATA_TYPE").or_else(|| r.get("data_type")).and_then(|v| v.as_str()),
+                ) {
+                    col_types.insert(cn.to_lowercase(), dt.to_lowercase());
+                }
+            }
+        }
+
+        for idx_col in indexed_cols {
+            let lower = idx_col.to_lowercase();
+            if existing_lead_cols.contains(&lower) {
+                continue;
+            }
+            let safe_col: String = idx_col
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
+            let needs_prefix = col_types
+                .get(&lower)
+                .map(|dt| {
+                    matches!(
+                        dt.as_str(),
+                        "text" | "tinytext" | "mediumtext" | "longtext" | "blob" | "tinyblob" | "mediumblob" | "longblob"
+                    )
+                })
+                .unwrap_or(false);
+            let col_expr = if needs_prefix {
+                format!("`{}`(64)", idx_col)
+            } else {
+                format!("`{}`", idx_col)
+            };
+            let idx_sql = format!(
+                "CREATE INDEX `idx_{}_{}` ON `{}` ({});",
+                safe_tbl, safe_col, col.name, col_expr
+            );
+            let _ = pool.execute(&idx_sql, &[]).await;
+        }
     }
 
     Ok(())
+}
+
+/// Apply optional custom (including composite and unique) indexes defined in a JSON migration's `"indexes"` array.
+pub async fn apply_custom_indexes(
+    pool: &DbPool,
+    table_name: &str,
+    raw_indexes: &[serde_json::Value],
+) -> Result<usize> {
+    if raw_indexes.is_empty() {
+        return Ok(0);
+    }
+
+    let safe_tbl: String = table_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+
+    let mut existing_index_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut col_types: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+
+    if pool.is_mysql() {
+        if let Ok(rows) = pool
+            .fetch_all(
+                "SELECT DISTINCT INDEX_NAME FROM information_schema.statistics WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                &[Val::from(table_name.to_string())],
+            )
+            .await
+        {
+            for r in rows {
+                if let Some(inm) = r.get("INDEX_NAME").or_else(|| r.get("index_name")).and_then(|v| v.as_str()) {
+                    existing_index_names.insert(inm.to_lowercase());
+                }
+            }
+        }
+        if let Ok(rows) = pool
+            .fetch_all(
+                "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                &[Val::from(table_name.to_string())],
+            )
+            .await
+        {
+            for r in rows {
+                if let (Some(cn), Some(dt)) = (
+                    r.get("COLUMN_NAME").or_else(|| r.get("column_name")).and_then(|v| v.as_str()),
+                    r.get("DATA_TYPE").or_else(|| r.get("data_type")).and_then(|v| v.as_str()),
+                ) {
+                    col_types.insert(cn.to_lowercase(), dt.to_lowercase());
+                }
+            }
+        }
+    }
+
+    let mut created = 0usize;
+    for item in raw_indexes {
+        let (opt_name, columns, unique): (Option<String>, Vec<String>, bool) = if let Some(arr) = item.as_array() {
+            let cols = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            (None, cols, false)
+        } else if let Some(obj) = item.as_object() {
+            let cols = obj
+                .get("columns")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let nm = obj.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let uniq = obj.get("unique").and_then(|v| v.as_bool()).unwrap_or(false);
+            (nm, cols, uniq)
+        } else {
+            continue;
+        };
+
+        if columns.is_empty() {
+            continue;
+        }
+        for c in &columns {
+            if !is_safe_identifier(c) {
+                return Err(anyhow::anyhow!(
+                    "Invalid column name '{}' in custom index for table '{}'.",
+                    c,
+                    table_name
+                ));
+            }
+        }
+
+        let index_name = if let Some(nm) = opt_name {
+            if !is_safe_identifier(&nm) {
+                return Err(anyhow::anyhow!(
+                    "Invalid index name '{}' for table '{}'.",
+                    nm,
+                    table_name
+                ));
+            }
+            nm
+        } else {
+            let joined: String = columns
+                .iter()
+                .map(|c| {
+                    c.chars()
+                        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("_");
+            let mut auto_name = format!("idx_{}_{}", safe_tbl, joined);
+            if auto_name.len() > 60 {
+                auto_name.truncate(60);
+            }
+            auto_name
+        };
+
+        if pool.is_mysql() && existing_index_names.contains(&index_name.to_lowercase()) {
+            continue;
+        }
+
+        let cols_sql = columns
+            .iter()
+            .map(|c| {
+                if pool.is_mysql() {
+                    let needs_prefix = col_types
+                        .get(&c.to_lowercase())
+                        .map(|dt| {
+                            matches!(
+                                dt.as_str(),
+                                "text" | "tinytext" | "mediumtext" | "longtext" | "blob" | "tinyblob" | "mediumblob" | "longblob"
+                            )
+                        })
+                        .unwrap_or(false);
+                    if needs_prefix {
+                        format!("`{}`(64)", c)
+                    } else {
+                        format!("`{}`", c)
+                    }
+                } else {
+                    format!("`{}`", c)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let unique_kw = if unique { "UNIQUE " } else { "" };
+        let idx_sql = if pool.is_mysql() {
+            format!(
+                "CREATE {}INDEX `{}` ON `{}` ({});",
+                unique_kw, index_name, table_name, cols_sql
+            )
+        } else {
+            format!(
+                "CREATE {}INDEX IF NOT EXISTS `{}` ON `{}` ({});",
+                unique_kw, index_name, table_name, cols_sql
+            )
+        };
+
+        pool.execute(&idx_sql, &[]).await?;
+        existing_index_names.insert(index_name.to_lowercase());
+        created += 1;
+    }
+
+    Ok(created)
 }
 
 #[cfg(test)]

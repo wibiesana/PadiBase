@@ -1634,9 +1634,21 @@ padibase migrate --force
 
 **What `padibase migrate` does automatically:**
 - Creates or alters the physical SQL table (SQLite, MySQL, MariaDB, PostgreSQL).
+- Automatically creates single-column indexes for explicit `relation` fields (never guessed by `_id` suffix) and standard columns (`created_at`, `updated_at`, `created_by`, `updated_by`, `user_id`, `status`, `role`) across SQLite, PostgreSQL, MySQL, and MariaDB (with safe `(64)` prefixing for `TEXT`/`BLOB` columns on MySQL/MariaDB).
+- Supports optional `"indexes"` arrays for composite and unique indexes.
 - Registers or updates table metadata in `_tables`.
 - Records the applied file in `_migrations`.
 - Regenerates `.agents/skills/padibase/` docs (`SKILL.md`, `tables.md`, etc.) and `padi_functions/padibase.d.ts`.
+
+### Optional Custom / Composite Indexes (`"indexes"`)
+Add an `"indexes"` array on any table definition in `./migrations/*.json`:
+```json
+"indexes": [
+  { "name": "idx_orders_tenant_store_created", "columns": ["tenant_id", "store_id", "created_at"] },
+  { "columns": ["tenant_id", "code"], "unique": true },
+  ["store_id", "status"]
+]
+```
 
 **Default Access Rules** (when omitted on a new collection):
 - `listRule`: `"public"`
