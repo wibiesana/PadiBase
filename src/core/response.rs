@@ -446,19 +446,6 @@ pub async fn padi_response_middleware(
         None
     };
 
-    // Enforce tokenKey session revocation across every API request carrying a Bearer token
-    if req.headers().contains_key(header::AUTHORIZATION) && !path.ends_with("/logout") {
-        if let Err((status, axum::Json(err_val))) =
-            super::auth::check_session(&state, req.headers()).await
-        {
-            let formatted =
-                format_padi_json(status.as_u16(), err_val, state.db.driver_name(), 0.0, &[]);
-            let mut res = (status, axum::Json(formatted)).into_response();
-            apply_security_headers(res.headers_mut(), rate_info);
-            return res;
-        }
-    }
-
     let debug_enabled = Env::is_debug();
     let start_opt = if debug_enabled {
         Some(std::time::Instant::now())
@@ -467,8 +454,45 @@ pub async fn padi_response_middleware(
     };
 
     let db_driver = state.db.driver_name();
-    let exec_req = async move {
-        if let Some((fn_name, file_path, path_params)) = override_match {
+    let is_logout = path.ends_with("/logout");
+    let has_auth_hdr = req.headers().contains_key(header::AUTHORIZATION);
+    let state_for_auth = state.clone();
+
+    let exec_with_auth = async move {
+        if has_auth_hdr && !is_logout {
+            let auth_state = match super::auth::resolve_request_auth_state(
+                &state_for_auth,
+                req.headers(),
+                false,
+            )
+            .await
+            {
+                Ok(st) => st,
+                Err((status, axum::Json(err_val))) => {
+                    let formatted =
+                        format_padi_json(status.as_u16(), err_val, db_driver, 0.0, &[]);
+                    let mut res = (status, axum::Json(formatted)).into_response();
+                    apply_security_headers(res.headers_mut(), rate_info);
+                    return res;
+                }
+            };
+            super::auth::REQUEST_AUTH_STATE
+                .scope(auth_state, async move {
+                    if let Some((fn_name, file_path, path_params)) = override_match {
+                        crate::api::functions::run_override_function_request(
+                            state,
+                            fn_name,
+                            file_path,
+                            path_params,
+                            req,
+                        )
+                        .await
+                    } else {
+                        next.run(req).await
+                    }
+                })
+                .await
+        } else if let Some((fn_name, file_path, path_params)) = override_match {
             crate::api::functions::run_override_function_request(
                 state,
                 fn_name,
@@ -487,7 +511,7 @@ pub async fn padi_response_middleware(
         let q_clone = queries.clone();
         let r = REQUEST_QUERIES
             .scope(queries, async move {
-                REQUEST_START.scope(start, exec_req).await
+                REQUEST_START.scope(start, exec_with_auth).await
             })
             .await;
         let logs = q_clone
@@ -496,7 +520,7 @@ pub async fn padi_response_middleware(
             .unwrap_or_default();
         (r, logs)
     } else {
-        (exec_req.await, Vec::new())
+        (exec_with_auth.await, Vec::new())
     };
 
     if is_api_collection_export {

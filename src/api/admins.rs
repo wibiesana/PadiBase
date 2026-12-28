@@ -74,6 +74,7 @@ pub async fn auth_with_password(
             Json(json!({ "code": 500, "message": e.to_string() })),
         )
     })?;
+    crate::core::auth::prime_session_cache(None, &admin.id, Some(admin.token_key.clone()));
 
     Ok(Json(json!({
         "token": token,

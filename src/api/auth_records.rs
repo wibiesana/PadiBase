@@ -176,7 +176,22 @@ async fn issue_auth_session(
     row: &Value,
     remember: Option<bool>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let id = json_get_str(row, "id");
+    let meta = get_table_metadata(&state.db, &col.name).await.ok();
+    let pk_col = meta
+        .as_ref()
+        .map(|m| m.pk_column.as_str())
+        .unwrap_or("id");
+    let id = {
+        let v = json_get_str(row, pk_col);
+        if !v.is_empty() { v } else { json_get_str(row, "id") }
+    };
+    let pk_val = if meta.as_ref().map(|m| m.pk_is_int).unwrap_or(false) {
+        id.parse::<i64>()
+            .map(Val::Int)
+            .unwrap_or_else(|_| Val::from(&id))
+    } else {
+        Val::from(&id)
+    };
     let email = json_get_str(row, "email");
     let raw_role = json_get_str(row, "role");
     let role = if !raw_role.trim().is_empty() {
@@ -200,35 +215,40 @@ async fn issue_auth_session(
         ));
     }
 
-    // Update last_login_at timestamp if column exists
-    let now_iso = chrono::Utc::now().to_rfc3339();
-    let update_login_sql = format!(
-        "UPDATE `{}` SET `last_login_at` = ? WHERE `id` = ?;",
-        col.name
-    );
-    let _ = state
-        .db
-        .execute(&update_login_sql, &[Val::from(&now_iso), Val::from(&id)])
-        .await;
-
     let mut token_key = json_get_str(row, "tokenKey");
-    if token_key.is_empty() {
-        if let Ok(meta) = get_table_metadata(&state.db, &col.name).await {
-            if meta.has_column("tokenKey") {
-                let generated = generate_token_key();
-                let tk_sql = format!(
-                    "UPDATE `{}` SET `tokenKey` = ? WHERE `{}` = ?;",
-                    col.name, meta.pk_column
-                );
-                if state
-                    .db
-                    .execute(&tk_sql, &[Val::from(&generated), Val::from(&id)])
-                    .await
-                    .is_ok()
-                {
-                    token_key = generated;
-                }
-            }
+    if let Some(ref m) = meta {
+        let mut set_clauses: Vec<&'static str> = Vec::new();
+        let mut params: Vec<Val> = Vec::new();
+
+        if let Some(col_meta) = m.columns.iter().find(|c| c.name.eq_ignore_ascii_case("last_login_at")) {
+            let dt = col_meta.data_type.to_lowercase();
+            let val = if dt.contains("int") {
+                Val::Int(chrono::Utc::now().timestamp())
+            } else if dt.contains("date") || dt.contains("time") {
+                Val::from(chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string())
+            } else {
+                Val::from(chrono::Utc::now().to_rfc3339())
+            };
+            set_clauses.push("`last_login_at` = ?");
+            params.push(val);
+        }
+
+        if token_key.is_empty() && m.has_column("tokenKey") {
+            let generated = generate_token_key();
+            set_clauses.push("`tokenKey` = ?");
+            params.push(Val::from(generated.clone()));
+            token_key = generated;
+        }
+
+        if !set_clauses.is_empty() {
+            params.push(pk_val);
+            let update_sql = format!(
+                "UPDATE `{}` SET {} WHERE `{}` = ?;",
+                col.name,
+                set_clauses.join(", "),
+                m.pk_column
+            );
+            let _ = state.db.execute(&update_sql, &params).await;
         }
     }
 
@@ -246,6 +266,11 @@ async fn issue_auth_session(
             Json(json!({ "code": 500, "message": e.to_string() })),
         )
     })?;
+    crate::core::auth::prime_session_cache(
+        Some(&col.id),
+        &id,
+        if token_key.is_empty() { None } else { Some(token_key) },
+    );
 
     let record = get_record(&state.db, col, &id)
         .await
@@ -279,6 +304,9 @@ fn is_record_verified(row: &Value) -> bool {
         _ => false,
     }
 }
+
+static LAST_MFA_CLEANUP_TS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static LAST_OTP_CLEANUP_TS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 async fn finalize_auth_or_mfa(
     state: &AppState,
@@ -334,10 +362,13 @@ async fn finalize_auth_or_mfa(
 
     if provided_mfa_id.is_empty() {
         // Factor 1 succeeded: create a short-lived MFA session and require a second distinct method.
-        let _ = state
-            .db
-            .execute("DELETE FROM `_mfas` WHERE `expires_at` < ?;", &[Val::Int(now_ts)])
-            .await;
+        if now_ts.saturating_sub(LAST_MFA_CLEANUP_TS.load(std::sync::atomic::Ordering::Relaxed)) >= 60 {
+            LAST_MFA_CLEANUP_TS.store(now_ts, std::sync::atomic::Ordering::Relaxed);
+            let _ = state
+                .db
+                .execute("DELETE FROM `_mfas` WHERE `expires_at` < ?;", &[Val::Int(now_ts)])
+                .await;
+        }
 
         let new_mfa_id = crate::core::schema::generate_id();
         let expires_at = now_ts + duration as i64;
@@ -1384,6 +1415,11 @@ async fn handle_change_password(
         )
     })?;
     crate::core::auth::invalidate_session_cache(&claims.sub);
+    crate::core::auth::prime_session_cache(
+        Some(&col.id),
+        &claims.sub,
+        Some(rotated_token_key.clone()),
+    );
 
     let new_token = create_jwt_with_key(
         &claims.sub,
@@ -1477,21 +1513,22 @@ async fn handle_auth_refresh(
             )
         })?;
 
-    let status = record
-        .data
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("active");
-    if !status.trim().is_empty()
-        && !status.eq_ignore_ascii_case("active")
-        && !status.eq_ignore_ascii_case("1")
-        && !status.eq_ignore_ascii_case("true")
+    let status_str = match record.data.get("status") {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => if *b { "true".to_string() } else { "false".to_string() },
+        _ => "active".to_string(),
+    };
+    if !status_str.is_empty()
+        && !status_str.eq_ignore_ascii_case("active")
+        && status_str != "1"
+        && !status_str.eq_ignore_ascii_case("true")
     {
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({
                 "code": 403,
-                "message": format!("Account is currently '{}'.", status.trim())
+                "message": format!("Account is currently '{}'.", status_str)
             })),
         ));
     }
@@ -2248,7 +2285,16 @@ pub(crate) fn strip_privileged_fields_ci(
             && (k.eq_ignore_ascii_case("role")
                 || k.eq_ignore_ascii_case("status")
                 || k.eq_ignore_ascii_case("verified")
-                || k.eq_ignore_ascii_case("email_verified_at"))
+                || k.eq_ignore_ascii_case("email_verified_at")
+                || k.eq_ignore_ascii_case("password_hash")
+                || k.eq_ignore_ascii_case("passwordHash")
+                || k.eq_ignore_ascii_case("token_key")
+                || k.eq_ignore_ascii_case("tokenKey")
+                || k.eq_ignore_ascii_case("reset_token")
+                || k.eq_ignore_ascii_case("remember_token")
+                || k.eq_ignore_ascii_case("last_login_at")
+                || k.eq_ignore_ascii_case("created_by")
+                || k.eq_ignore_ascii_case("updated_by"))
         {
             return false;
         }
@@ -2554,11 +2600,14 @@ async fn handle_request_otp(
     let expires_at = now_ts + duration as i64;
     let now_iso = chrono::Utc::now().to_rfc3339();
 
-    // Opportunistically clean up expired OTP rows
-    let _ = state
-        .db
-        .execute("DELETE FROM `_otps` WHERE `expires_at` < ?;", &[Val::Int(now_ts)])
-        .await;
+    // Opportunistically clean up expired OTP rows (throttled to at most once per 60s)
+    if now_ts.saturating_sub(LAST_OTP_CLEANUP_TS.load(std::sync::atomic::Ordering::Relaxed)) >= 60 {
+        LAST_OTP_CLEANUP_TS.store(now_ts, std::sync::atomic::Ordering::Relaxed);
+        let _ = state
+            .db
+            .execute("DELETE FROM `_otps` WHERE `expires_at` < ?;", &[Val::Int(now_ts)])
+            .await;
+    }
 
     state
         .db

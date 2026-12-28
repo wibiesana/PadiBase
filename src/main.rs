@@ -1,8 +1,8 @@
-use anyhow::Result;
+use std::io::{IsTerminal, Write};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -29,5 +29,50 @@ async fn main() -> Result<()> {
         default_hook(panic_info);
     }));
 
-    PadiBase::run_cli().await
+    if let Err(err) = PadiBase::run_cli().await {
+        tracing::error!("Fatal error: {:#}", err);
+
+        PadiBase::core::env::Env::ensure_loaded();
+        if PadiBase::core::env::Env::is_development() {
+            let db_driver = PadiBase::core::env::Env::get_or("DB_DRIVER", "sqlite");
+            let db_host = PadiBase::core::env::Env::get_or("DB_HOST", "-");
+            let db_port = PadiBase::core::env::Env::get_or("DB_PORT", "-");
+            let db_database = PadiBase::core::env::Env::get_or("DB_DATABASE", "-");
+
+            eprintln!("\n==================================================");
+            eprintln!(" PadiBase Startup Error (APP_ENV=development)");
+            eprintln!("==================================================");
+            eprintln!("Error      : {:#}", err);
+            eprintln!("DB_DRIVER  : {}", db_driver);
+            eprintln!("DB_HOST    : {}", db_host);
+            eprintln!("DB_PORT    : {}", db_port);
+            eprintln!("DB_DATABASE: {}", db_database);
+            eprintln!("==================================================\n");
+
+            // Best-effort dev log file next to the app so the error is preserved even if the window closes
+            let log_path = std::path::Path::new("dev_error.log");
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_path)
+            {
+                let ts = chrono::Utc::now().to_rfc3339();
+                let _ = writeln!(
+                    file,
+                    "[{}] ERROR: {:#} | DB_DRIVER={} DB_HOST={} DB_PORT={} DB_DATABASE={}",
+                    ts, err, db_driver, db_host, db_port, db_database
+                );
+                eprintln!("Saved error log to {}", log_path.display());
+            }
+
+            if std::io::stdin().is_terminal() {
+                eprint!("Press Enter to exit...");
+                let _ = std::io::stderr().flush();
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+            }
+        }
+
+        std::process::exit(1);
+    }
 }

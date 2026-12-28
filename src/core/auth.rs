@@ -324,9 +324,27 @@ pub fn extract_token_from_headers(headers: &HeaderMap) -> Option<&str> {
         })
 }
 
+#[derive(Clone, Debug)]
+pub enum RequestAuthState {
+    NoToken,
+    InvalidToken,
+    Verified(Claims),
+}
+
+tokio::task_local! {
+    pub static REQUEST_AUTH_STATE: RequestAuthState;
+}
+
 pub fn authenticate_headers(
     headers: &HeaderMap,
 ) -> Result<Option<Claims>, (StatusCode, Json<Value>)> {
+    if let Ok(st) = REQUEST_AUTH_STATE.try_with(|s| s.clone()) {
+        return match st {
+            RequestAuthState::NoToken => Ok(None),
+            RequestAuthState::InvalidToken => Err(unauthorized("Invalid or expired authentication token.")),
+            RequestAuthState::Verified(c) => Ok(Some(c)),
+        };
+    }
     if let Some(token) = extract_token_from_headers(headers) {
         if token.is_empty() {
             return Ok(None);
@@ -346,6 +364,29 @@ pub fn authenticate_headers(
     }
 }
 
+/// Resolve and verify auth state once per request (called from middleware).
+/// Valid tokens are checked against `SESSION_CACHE` / DB unless `skip_revocation` is true.
+pub async fn resolve_request_auth_state(
+    state: &AppState,
+    headers: &HeaderMap,
+    skip_revocation: bool,
+) -> Result<RequestAuthState, (StatusCode, Json<Value>)> {
+    let Some(token) = extract_token_from_headers(headers) else {
+        return Ok(RequestAuthState::NoToken);
+    };
+    if token.is_empty() {
+        return Ok(RequestAuthState::NoToken);
+    }
+    let claims = match verify_jwt(token) {
+        Ok(c) if is_session_role(&c) => c,
+        _ => return Ok(RequestAuthState::InvalidToken),
+    };
+    if !skip_revocation {
+        check_claims_session(state, &claims).await?;
+    }
+    Ok(RequestAuthState::Verified(claims))
+}
+
 fn unauthorized(msg: &str) -> (StatusCode, Json<Value>) {
     (
         StatusCode::UNAUTHORIZED,
@@ -359,23 +400,54 @@ static SESSION_CACHE: LazyLock<Mutex<HashMap<String, (Option<String>, Instant)>>
 const SESSION_CACHE_TTL: StdDuration = StdDuration::from_secs(15);
 const SESSION_CACHE_MAX: usize = 10_000;
 
+pub fn prime_session_cache(collection_id: Option<&str>, sub: &str, token_key: Option<String>) {
+    let cache_key = format!("{}:{}", collection_id.unwrap_or("_admins"), sub);
+    if let Ok(mut map) = SESSION_CACHE.lock() {
+        if map.len() >= SESSION_CACHE_MAX {
+            map.retain(|_, (_, at)| at.elapsed() < SESSION_CACHE_TTL);
+            if map.len() >= SESSION_CACHE_MAX {
+                map.clear();
+            }
+        }
+        map.insert(cache_key, (token_key, Instant::now()));
+    }
+}
+
 async fn fetch_token_key(state: &AppState, claims: &Claims) -> Result<Option<String>> {
-    let sql = if let Some(cid) = &claims.collection_id {
+    let (sql, pk_param) = if let Some(cid) = &claims.collection_id {
         let Some(col) = get_collection_by_name_or_id(&state.db, cid).await? else {
             return Ok(None);
         };
         if !is_safe_identifier(&col.name) {
             return Ok(None);
         }
-        format!("SELECT `tokenKey` FROM `{}` WHERE `id` = ? LIMIT 1;", col.name)
+        let meta = super::db::get_table_metadata(&state.db, &col.name).await?;
+        if !meta.has_column("tokenKey") {
+            return Ok(None);
+        }
+        let pk_val = if meta.pk_is_int {
+            claims
+                .sub
+                .parse::<i64>()
+                .map(Val::Int)
+                .unwrap_or_else(|_| Val::from(&claims.sub))
+        } else {
+            Val::from(&claims.sub)
+        };
+        (
+            format!(
+                "SELECT `tokenKey` FROM `{}` WHERE `{}` = ? LIMIT 1;",
+                col.name, meta.pk_column
+            ),
+            pk_val,
+        )
     } else {
-        "SELECT `tokenKey` FROM `_admins` WHERE `id` = ? LIMIT 1;".to_string()
+        (
+            "SELECT `tokenKey` FROM `_admins` WHERE `id` = ? LIMIT 1;".to_string(),
+            Val::from(&claims.sub),
+        )
     };
-    let Some(row) = state
-        .db
-        .fetch_optional(&sql, &[Val::from(&claims.sub)])
-        .await?
-    else {
+    let Some(row) = state.db.fetch_optional(&sql, &[pk_param]).await? else {
         return Ok(None);
     };
     let key = json_get_str(&row, "tokenKey");
@@ -392,6 +464,9 @@ pub async fn check_session(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, Json<Value>)> {
+    if REQUEST_AUTH_STATE.try_with(|_| ()).is_ok() {
+        return Ok(());
+    }
     let Some(token) = extract_token_from_headers(headers) else {
         return Ok(());
     };
@@ -434,8 +509,25 @@ pub async fn check_claims_session(
     state: &AppState,
     claims: &Claims,
 ) -> Result<(), (StatusCode, Json<Value>)> {
+    if REQUEST_AUTH_STATE
+        .try_with(|s| matches!(s, RequestAuthState::Verified(c) if c.sub == claims.sub && c.tk == claims.tk))
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+
     let Some(tk) = claims.tk.clone() else {
         if is_session_role(claims) {
+            // Allow legacy auth tables that do not have a `tokenKey` column.
+            if let Some(ref cid) = claims.collection_id {
+                if let Ok(Some(col)) = get_collection_by_name_or_id(&state.db, cid).await {
+                    if let Ok(meta) = super::db::get_table_metadata(&state.db, &col.name).await {
+                        if !meta.has_column("tokenKey") {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
             return Err(unauthorized("Session expired or revoked. Please sign in again."));
         }
         return Ok(());
@@ -842,21 +934,22 @@ fn evaluate_atomic_condition(
         }
     }
 
-    // 5. Generic record field check: e.g. status = "active", is_published = 1
+    // 5. Generic record field check: e.g. status = "active", is_published = 1, 0 = 1
     if lower.contains('=') && !lower.contains("@request.auth") {
-        if let Some(rec) = existing_record {
-            let parts: Vec<&str> = if lower.contains("!=") {
-                clean.split("!=").collect()
-            } else if lower.contains("==") {
-                clean.split("==").collect()
-            } else {
-                clean.split('=').collect()
-            };
-            if parts.len() == 2 {
-                let col = parts[0]
-                    .trim()
-                    .trim_matches(|c| c == '`' || c == '\'' || c == '"');
-                let target = parts[1].trim().trim_matches(|c| c == '\'' || c == '"');
+        let is_neq = lower.contains("!=");
+        let parts: Vec<&str> = if is_neq {
+            clean.split("!=").collect()
+        } else if lower.contains("==") {
+            clean.split("==").collect()
+        } else {
+            clean.split('=').collect()
+        };
+        if parts.len() == 2 {
+            let lhs = parts[0].trim();
+            let rhs = parts[1].trim();
+            if let Some(rec) = existing_record {
+                let col = lhs.trim_matches(|c| c == '`' || c == '\'' || c == '"');
+                let target = rhs.trim_matches(|c| c == '\'' || c == '"');
                 if let Some(v) = rec.get(col) {
                     let actual_str = match v {
                         Value::String(s) => s.clone(),
@@ -864,16 +957,29 @@ fn evaluate_atomic_condition(
                         Value::Bool(b) => b.to_string(),
                         _ => String::new(),
                     };
-                    if lower.contains("!=") {
-                        return !actual_str.eq_ignore_ascii_case(target);
+                    return if is_neq {
+                        !actual_str.eq_ignore_ascii_case(target)
                     } else {
-                        return actual_str.eq_ignore_ascii_case(target);
-                    }
+                        actual_str.eq_ignore_ascii_case(target)
+                    };
                 }
                 return false;
             }
+            let is_literal = |s: &str| -> bool {
+                s.parse::<f64>().is_ok()
+                    || (s.len() >= 2 && s.starts_with('\'') && s.ends_with('\''))
+                    || (s.len() >= 2 && s.starts_with('"') && s.ends_with('"'))
+            };
+            if is_literal(lhs) && is_literal(rhs) {
+                let l_val = lhs.trim_matches(|c| c == '\'' || c == '"');
+                let r_val = rhs.trim_matches(|c| c == '\'' || c == '"');
+                let eq = l_val.eq_ignore_ascii_case(r_val);
+                return if is_neq { !eq } else { eq };
+            }
+            // Column comparison with no existing record requires an authenticated caller.
+            return auth.is_some();
         }
-        return true;
+        return auth.is_some();
     }
 
     // 6. Fallback role check (e.g. bare "admin, editor")

@@ -308,26 +308,34 @@ pub fn next_cron_run(schedule: &str, from: DateTime<Utc>) -> Option<DateTime<Utc
 
 // ================= STORAGE & MANAGEMENT (IN _params) =================
 
-/// Fetch all cron jobs from database settings.
+/// Fetch all cron jobs from in-memory cache, falling back to database `_params` once.
 pub async fn get_cron_jobs(pool: &DbPool) -> Result<Vec<CronJob>> {
+    if let Some(cached) = pool.get_cached_cron_jobs() {
+        return Ok(cached);
+    }
+
     let row = pool
         .fetch_optional("SELECT `value` FROM `_params` WHERE `key` = 'cron_jobs'", &[])
         .await?;
 
-    if let Some(r) = row {
+    let jobs = if let Some(r) = row {
         let val_str = json_get_str(&r, "value");
         if val_str.trim().is_empty() {
-            return Ok(vec![]);
+            vec![]
+        } else {
+            // Never treat corrupt JSON as "no jobs": the next save would silently wipe every job.
+            serde_json::from_str::<Vec<CronJob>>(&val_str)
+                .map_err(|e| anyhow!("Stored cron_jobs setting is corrupt: {}", e))?
         }
-        // Never treat corrupt JSON as "no jobs": the next save would silently wipe every job.
-        return serde_json::from_str::<Vec<CronJob>>(&val_str)
-            .map_err(|e| anyhow!("Stored cron_jobs setting is corrupt: {}", e));
-    }
+    } else {
+        vec![]
+    };
 
-    Ok(vec![])
+    pool.set_cached_cron_jobs(jobs.clone());
+    Ok(jobs)
 }
 
-/// Save all cron jobs into database settings.
+/// Save all cron jobs into database settings and update the in-memory cache.
 pub async fn save_cron_jobs(pool: &DbPool, jobs: &[CronJob]) -> Result<()> {
     let json_str = serde_json::to_string(jobs)?;
     let sql = if pool.is_mysql() {
@@ -337,6 +345,7 @@ pub async fn save_cron_jobs(pool: &DbPool, jobs: &[CronJob]) -> Result<()> {
     };
 
     pool.execute(sql, &[Val::from(&json_str)]).await?;
+    pool.set_cached_cron_jobs(jobs.to_vec());
     Ok(())
 }
 

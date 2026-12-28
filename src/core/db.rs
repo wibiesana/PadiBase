@@ -40,6 +40,7 @@ pub struct SchemaCache {
     pub last_health_ok_ms: AtomicU64,
     pub last_cleared_ms: AtomicU64,
     pub settings: RwLock<Option<serde_json::Value>>,
+    pub cron_jobs: RwLock<Option<Vec<crate::core::cron::CronJob>>>,
 }
 
 /// Validate that a SQL identifier (table or column name) only contains safe alphanumeric/underscore characters.
@@ -423,6 +424,9 @@ impl DbPool {
         if let Ok(mut cache) = self.cache.settings.write() {
             *cache = None;
         }
+        if let Ok(mut cache) = self.cache.cron_jobs.write() {
+            *cache = None;
+        }
     }
 
     #[inline]
@@ -486,6 +490,20 @@ impl DbPool {
     pub fn set_cached_settings(&self, settings: serde_json::Value) {
         if let Ok(mut cache) = self.cache.settings.write() {
             *cache = Some(settings);
+        }
+    }
+
+    #[inline]
+    pub fn get_cached_cron_jobs(&self) -> Option<Vec<crate::core::cron::CronJob>> {
+        self.maybe_expire_cache();
+        let cache = self.cache.cron_jobs.read().ok()?;
+        cache.clone()
+    }
+
+    #[inline]
+    pub fn set_cached_cron_jobs(&self, jobs: Vec<crate::core::cron::CronJob>) {
+        if let Ok(mut cache) = self.cache.cron_jobs.write() {
+            *cache = Some(jobs);
         }
     }
 

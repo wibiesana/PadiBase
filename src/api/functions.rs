@@ -443,26 +443,8 @@ pub async fn invoke_function(
         Value::String(String::from_utf8_lossy(&raw_body).into_owned())
     };
 
-    let r_trimmed = cfg.rule.trim();
-    let needs_rule_ctx = !r_trimmed.is_empty()
-        && !r_trimmed.eq_ignore_ascii_case("public")
-        && r_trimmed != "*"
-        && !r_trimmed.eq_ignore_ascii_case("anyone")
-        && !r_trimmed.eq_ignore_ascii_case("allow_all")
-        && !r_trimmed.eq_ignore_ascii_case("admin")
-        && !r_trimmed.eq_ignore_ascii_case("locked");
-
-    if needs_rule_ctx {
-        let mut rule_ctx = q_obj.clone();
-        if let Value::Object(ref map) = body_val {
-            for (k, v) in map {
-                rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
-            }
-        }
-        check_function_permission(&cfg.rule, claims.as_ref(), &rule_ctx)?;
-    } else {
-        check_function_permission(&cfg.rule, claims.as_ref(), &Map::new())?;
-    }
+    // Never populate rule_ctx from untrusted query/body parameters.
+    check_function_permission(&cfg.rule, claims.as_ref(), &Map::new())?;
 
     let fn_auth = claims.map(|c| FunctionAuth {
         id: c.sub.clone(),
@@ -609,29 +591,8 @@ pub async fn run_override_function_request(
         Value::String(String::from_utf8_lossy(&raw_bytes).into_owned())
     };
 
-    let r_trimmed = cfg.rule.trim();
-    let needs_rule_ctx = !r_trimmed.is_empty()
-        && !r_trimmed.eq_ignore_ascii_case("public")
-        && r_trimmed != "*"
-        && !r_trimmed.eq_ignore_ascii_case("anyone")
-        && !r_trimmed.eq_ignore_ascii_case("allow_all")
-        && !r_trimmed.eq_ignore_ascii_case("admin")
-        && !r_trimmed.eq_ignore_ascii_case("locked");
-
-    if needs_rule_ctx {
-        let mut rule_ctx = p_obj.clone();
-        for (k, v) in &q_obj {
-            rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-        if let Value::Object(ref map) = body_val {
-            for (k, v) in map {
-                rule_ctx.entry(k.clone()).or_insert_with(|| v.clone());
-            }
-        }
-        if let Err(err) = check_function_permission(&cfg.rule, claims.as_ref(), &rule_ctx) {
-            return err.into_response();
-        }
-    } else if let Err(err) = check_function_permission(&cfg.rule, claims.as_ref(), &Map::new()) {
+    // Only matched route path parameters are passed to rule evaluation (never untrusted query/body).
+    if let Err(err) = check_function_permission(&cfg.rule, claims.as_ref(), &p_obj) {
         return err.into_response();
     }
 

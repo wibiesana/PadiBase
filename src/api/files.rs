@@ -173,6 +173,7 @@ async fn stream_field_to_file(
         return Err(internal("Failed to save file", e));
     }
 
+    record_uploaded_bytes(total as u64);
     Ok(total)
 }
 
@@ -180,8 +181,25 @@ fn invalid_path() -> ApiError {
     err(StatusCode::BAD_REQUEST, "Invalid file path.")
 }
 
+static STORAGE_QUOTA_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<Option<(std::path::PathBuf, u64, std::time::Instant)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+const STORAGE_QUOTA_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(crate) fn record_uploaded_bytes(bytes: u64) {
+    if bytes == 0 {
+        return;
+    }
+    if let Ok(mut guard) = STORAGE_QUOTA_CACHE.lock() {
+        if let Some((_, ref mut used, _)) = *guard {
+            *used = used.saturating_add(bytes);
+        }
+    }
+}
+
 /// Optional total-storage quota for the local driver (`STORAGE_MAX_TOTAL_MB`, 0 = unlimited).
 /// Protects the disk from being filled by (self-registered) authenticated users.
+/// Cached briefly in RAM (10s TTL) to avoid recursively walking `storage/` on every upload.
 pub(crate) async fn enforce_storage_quota(state: &AppState) -> Result<(), ApiError> {
     let limit_mb = Env::get_int("STORAGE_MAX_TOTAL_MB", 0);
     if limit_mb <= 0 {
@@ -189,26 +207,52 @@ pub(crate) async fn enforce_storage_quota(state: &AppState) -> Result<(), ApiErr
     }
     let limit = limit_mb as u64 * 1024 * 1024;
     let root = state.storage_dir.clone();
-    let used = tokio::task::spawn_blocking(move || {
-        fn walk(dir: &std::path::Path, acc: &mut u64) {
-            if let Ok(rd) = std::fs::read_dir(dir) {
-                for e in rd.flatten() {
-                    if let Ok(ft) = e.file_type() {
-                        if ft.is_dir() {
-                            walk(&e.path(), acc);
-                        } else if ft.is_file() {
-                            *acc += e.metadata().map(|m| m.len()).unwrap_or(0);
+
+    let cached_used = STORAGE_QUOTA_CACHE
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            guard.as_ref().and_then(|(cached_root, used, at)| {
+                if cached_root == &root && at.elapsed() < STORAGE_QUOTA_CACHE_TTL {
+                    Some(*used)
+                } else {
+                    None
+                }
+            })
+        });
+
+    let used = match cached_used {
+        Some(u) => u,
+        None => {
+            let walk_root = root.clone();
+            let computed = tokio::task::spawn_blocking(move || {
+                fn walk(dir: &std::path::Path, acc: &mut u64) {
+                    if let Ok(rd) = std::fs::read_dir(dir) {
+                        for e in rd.flatten() {
+                            if let Ok(ft) = e.file_type() {
+                                if ft.is_dir() {
+                                    walk(&e.path(), acc);
+                                } else if ft.is_file() {
+                                    *acc += e.metadata().map(|m| m.len()).unwrap_or(0);
+                                }
+                            }
                         }
                     }
                 }
+                let mut total = 0u64;
+                walk(&walk_root, &mut total);
+                total
+            })
+            .await
+            .unwrap_or(0);
+
+            if let Ok(mut guard) = STORAGE_QUOTA_CACHE.lock() {
+                *guard = Some((root, computed, std::time::Instant::now()));
             }
+            computed
         }
-        let mut total = 0u64;
-        walk(&root, &mut total);
-        total
-    })
-    .await
-    .unwrap_or(0);
+    };
+
     if used >= limit {
         return Err(err(
             StatusCode::INSUFFICIENT_STORAGE,
