@@ -8,7 +8,8 @@ use tracing::info;
 
 use crate::api::router::create_router;
 use crate::core::api_collection::{
-    build_all_collections_with_options, build_single_collection_json,
+    build_all_collections_with_options, build_insomnia_v4_with_options,
+    build_postman_environment_json, build_single_collection_json,
 };
 use crate::core::app::AppState;
 use crate::core::db::{
@@ -567,6 +568,24 @@ async fn export_api_collection_cli(
                 "\x1b[33mℹ Full API Collection already exists at {:?}. Skipping (use --force to overwrite).\x1b[0m",
                 full_path
             );
+        }
+
+        // 1b. Export Postman Environment JSON
+        let env_path = output_dir.join("padi_base_environment.json");
+        if !env_path.exists() || force {
+            let env_json = build_postman_environment_json(&cols, &js_functions, base_url, include_admin);
+            let formatted = serde_json::to_string_pretty(&env_json)?;
+            fs::write(&env_path, formatted)?;
+            println!("\x1b[32m✓ Postman Environment saved:\x1b[0m {:?}", env_path);
+        }
+
+        // 1c. Export Insomnia v4 Workspace (includes Base Environment & Development sub-environment)
+        let insomnia_path = output_dir.join("padi_base_api_collection_insomnia.json");
+        if !insomnia_path.exists() || force {
+            let insomnia_json = build_insomnia_v4_with_options(&cols, &js_functions, base_url, include_admin);
+            let formatted = serde_json::to_string_pretty(&insomnia_json)?;
+            fs::write(&insomnia_path, formatted)?;
+            println!("\x1b[32m✓ Insomnia v4 Workspace saved:\x1b[0m {:?}", insomnia_path);
         }
 
         // 2. Export individual collection files (just like Padi Rust)

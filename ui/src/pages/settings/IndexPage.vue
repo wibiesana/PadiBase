@@ -79,7 +79,7 @@
         </span>
       </div>
       <div ref="contentScrollRef" class="is-flex-grow-1 overflow-auto p-5 settings-scroll-area">
-      <div class="settings-container is-flex is-flex-direction-column" :class="{ 'settings-container-wide': activeTab === 'cron' }">
+      <div class="settings-container is-flex is-flex-direction-column">
         <!-- Active Section Hero Header -->
         <header v-if="currentTabMeta" class="settings-section-hero">
           <div class="is-flex is-align-items-center is-gap-3 min-width-0">
@@ -1545,13 +1545,9 @@ function exportSchemaJson() {
 
 .settings-container {
   width: 100%;
-  max-width: 980px;
+  max-width: 100%;
   margin: 0 auto;
   gap: 18px;
-}
-
-.settings-container-wide {
-  max-width: 100%;
 }
 
 .settings-section-hero {

@@ -1276,7 +1276,7 @@ description: >-
   - `padibase seed [table] --count 10 [--fresh]` (alias: `mock`) — Generate context-aware mock data (product names for product/item/menu tables, categories, group names for chat/room tables, person names for user/customer columns; development mode only)
   - `padibase migrate make <name>` — Generate a numbered schema migration in `./migrations/`
   - `padibase migrate` — Apply pending schema migrations (development mode only)
-  - `padibase api-collection [--include-admin]` — Export Postman v2.1.0 API collection JSON (excludes Admin/Schema endpoints by default)
+  - `padibase api-collection [--include-admin]` — Export Postman v2.1.0 collection, Postman Environment (`padi_base_environment.json`), and Insomnia v4 Workspace with Environment (`padi_base_api_collection_insomnia.json`) (excludes Admin/Schema endpoints by default)
 
 ## Environment Safety Matrix (Development vs Production)
 

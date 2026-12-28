@@ -118,10 +118,58 @@
               Copy JSON
             </b-button>
             <b-button
+              type="is-info"
+              outlined
+              size="is-small"
+              :disabled="loading || canonicalSpec.totalEndpoints === 0"
+              @click="handleDownload('postman_env')"
+            >
+              <i class="fa-solid fa-sliders mr-1"></i>
+              Download Env
+            </b-button>
+            <b-button
               type="is-primary"
               size="is-small"
               :disabled="loading || canonicalSpec.totalEndpoints === 0"
               @click="handleDownload('postman')"
+            >
+              <i class="fa-solid fa-download mr-1"></i>
+              Download .json
+            </b-button>
+          </div>
+        </div>
+
+        <!-- Insomnia v4 Workspace Card -->
+        <div class="format-action-card is-flex is-flex-wrap-wrap is-align-items-center is-justify-content-space-between p-4 padi-bg-card padi-border rounded-borders">
+          <div class="is-flex-grow-1">
+            <div class="is-flex is-flex-wrap-wrap is-align-items-center is-gap-1 mb-1">
+              <i class="fa-solid fa-moon has-text-link"></i>
+              <span class="is-size-7 has-text-weight-bold">
+                Insomnia v4 Workspace
+              </span>
+              <b-tag type="is-link" size="is-small">Includes Environment</b-tag>
+            </div>
+            <div class="is-size-7 has-text-grey-light text-caption-11">
+              Native Insomnia export with Base Environment &amp; Development sub-environment (<code>base_url</code> &amp; <code>auth_token</code> pre-wired to all auth endpoints)
+            </div>
+          </div>
+
+          <div class="is-flex is-align-items-center is-flex-wrap-nowrap is-gap-1 is-flex-shrink-0">
+            <b-button
+              type="is-dark"
+              outlined
+              size="is-small"
+              :disabled="loading || canonicalSpec.totalEndpoints === 0"
+              @click="handleCopy('insomnia')"
+            >
+              <i class="fa-regular fa-copy mr-1"></i>
+              Copy JSON
+            </b-button>
+            <b-button
+              type="is-link"
+              size="is-small"
+              :disabled="loading || canonicalSpec.totalEndpoints === 0"
+              @click="handleDownload('insomnia')"
             >
               <i class="fa-solid fa-download mr-1"></i>
               Download .json
@@ -211,7 +259,10 @@ function handleDownload(format) {
   const res = exportApiCollection({ ...exportOptions.value, format })
   ui.notify({
     type: 'positive',
-    message: `Downloaded ${res.filename} (${res.stats.endpointsCount} endpoints)`,
+    message:
+      format === 'postman_env'
+        ? `Downloaded ${res.filename} (${res.stats.variablesCount} environment variables)`
+        : `Downloaded ${res.filename} (${res.stats.endpointsCount} endpoints)`,
   })
 }
 

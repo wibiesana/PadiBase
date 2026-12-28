@@ -510,7 +510,7 @@ const pagination = ref({
   sortBy: store.sortField || '',
   descending: store.sortOrder === 'desc',
   page: store.page || 1,
-  rowsPerPage: store.perPage || 25,
+  rowsPerPage: store.perPage || 10,
   rowsNumber: store.totalRecords || 0,
 })
 
@@ -544,7 +544,7 @@ const perPageOptions = [10, 25, 50, 100, 250]
 
 const totalPages = computed(() => {
   const total = store.totalRecords || 0
-  const perPage = pagination.value.rowsPerPage || store.perPage || 25
+  const perPage = pagination.value.rowsPerPage || store.perPage || 10
   return Math.max(1, Math.ceil(total / perPage))
 })
 
@@ -560,7 +560,7 @@ async function goToPage(page) {
 }
 
 async function onPerPageChange(newPerPage) {
-  const rowsPerPage = Number(newPerPage) || 25
+  const rowsPerPage = Number(newPerPage) || 10
   await onTableRequest({
     pagination: {
       ...pagination.value,

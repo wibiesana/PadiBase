@@ -1734,8 +1734,10 @@ fn canonical_to_insomnia(spec: &CanonicalSpec) -> Value {
     let env_id = "env_padibase_base";
 
     let mut env_data = Map::new();
+    let mut var_keys = Vec::new();
     for (k, v) in &spec.variables {
         env_data.insert(k.clone(), Value::String(v.clone()));
+        var_keys.push(k.clone());
     }
 
     let mut resources = vec![
@@ -1756,6 +1758,26 @@ fn canonical_to_insomnia(spec: &CanonicalSpec) -> Value {
             "created": now_ms,
             "name": "Base Environment",
             "data": Value::Object(env_data),
+            "dataPropertyOrder": {
+                "&": var_keys
+            },
+            "isPrivate": false,
+            "_type": "environment"
+        }),
+        json!({
+            "_id": "env_padibase_dev",
+            "parentId": env_id,
+            "modified": now_ms,
+            "created": now_ms,
+            "name": "Development",
+            "color": "#10b981",
+            "data": {
+                "base_url": spec.base_url,
+                "auth_token": ""
+            },
+            "dataPropertyOrder": {
+                "&": ["base_url", "auth_token"]
+            },
             "isPrivate": false,
             "_type": "environment"
         }),
@@ -2131,4 +2153,54 @@ pub fn build_openapi_v3_json(
 pub fn build_single_openapi_v3_json(col: &Collection, base_url: &str) -> Value {
     let spec = build_single_canonical_spec(col, base_url);
     canonical_to_openapi(&spec)
+}
+
+fn canonical_to_postman_environment(spec: &CanonicalSpec) -> Value {
+    let values: Vec<Value> = spec
+        .variables
+        .iter()
+        .map(|(k, v)| {
+            let var_type = if k.contains("token") || k.contains("password") {
+                "secret"
+            } else {
+                "default"
+            };
+            json!({
+                "key": k,
+                "value": v,
+                "type": var_type,
+                "enabled": true
+            })
+        })
+        .collect();
+
+    json!({
+        "id": format!(
+            "padibase-env-{}",
+            if spec.is_single {
+                spec.folders
+                    .first()
+                    .map(|f| f.id.as_str())
+                    .unwrap_or("single")
+            } else {
+                "all"
+            }
+        ),
+        "name": format!("{} — Environment", spec.title),
+        "values": values,
+        "_postman_variable_scope": "environment",
+        "_postman_exported_at": chrono::Utc::now().to_rfc3339(),
+        "_postman_exported_using": "PadiBase Studio"
+    })
+}
+
+/// Build Postman Environment JSON for all collections, JS functions, and base auth variables.
+pub fn build_postman_environment_json(
+    cols: &[Collection],
+    functions: &[FunctionMeta],
+    base_url: &str,
+    include_admin: bool,
+) -> Value {
+    let spec = build_all_canonical_spec(cols, functions, base_url, include_admin);
+    canonical_to_postman_environment(&spec)
 }

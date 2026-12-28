@@ -73,7 +73,7 @@ export const useTablesStore = defineStore('tables', {
     records: [],
     totalRecords: 0,
     page: 1,
-    perPage: 25,
+    perPage: 10,
     filterQuery: '',
     sortField: '',
     sortOrder: 'asc',

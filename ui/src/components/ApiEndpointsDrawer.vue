@@ -1356,29 +1356,92 @@
                   </div>
                 </div>
 
-                <!-- Session Policy -->
-                <div class="mt-3 pt-3 padi-border-t">
-                  <b-field label="Session Policy">
-                    <b-select
-                      v-model="settingsForm.authOptions.sessionMode"
-                      expanded
-                      size="is-small"
+              </div>
+            </div>
+
+            <!-- Session Policy (separate from Auth Methods) -->
+            <div v-if="isAuthTable" class="is-flex is-flex-direction-column is-gap-2 pt-2">
+              <div>
+                <div class="is-size-7 has-text-weight-bold is-flex is-align-items-center is-gap-1">
+                  <i class="fa-solid fa-display has-text-primary"></i>
+                  <span>Session Policy</span>
+                </div>
+                <div class="has-text-grey-light text-caption-11">
+                  Control concurrent logins across devices for table
+                  <span class="is-family-monospace has-text-weight-bold has-text-primary">{{ collection.name }}</span>.
+                </div>
+              </div>
+
+              <div class="p-3 padi-bg-card padi-border rounded-borders is-flex is-flex-direction-column is-gap-2">
+                <div class="padi-rel-mode-grid">
+                  <div class="min-width-0">
+                    <div
+                      class="padi-relation-mode-card padi-relation-mode-card--disabled h-100"
+                      :class="{ 'padi-relation-mode-card--active': settingsForm.authOptions.sessionMode === 'multi' }"
+                      @click="settingsForm.authOptions.sessionMode = 'multi'"
                     >
-                      <option value="multi">Multi-session (Allow multiple devices simultaneously)</option>
-                      <option value="single">Single session (One active device total)</option>
-                      <option value="single_per_device">Single session per device type (e.g. 1 web + 1 mobile)</option>
-                    </b-select>
-                  </b-field>
-                  <div class="has-text-grey-light text-caption-11 lh-15">
-                    In <strong>Single session per device type</strong> mode, clients can pass
-                    <code class="is-family-monospace">deviceType</code> (or header
-                    <code class="is-family-monospace">X-Device-Type</code>), e.g.
-                    <code class="is-family-monospace">web</code>,
-                    <code class="is-family-monospace">android</code>,
-                    <code class="is-family-monospace">ios</code>, or
-                    <code class="is-family-monospace">desktop</code>
-                    (defaults to <code class="is-family-monospace">web</code>). Signing in on a second device of the same type revokes the previous session for that type while keeping other device types active.
+                      <div class="padi-relation-mode-card__title">1. Multi-session</div>
+                      <div class="padi-relation-mode-card__desc">
+                        Allow unlimited concurrent logins across multiple devices and browsers.
+                      </div>
+                    </div>
                   </div>
+
+                  <div class="min-width-0">
+                    <div
+                      class="padi-relation-mode-card padi-relation-mode-card--all h-100"
+                      :class="{ 'padi-relation-mode-card--active': settingsForm.authOptions.sessionMode === 'single' }"
+                      @click="settingsForm.authOptions.sessionMode = 'single'"
+                    >
+                      <div class="padi-relation-mode-card__title has-text-primary">
+                        2. Single Session
+                      </div>
+                      <div class="padi-relation-mode-card__desc">
+                        Only 1 active device total. Signing in elsewhere revokes previous sessions.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="min-width-0">
+                    <div
+                      class="padi-relation-mode-card padi-relation-mode-card--custom h-100"
+                      :class="{ 'padi-relation-mode-card--active': settingsForm.authOptions.sessionMode === 'single_per_device' }"
+                      @click="settingsForm.authOptions.sessionMode = 'single_per_device'"
+                    >
+                      <div class="padi-relation-mode-card__title has-text-link">
+                        3. Single Per Device
+                      </div>
+                      <div class="padi-relation-mode-card__desc">
+                        1 active session per device type (e.g. 1 web + 1 mobile simultaneously).
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  v-if="settingsForm.authOptions.sessionMode === 'single'"
+                  class="p-2 padi-bg-sub padi-border rounded-borders has-text-grey-light text-caption-11 lh-15"
+                >
+                  In <strong>Single Session</strong> mode, only <strong>1 active session</strong> is allowed per user across all devices. Signing in from another browser or device automatically revokes the previous token (<code class="is-family-monospace">401 Unauthorized</code>). Calling <code class="is-family-monospace">logout</code> or changing/resetting a password also revokes the active session.
+                </div>
+                <div
+                  v-else-if="settingsForm.authOptions.sessionMode === 'single_per_device'"
+                  class="p-2 padi-bg-sub padi-border rounded-borders has-text-grey-light text-caption-11 lh-15"
+                >
+                  In <strong>Single Per Device</strong> mode, clients can pass
+                  <code class="is-family-monospace">deviceType</code> (or header
+                  <code class="is-family-monospace">X-Device-Type</code>), e.g.
+                  <code class="is-family-monospace">web</code>,
+                  <code class="is-family-monospace">android</code>,
+                  <code class="is-family-monospace">ios</code>, or
+                  <code class="is-family-monospace">desktop</code>
+                  (defaults to <code class="is-family-monospace">web</code>). Signing in on a second device of the same type revokes the previous session for that type while keeping other device types active. Changing or resetting a password revokes all active channels.
+                </div>
+                <div
+                  v-else
+                  class="p-2 padi-bg-sub padi-border rounded-borders has-text-grey-light text-caption-11 lh-15"
+                >
+                  In <strong>Multi-session</strong> mode <em>(default)</em>, users can remain signed in across unlimited browsers and devices simultaneously without kicking out earlier sessions. Changing or resetting a password still revokes all active tokens.
                 </div>
               </div>
             </div>

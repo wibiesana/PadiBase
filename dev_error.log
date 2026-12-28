@@ -1,0 +1,1 @@
+[2026-12-28T12:05:10.679154200+00:00] ERROR: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048) | DB_DRIVER=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_DATABASE=db_itms

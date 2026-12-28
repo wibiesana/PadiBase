@@ -1069,12 +1069,14 @@ export function buildCanonicalSpec(options = {}) {
   const varMap = new Map([
     ['base_url', cleanBaseUrl],
     ['auth_token', ''],
-    ['admin_token', ''],
-    ['admin_email', 'admin@example.com'],
-    ['admin_password', 'password_rahasia_123'],
     ['record_id', '1'],
     ['filename', 'sample.png'],
   ])
+  if (includeSystem) {
+    varMap.set('admin_token', '')
+    varMap.set('admin_email', 'admin@example.com')
+    varMap.set('admin_password', 'password_rahasia_123')
+  }
 
   for (const col of targetCollections) {
     if (!col?.name) continue
@@ -1274,6 +1276,29 @@ export function generatePostmanCollection(spec) {
 }
 
 /**
+ * Generate a Postman Environment JSON object so users can configure
+ * `base_url` and `auth_token` once and have all authenticated requests inherit them.
+ */
+export function generatePostmanEnvironment(spec) {
+  return {
+    id: `padibase-env-${spec.isSingle ? spec.singleCollectionName : 'all'}`,
+    name: `${spec.title} — Environment`,
+    values: spec.variables.map((v) => ({
+      key: v.key,
+      value: String(v.value),
+      type:
+        v.key.includes('token') || v.key.includes('password')
+          ? 'secret'
+          : 'default',
+      enabled: true,
+    })),
+    _postman_variable_scope: 'environment',
+    _postman_exported_at: new Date().toISOString(),
+    _postman_exported_using: 'PadiBase Studio',
+  }
+}
+
+/**
  * Generate a native Insomnia v4 export JSON object with workspace,
  * environment variables, folders, and typed requests.
  */
@@ -1305,6 +1330,26 @@ export function generateInsomniaExport(spec) {
       created: now,
       name: 'Base Environment',
       data: envData,
+      dataPropertyOrder: {
+        '&': spec.variables.map((v) => v.key),
+      },
+      isPrivate: false,
+      _type: 'environment',
+    },
+    {
+      _id: 'env_padibase_dev',
+      parentId: envId,
+      modified: now,
+      created: now,
+      name: 'Development',
+      color: '#10b981',
+      data: {
+        base_url: spec.baseUrl,
+        auth_token: '',
+      },
+      dataPropertyOrder: {
+        '&': ['base_url', 'auth_token'],
+      },
       isPrivate: false,
       _type: 'environment',
     },
@@ -1603,6 +1648,9 @@ export function exportApiCollection(options = {}) {
   } else if (fmt === 'openapi' || fmt === 'swagger') {
     content = generateOpenApiSpec(spec)
     extSuffix = 'openapi'
+  } else if (fmt === 'postman_env') {
+    content = generatePostmanEnvironment(spec)
+    extSuffix = 'environment'
   } else {
     content = generatePostmanCollection(spec)
     extSuffix = 'postman'
@@ -1628,6 +1676,7 @@ export function exportApiCollection(options = {}) {
     stats: {
       foldersCount: spec.folders.length,
       endpointsCount: spec.totalEndpoints,
+      variablesCount: spec.variables.length,
     },
   }
 }
