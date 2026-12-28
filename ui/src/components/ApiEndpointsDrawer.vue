@@ -1355,6 +1355,31 @@
                     </div>
                   </div>
                 </div>
+
+                <!-- Session Policy -->
+                <div class="mt-3 pt-3 padi-border-t">
+                  <b-field label="Session Policy">
+                    <b-select
+                      v-model="settingsForm.authOptions.sessionMode"
+                      expanded
+                      size="is-small"
+                    >
+                      <option value="multi">Multi-session (Allow multiple devices simultaneously)</option>
+                      <option value="single">Single session (One active device total)</option>
+                      <option value="single_per_device">Single session per device type (e.g. 1 web + 1 mobile)</option>
+                    </b-select>
+                  </b-field>
+                  <div class="has-text-grey-light text-caption-11 lh-15">
+                    In <strong>Single session per device type</strong> mode, clients can pass
+                    <code class="is-family-monospace">deviceType</code> (or header
+                    <code class="is-family-monospace">X-Device-Type</code>), e.g.
+                    <code class="is-family-monospace">web</code>,
+                    <code class="is-family-monospace">android</code>,
+                    <code class="is-family-monospace">ios</code>, or
+                    <code class="is-family-monospace">desktop</code>
+                    (defaults to <code class="is-family-monospace">web</code>). Signing in on a second device of the same type revokes the previous session for that type while keeping other device types active.
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -2003,6 +2028,7 @@ function defaultAuthOptions() {
     allowRegister: true,
     requireEmailVerification: false,
     sendWelcomeEmail: false,
+    sessionMode: 'multi',
     password: {
       enabled: true,
       identityFields: ['email', 'username'],
@@ -2114,6 +2140,9 @@ function normalizeAuthOptions(raw) {
     allowRegister: raw.allowRegister !== false && raw.allow_register !== false,
     requireEmailVerification: Boolean(raw.requireEmailVerification ?? raw.require_email_verification),
     sendWelcomeEmail: Boolean(raw.sendWelcomeEmail ?? raw.send_welcome_email),
+    sessionMode: ['single', 'single_per_device'].includes(String(raw.sessionMode ?? raw.session_mode ?? '').toLowerCase())
+      ? String(raw.sessionMode ?? raw.session_mode).toLowerCase()
+      : 'multi',
     password: {
       enabled: pwd.enabled !== false,
       identityFields: idFields.length > 0 ? Array.from(new Set(idFields)) : ['email'],

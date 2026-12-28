@@ -1425,6 +1425,22 @@ async fn bootstrap_system_tables(pool: &DbPool) -> Result<()> {
     )
     .await?;
 
+    // 3f. _auth_sessions table (per-device/channel session keys for `single_per_device` session mode)
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS `_auth_sessions` (
+            `collection_id` VARCHAR(255) NOT NULL,
+            `record_id` VARCHAR(255) NOT NULL,
+            `channel` VARCHAR(64) NOT NULL,
+            `token_key` VARCHAR(255) NOT NULL,
+            `updated_at` VARCHAR(64) NOT NULL,
+            PRIMARY KEY (`collection_id`, `record_id`, `channel`)
+        );
+        "#,
+        &[],
+    )
+    .await?;
+
     // Preload system settings into RAM cache once at startup
     let _ = get_system_settings(pool).await;
 

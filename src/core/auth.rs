@@ -160,6 +160,9 @@ pub struct Claims {
     /// Session key (matches `tokenKey` in DB). Rotating it revokes every issued token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tk: Option<String>,
+    /// Optional device/channel identifier for `single_per_device` sessions (e.g. "web", "android", "ios", "desktop").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ch: Option<String>,
 }
 
 impl Claims {
@@ -264,6 +267,18 @@ pub fn create_jwt_with_key(
     duration_days: i64,
     token_key: Option<&str>,
 ) -> Result<String> {
+    create_jwt_with_session(id, email, role, collection_id, duration_days, token_key, None)
+}
+
+pub fn create_jwt_with_session(
+    id: &str,
+    email: &str,
+    role: &str,
+    collection_id: Option<String>,
+    duration_days: i64,
+    token_key: Option<&str>,
+    channel: Option<&str>,
+) -> Result<String> {
     let now = Utc::now();
     let expires = now + Duration::days(duration_days);
 
@@ -275,6 +290,7 @@ pub fn create_jwt_with_key(
         iat: now.timestamp(),
         exp: expires.timestamp(),
         tk: token_key.filter(|k| !k.is_empty()).map(String::from),
+        ch: channel.filter(|c| !c.is_empty()).map(String::from),
     };
 
     let (ref enc_key, _, _) = *JWT_KEYS;
@@ -400,8 +416,24 @@ static SESSION_CACHE: LazyLock<Mutex<HashMap<String, (Option<String>, Instant)>>
 const SESSION_CACHE_TTL: StdDuration = StdDuration::from_secs(15);
 const SESSION_CACHE_MAX: usize = 10_000;
 
+fn session_cache_key(collection_id: Option<&str>, sub: &str, channel: Option<&str>) -> String {
+    match channel.filter(|c| !c.is_empty()) {
+        Some(ch) => format!("{}:{}:{}", collection_id.unwrap_or("_admins"), sub, ch),
+        None => format!("{}:{}", collection_id.unwrap_or("_admins"), sub),
+    }
+}
+
 pub fn prime_session_cache(collection_id: Option<&str>, sub: &str, token_key: Option<String>) {
-    let cache_key = format!("{}:{}", collection_id.unwrap_or("_admins"), sub);
+    prime_session_cache_channel(collection_id, sub, None, token_key);
+}
+
+pub fn prime_session_cache_channel(
+    collection_id: Option<&str>,
+    sub: &str,
+    channel: Option<&str>,
+    token_key: Option<String>,
+) {
+    let cache_key = session_cache_key(collection_id, sub, channel);
     if let Ok(mut map) = SESSION_CACHE.lock() {
         if map.len() >= SESSION_CACHE_MAX {
             map.retain(|_, (_, at)| at.elapsed() < SESSION_CACHE_TTL);
@@ -413,7 +445,31 @@ pub fn prime_session_cache(collection_id: Option<&str>, sub: &str, token_key: Op
     }
 }
 
+pub fn invalidate_session_cache_channel(collection_id: Option<&str>, sub: &str, channel: &str) {
+    let cache_key = session_cache_key(collection_id, sub, Some(channel));
+    if let Ok(mut map) = SESSION_CACHE.lock() {
+        map.remove(&cache_key);
+    }
+}
+
 async fn fetch_token_key(state: &AppState, claims: &Claims) -> Result<Option<String>> {
+    if let (Some(cid), Some(ch)) = (&claims.collection_id, &claims.ch) {
+        if !ch.trim().is_empty() {
+            let Some(row) = state
+                .db
+                .fetch_optional(
+                    "SELECT `token_key` FROM `_auth_sessions` WHERE `collection_id` = ? AND `record_id` = ? AND `channel` = ? LIMIT 1;",
+                    &[Val::from(cid), Val::from(&claims.sub), Val::from(ch)],
+                )
+                .await?
+            else {
+                return Ok(None);
+            };
+            let key = json_get_str(&row, "token_key");
+            return Ok(if key.is_empty() { None } else { Some(key) });
+        }
+    }
+
     let (sql, pk_param) = if let Some(cid) = &claims.collection_id {
         let Some(col) = get_collection_by_name_or_id(&state.db, cid).await? else {
             return Ok(None);
@@ -501,7 +557,8 @@ pub async fn authenticate_with_query_token(
 pub fn invalidate_session_cache(sub: &str) {
     if let Ok(mut map) = SESSION_CACHE.lock() {
         let suffix = format!(":{}", sub);
-        map.retain(|k, _| !k.ends_with(&suffix));
+        let mid = format!(":{}:", sub);
+        map.retain(|k, _| !k.ends_with(&suffix) && !k.contains(&mid));
     }
 }
 
@@ -533,10 +590,10 @@ pub async fn check_claims_session(
         return Ok(());
     };
 
-    let cache_key = format!(
-        "{}:{}",
-        claims.collection_id.as_deref().unwrap_or("_admins"),
-        claims.sub
+    let cache_key = session_cache_key(
+        claims.collection_id.as_deref(),
+        &claims.sub,
+        claims.ch.as_deref(),
     );
     let cached = {
         let map = SESSION_CACHE.lock().unwrap_or_else(|p| p.into_inner());
@@ -1306,6 +1363,7 @@ mod tests {
             exp: 9999999999,
             iat: 0,
             tk: None,
+            ch: None,
         }
     }
 

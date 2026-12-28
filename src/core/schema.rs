@@ -187,6 +187,18 @@ impl Default for TotpAuthOptions {
     }
 }
 
+fn default_session_mode() -> String {
+    "multi".to_string()
+}
+
+pub fn normalize_session_mode(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "single" => "single",
+        "single_per_device" | "per_device" | "single-per-device" => "single_per_device",
+        _ => "multi",
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthOptions {
     #[serde(rename = "allowRegister", alias = "allow_register", default = "default_true")]
@@ -195,6 +207,8 @@ pub struct AuthOptions {
     pub require_email_verification: bool,
     #[serde(rename = "sendWelcomeEmail", alias = "send_welcome_email", default)]
     pub send_welcome_email: bool,
+    #[serde(rename = "sessionMode", alias = "session_mode", default = "default_session_mode")]
+    pub session_mode: String,
     #[serde(default)]
     pub password: PasswordAuthOptions,
     #[serde(default)]
@@ -213,6 +227,7 @@ impl Default for AuthOptions {
             allow_register: true,
             require_email_verification: false,
             send_welcome_email: false,
+            session_mode: default_session_mode(),
             password: PasswordAuthOptions::default(),
             otp: OtpAuthOptions::default(),
             totp: TotpAuthOptions::default(),

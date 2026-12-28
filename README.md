@@ -28,6 +28,7 @@
    - [Core Auth Endpoints](#41-core-auth-endpoints)
    - [Multi-Method Auth (Password, Email OTP, OAuth2, TOTP)](#42-multi-method-auth)
    - [Two-Step MFA & `skipForOAuth2`](#43-two-step-mfa--skipforoauth2)
+   - [Session Policy (`multi`, `single`, `single_per_device`)](#44-session-policy-multi-single-single_per_device)
 5. [Email & SMTP Templates](#-5-email--smtp-templates)
 6. [Tables, Records, Relations & Eager Loading](#-6-tables-records-relations--eager-loading)
 7. [Security, RBAC & Field Projections](#-7-security-rbac--field-projections)
@@ -44,9 +45,9 @@
 ## ⚡ 1. Key Features
 
 - **Multi-Database Engine**: Embedded **SQLite** (WAL mode, zero setup) plus **MySQL**, **MariaDB**, and **PostgreSQL** via `DATABASE_URL`, `.env`, or `--db-url`.
-- **Multi-Method Authentication & MFA**: Identity/Password, Public Register toggle (`allowRegister`), **Email OTP**, **OAuth2** (15 built-in presets + custom OIDC with PKCE), **Google Authenticator / TOTP (RFC 6238)**, and **2-step MFA** with optional **`skipForOAuth2`**.
+- **Multi-Method Authentication & MFA**: Identity/Password, Public Register toggle (`allowRegister`), **Email OTP**, **OAuth2** (15 built-in presets + custom OIDC with PKCE), **Google Authenticator / TOTP (RFC 6238)**, **2-step MFA** with optional **`skipForOAuth2`**, and configurable **Session Policy** (`multi`, `single`, `single_per_device`).
 - **Live Email Templates Editor**: Customize **Welcome**, **Verification**, **OTP Code**, **Forgot Password**, **Password Changed**, and **Admin Created** email subject & HTML body from **Studio UI** or **`padibase email` CLI** with no restart required.
-- **Dynamic Tables, Relations & Eager Loading**: Create Base & Auth tables at runtime, automatic physical `FOREIGN KEY` detection, batch eager loading (no N+1), and field-level Resource Projections.
+- **Dynamic Tables, Relations & Eager Loading**: Create Base & Auth tables at runtime, automatic physical `FOREIGN KEY` detection, batch eager loading (no N+1), field-level Resource Projections, and optional raw foreign-key hiding (`hideForeignKeys` / `--hide-fk`).
 - **Granular RBAC & Security**: **Argon2id** hashing, **JWT** auth, independent `list` vs `all` access rules, and auth rate limiting.
 - **Realtime SSE**: Broadcasts `create`, `update`, and `delete` events to subscribed clients via `/api/realtime`.
 - **Bucket File Storage**: Isolated storage explorer (local or S3) with drag-and-drop upload, image preview, and XSS-safe download headers.
@@ -217,6 +218,7 @@ padibase role remove manager
 # Table resource projection & relation mode
 padibase resource get posts
 padibase resource set posts --mode custom
+padibase resource set posts --mode custom --fields "id,title" --hide-fk true
 ```
 
 ### 3.3 Auth Methods & MFA (`padibase auth`)
@@ -256,6 +258,11 @@ padibase auth mfa --table users --enable --duration 1800 --skip-for-oauth2 true
 
 # Disable OAuth2 bypass (require 2 factors for ALL methods again)
 padibase auth mfa --table users --skip-for-oauth2 false
+
+# Session policy (concurrent login control: multi | single | single_per_device)
+padibase auth session --table users --mode single_per_device
+padibase auth session --table users --mode single
+padibase auth session --table users --mode multi
 ```
 
 ### 3.4 Email Templates (`padibase email`)
@@ -314,9 +321,10 @@ padibase seed users --count 5 --fresh
 ### 3.6 API Collection Export & Self-Update
 
 ```bash
-# Export Postman v2.1.0 API collection (development only)
+# Export Postman v2.1.0 API collection (development only; Admin & Schema folders excluded by default)
 padibase api-collection --force
 padibase api-collection --collection users --force
+padibase api-collection --include-admin --force
 padibase api-collection --output ./my_collections --base-url "http://127.0.0.1:8085"
 
 # Check / install latest GitHub release
@@ -418,6 +426,15 @@ if (loginRes.status === 401 && loginData.mfaId) {
   const session = await verifyRes.json(); // { token, record }
 }
 ```
+
+### 4.4 Session Policy (`multi`, `single`, `single_per_device`)
+
+Control concurrent logins per auth table via **Studio → Tables → API & Rules → Settings → Session Policy** or the CLI (`padibase auth session --table users --mode <mode>`):
+
+- **`multi`** *(default)*: Unlimited concurrent active sessions across browsers and devices.
+- **`single`**: Only **1 active session** allowed globally across all devices. Logging in on a new device automatically revokes all previous sessions.
+- **`single_per_device`**: Only **1 active session per device channel** (e.g. `web`, `mobile`, `desktop`, `tablet`, or any custom channel sent via the `deviceType` field in the login JSON body or the `X-Device-Type` HTTP header). Logging in on a second browser revokes only the previous `web` session while keeping `mobile` logged in.
+- **Logout & Password Changes**: `POST /api/auth/logout` revokes only the current channel when using `single_per_device`, while `change-password` and `reset-password` always revoke **all** active channels.
 
 ---
 
@@ -941,6 +958,7 @@ server {
   - Only expose ports `80`/`443` through your firewall — keep port `8085` bound to `127.0.0.1`.
   - Keep `CORS_ALLOWED_ORIGINS` locked to your real frontend domains.
   - Enable **MFA** and/or **TOTP** for auth tables requiring extra protection; use `mfa.skipForOAuth2: true` if you want Google/GitHub logins to bypass OTP while password logins still require MFA.
+  - Configure **Session Policy** (`single` or `single_per_device`) for auth tables that require strict concurrent-login control.
 - **Files & Folders:**
   - Only deploy runtime folders alongside the binary: `padi_data/`, `padi_functions/`, and (if used) `padi_public/`. Omit dev-only folders (`.agents/`, `migrations/`, `api_collection/`).
   - Never lose `padi_data/` — it contains SQLite DB (`data.db`) and local uploaded files (`storage/`).

@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::core::app::AppState;
 use crate::core::auth::{
     authenticate_headers, burn_dummy_verify, check_session, create_jwt_with_key,
-    generate_token_key, hash_password, require_admin, verify_jwt, verify_password,
+    create_jwt_with_session, generate_token_key, hash_password, require_admin, verify_jwt,
+    verify_password,
 };
 use crate::core::db::{get_collection_by_name_or_id, get_table_metadata, json_get_str, Val};
 use crate::core::env::Env;
@@ -35,6 +36,9 @@ pub struct AuthRecordPasswordRequest {
     pub remember: Option<bool>,
     #[serde(rename = "mfaId", alias = "mfa_id", default)]
     pub mfa_id: Option<String>,
+    /// Optional device/channel identifier for `single_per_device` session mode (e.g. "web", "android", "ios").
+    #[serde(rename = "deviceType", alias = "device_type", default)]
+    pub device_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -148,18 +152,100 @@ async fn resolve_auth_collection(
     Ok(col)
 }
 
+fn normalize_device_channel(body_val: Option<&str>, headers: &HeaderMap) -> String {
+    let raw = body_val
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-device-type")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("web");
+    let clean: String = raw
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(32)
+        .collect();
+    if clean.is_empty() {
+        "web".to_string()
+    } else {
+        clean
+    }
+}
+
+async fn upsert_auth_session_channel(
+    pool: &crate::core::db::DbPool,
+    collection_id: &str,
+    record_id: &str,
+    channel: &str,
+    token_key: &str,
+) -> anyhow::Result<()> {
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let sql = if pool.is_mysql() {
+        "INSERT INTO `_auth_sessions` (`collection_id`, `record_id`, `channel`, `token_key`, `updated_at`) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE `token_key` = VALUES(`token_key`), `updated_at` = VALUES(`updated_at`);"
+    } else {
+        "INSERT INTO `_auth_sessions` (`collection_id`, `record_id`, `channel`, `token_key`, `updated_at`) VALUES (?, ?, ?, ?, ?) ON CONFLICT(`collection_id`, `record_id`, `channel`) DO UPDATE SET `token_key` = excluded.`token_key`, `updated_at` = excluded.`updated_at`;"
+    };
+    pool.execute(
+        sql,
+        &[
+            Val::from(collection_id),
+            Val::from(record_id),
+            Val::from(channel),
+            Val::from(token_key),
+            Val::from(now_iso),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn delete_auth_session_channel(
+    pool: &crate::core::db::DbPool,
+    collection_id: &str,
+    record_id: &str,
+    channel: &str,
+) {
+    let _ = pool
+        .execute(
+            "DELETE FROM `_auth_sessions` WHERE `collection_id` = ? AND `record_id` = ? AND `channel` = ?;",
+            &[Val::from(collection_id), Val::from(record_id), Val::from(channel)],
+        )
+        .await;
+}
+
+async fn delete_all_auth_sessions(
+    pool: &crate::core::db::DbPool,
+    collection_id: &str,
+    record_id: &str,
+) {
+    let _ = pool
+        .execute(
+            "DELETE FROM `_auth_sessions` WHERE `collection_id` = ? AND `record_id` = ?;",
+            &[Val::from(collection_id), Val::from(record_id)],
+        )
+        .await;
+}
+
 /// Login endpoint: `POST /api/collections/{collection}/auth-with-password`
 pub async fn auth_with_password(
     State(state): State<AppState>,
     Path(collection_name): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<AuthRecordPasswordRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    handle_auth_with_password(state, &collection_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_password(state, &collection_name, payload, channel).await
 }
 
 /// Shortcut login endpoint: `POST /api/auth/login` (defaults to `users` collection)
 pub async fn auth_with_password_default(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<AuthRecordPasswordRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let col_name = payload
@@ -167,7 +253,8 @@ pub async fn auth_with_password_default(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "users".to_string());
-    handle_auth_with_password(state, &col_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_password(state, &col_name, payload, channel).await
 }
 
 async fn issue_auth_session(
@@ -175,6 +262,7 @@ async fn issue_auth_session(
     col: &Collection,
     row: &Value,
     remember: Option<bool>,
+    device_channel: &str,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let meta = get_table_metadata(&state.db, &col.name).await.ok();
     let pk_col = meta
@@ -215,8 +303,41 @@ async fn issue_auth_session(
         ));
     }
 
+    let session_mode =
+        crate::core::schema::normalize_session_mode(&col.effective_auth_options().session_mode);
+
     let mut token_key = json_get_str(row, "tokenKey");
-    if let Some(ref m) = meta {
+    let mut jwt_channel: Option<&str> = None;
+
+    if session_mode == "single_per_device" {
+        let channel_tk = generate_token_key();
+        if let Err(e) = upsert_auth_session_channel(&state.db, &col.id, &id, device_channel, &channel_tk).await {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": format!("Failed to store device session: {}", e) })),
+            ));
+        }
+        // Still update last_login_at if present on the auth table
+        if let Some(ref m) = meta {
+            if let Some(col_meta) = m.columns.iter().find(|c| c.name.eq_ignore_ascii_case("last_login_at")) {
+                let dt = col_meta.data_type.to_lowercase();
+                let val = if dt.contains("int") {
+                    Val::Int(chrono::Utc::now().timestamp())
+                } else if dt.contains("date") || dt.contains("time") {
+                    Val::from(chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string())
+                } else {
+                    Val::from(chrono::Utc::now().to_rfc3339())
+                };
+                let update_sql = format!(
+                    "UPDATE `{}` SET `last_login_at` = ? WHERE `{}` = ?;",
+                    col.name, m.pk_column
+                );
+                let _ = state.db.execute(&update_sql, &[val, pk_val]).await;
+            }
+        }
+        token_key = channel_tk;
+        jwt_channel = Some(device_channel);
+    } else if let Some(ref m) = meta {
         let mut set_clauses: Vec<&'static str> = Vec::new();
         let mut params: Vec<Val> = Vec::new();
 
@@ -233,7 +354,8 @@ async fn issue_auth_session(
             params.push(val);
         }
 
-        if token_key.is_empty() && m.has_column("tokenKey") {
+        let must_rotate = session_mode == "single" || token_key.is_empty();
+        if must_rotate && m.has_column("tokenKey") {
             let generated = generate_token_key();
             set_clauses.push("`tokenKey` = ?");
             params.push(Val::from(generated.clone()));
@@ -252,13 +374,14 @@ async fn issue_auth_session(
         }
     }
 
-    let token = create_jwt_with_key(
+    let token = create_jwt_with_session(
         &id,
         &email,
         &role,
         Some(col.id.clone()),
         crate::core::auth::user_token_days(remember),
         Some(&token_key),
+        jwt_channel,
     )
     .map_err(|e| {
         (
@@ -266,9 +389,14 @@ async fn issue_auth_session(
             Json(json!({ "code": 500, "message": e.to_string() })),
         )
     })?;
-    crate::core::auth::prime_session_cache(
+
+    if session_mode == "single" {
+        crate::core::auth::invalidate_session_cache(&id);
+    }
+    crate::core::auth::prime_session_cache_channel(
         Some(&col.id),
         &id,
+        jwt_channel,
         if token_key.is_empty() { None } else { Some(token_key) },
     );
 
@@ -315,6 +443,7 @@ async fn finalize_auth_or_mfa(
     method: &str,
     mfa_id: Option<&str>,
     remember: Option<bool>,
+    device_channel: &str,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let opts = col.effective_auth_options();
     if opts.require_email_verification
@@ -337,7 +466,7 @@ async fn finalize_auth_or_mfa(
             && method.eq_ignore_ascii_case("oauth2")
             && provided_mfa_id.is_empty())
     {
-        return issue_auth_session(state, col, row, remember).await;
+        return issue_auth_session(state, col, row, remember, device_channel).await;
     }
 
     // Validate account status before issuing an MFA challenge or completing sign-in.
@@ -465,7 +594,7 @@ async fn finalize_auth_or_mfa(
         .execute("DELETE FROM `_mfas` WHERE `id` = ?;", &[Val::from(provided_mfa_id)])
         .await;
 
-    issue_auth_session(state, col, row, remember).await
+    issue_auth_session(state, col, row, remember, device_channel).await
 }
 
 fn is_sensitive_identity_col(name: &str) -> bool {
@@ -529,6 +658,7 @@ async fn handle_auth_with_password(
     state: AppState,
     collection_name: &str,
     payload: AuthRecordPasswordRequest,
+    device_channel: String,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let col = resolve_auth_collection(&state, collection_name).await?;
     let auth_opts = col.effective_auth_options();
@@ -656,7 +786,7 @@ async fn handle_auth_with_password(
         ));
     }
 
-    finalize_auth_or_mfa(&state, &col, &row, "password", payload.mfa_id.as_deref(), payload.remember).await
+    finalize_auth_or_mfa(&state, &col, &row, "password", payload.mfa_id.as_deref(), payload.remember, &device_channel).await
 }
 
 /// Register endpoint: `POST /api/collections/{collection}/register`
@@ -1245,6 +1375,7 @@ async fn handle_reset_password(
             Json(json!({ "code": 500, "message": e.to_string() })),
         )
     })?;
+    delete_all_auth_sessions(&state.db, &col.id, &user_id).await;
     crate::core::auth::invalidate_session_cache(&user_id);
 
     // Asynchronously send notification that password was successfully reset if enabled in settings
@@ -1414,6 +1545,7 @@ async fn handle_change_password(
             Json(json!({ "code": 500, "message": e.to_string() })),
         )
     })?;
+    delete_all_auth_sessions(&state.db, &col.id, &claims.sub).await;
     crate::core::auth::invalidate_session_cache(&claims.sub);
     crate::core::auth::prime_session_cache(
         Some(&col.id),
@@ -1547,13 +1679,14 @@ async fn handle_auth_refresh(
         .unwrap_or(&claims.role)
         .to_string();
 
-    let token = create_jwt_with_key(
+    let token = create_jwt_with_session(
         &record.id,
         &email,
         &role,
         Some(col.id.clone()),
         crate::core::auth::refreshed_token_days(&claims),
         claims.tk.as_deref(),
+        claims.ch.as_deref(),
     )
     .map_err(|e| {
         (
@@ -1591,6 +1724,21 @@ async fn handle_logout(
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if let Some(claims) = authenticate_headers(&headers)? {
+        if let Some(ref ch) = claims.ch {
+            crate::core::auth::invalidate_session_cache_channel(
+                claims.collection_id.as_deref(),
+                &claims.sub,
+                ch,
+            );
+            if let Some(ref cid) = claims.collection_id {
+                delete_auth_session_channel(&state.db, cid, &claims.sub, ch).await;
+            }
+            return Ok(Json(json!({
+                "success": true,
+                "message": "Logged out successfully."
+            })));
+        }
+
         crate::core::auth::invalidate_session_cache(&claims.sub);
         let col_lookup = collection_override
             .or_else(|| claims.collection_id.clone())
@@ -2443,6 +2591,8 @@ pub struct AuthWithOtpRequest {
     pub remember: Option<bool>,
     #[serde(default)]
     pub collection: Option<String>,
+    #[serde(rename = "deviceType", alias = "device_type", default)]
+    pub device_type: Option<String>,
 }
 
 /// Auth methods discovery: `GET /api/collections/{collection}/auth-methods`
@@ -2478,6 +2628,7 @@ async fn handle_auth_methods(
     Ok(Json(json!({
         "allowRegister": opts.allow_register,
         "requireEmailVerification": opts.require_email_verification,
+        "sessionMode": crate::core::schema::normalize_session_mode(&opts.session_mode),
         "password": {
             "enabled": opts.password.enabled,
             "identityFields": opts.password.identity_fields,
@@ -2678,14 +2829,17 @@ async fn handle_request_otp(
 pub async fn auth_with_otp(
     State(state): State<AppState>,
     Path(collection_name): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithOtpRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    handle_auth_with_otp(state, &collection_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_otp(state, &collection_name, payload, channel).await
 }
 
 /// Shortcut authenticate with OTP: `POST /api/auth/auth-with-otp` (defaults to `users` collection)
 pub async fn auth_with_otp_default(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithOtpRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let col_name = payload
@@ -2693,13 +2847,15 @@ pub async fn auth_with_otp_default(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "users".to_string());
-    handle_auth_with_otp(state, &col_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_otp(state, &col_name, payload, channel).await
 }
 
 async fn handle_auth_with_otp(
     state: AppState,
     collection_name: &str,
     payload: AuthWithOtpRequest,
+    device_channel: String,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let col = resolve_auth_collection(&state, collection_name).await?;
     let opts = col.effective_auth_options();
@@ -2826,7 +2982,7 @@ async fn handle_auth_with_otp(
             )
         })?;
 
-    finalize_auth_or_mfa(&state, &col, &user_row, "otp", payload.mfaId.as_deref(), payload.remember).await
+    finalize_auth_or_mfa(&state, &col, &user_row, "otp", payload.mfaId.as_deref(), payload.remember, &device_channel).await
 }
 
 #[derive(Deserialize)]
@@ -2851,20 +3007,25 @@ pub struct AuthWithOAuth2Request {
     pub collection: Option<String>,
     #[serde(alias = "create_data", default)]
     pub createData: Option<Map<String, Value>>,
+    #[serde(rename = "deviceType", alias = "device_type", default)]
+    pub device_type: Option<String>,
 }
 
 /// Authenticate with OAuth2 authorization code: `POST /api/collections/{collection}/auth-with-oauth2`
 pub async fn auth_with_oauth2(
     State(state): State<AppState>,
     Path(collection_name): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithOAuth2Request>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    handle_auth_with_oauth2(state, &collection_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_oauth2(state, &collection_name, payload, channel).await
 }
 
 /// Shortcut authenticate with OAuth2: `POST /api/auth/auth-with-oauth2` (defaults to `users` collection)
 pub async fn auth_with_oauth2_default(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithOAuth2Request>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let col_name = payload
@@ -2872,7 +3033,8 @@ pub async fn auth_with_oauth2_default(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "users".to_string());
-    handle_auth_with_oauth2(state, &col_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_oauth2(state, &col_name, payload, channel).await
 }
 
 async fn insert_external_auth_link(
@@ -2910,6 +3072,7 @@ async fn handle_auth_with_oauth2(
     state: AppState,
     collection_name: &str,
     payload: AuthWithOAuth2Request,
+    device_channel: String,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let col = resolve_auth_collection(&state, collection_name).await?;
     let opts = col.effective_auth_options();
@@ -3177,7 +3340,7 @@ async fn handle_auth_with_oauth2(
     };
 
     let Json(mut session_val) =
-        finalize_auth_or_mfa(&state, &col, &user_row, "oauth2", payload.mfaId.as_deref(), payload.remember).await?;
+        finalize_auth_or_mfa(&state, &col, &user_row, "oauth2", payload.mfaId.as_deref(), payload.remember, &device_channel).await?;
     if let Some(obj) = session_val.as_object_mut() {
         obj.insert(
             "meta".to_string(),
@@ -3224,6 +3387,8 @@ pub struct AuthWithTotpRequest {
     pub remember: Option<bool>,
     #[serde(default)]
     pub collection: Option<String>,
+    #[serde(rename = "deviceType", alias = "device_type", default)]
+    pub device_type: Option<String>,
 }
 
 async fn require_authenticated_auth_user(
@@ -3640,13 +3805,16 @@ async fn handle_totp_disable(
 pub async fn auth_with_totp(
     State(state): State<AppState>,
     Path(collection_name): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithTotpRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    handle_auth_with_totp(state, &collection_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_totp(state, &collection_name, payload, channel).await
 }
 
 pub async fn auth_with_totp_default(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithTotpRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let col_name = payload
@@ -3654,13 +3822,15 @@ pub async fn auth_with_totp_default(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "users".to_string());
-    handle_auth_with_totp(state, &col_name, payload).await
+    let channel = normalize_device_channel(payload.device_type.as_deref(), &headers);
+    handle_auth_with_totp(state, &col_name, payload, channel).await
 }
 
 async fn handle_auth_with_totp(
     state: AppState,
     collection_name: &str,
     payload: AuthWithTotpRequest,
+    device_channel: String,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let col = resolve_auth_collection(&state, collection_name).await?;
     let opts = col.effective_auth_options();
@@ -3827,5 +3997,5 @@ async fn handle_auth_with_totp(
             )
         })?;
 
-    finalize_auth_or_mfa(&state, &col, &user_row, "totp", payload.mfaId.as_deref(), payload.remember).await
+    finalize_auth_or_mfa(&state, &col, &user_row, "totp", payload.mfaId.as_deref(), payload.remember, &device_channel).await
 }

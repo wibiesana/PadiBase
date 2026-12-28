@@ -28,6 +28,7 @@
    - [Endpoint Auth Inti](#41-endpoint-auth-inti)
    - [Multi-Method Auth (Password, Email OTP, OAuth2, TOTP)](#42-multi-method-auth)
    - [MFA 2 Langkah & `skipForOAuth2`](#43-mfa-2-langkah--skipforoauth2)
+   - [Kebijakan Sesi (`multi`, `single`, `single_per_device`)](#44-kebijakan-sesi-multi-single-single_per_device)
 5. [Email & Template SMTP](#-5-email--template-smtp)
 6. [Tabel, Record, Relasi & Eager Loading](#-6-tabel-record-relasi--eager-loading)
 7. [Keamanan, RBAC & Field Projections](#-7-keamanan-rbac--field-projections)
@@ -44,9 +45,9 @@
 ## ⚡ 1. Fitur Utama
 
 - **Multi-Database Engine**: Mendukung **SQLite** bawaan (WAL mode, tanpa setup) serta **MySQL**, **MariaDB**, dan **PostgreSQL** melalui `DATABASE_URL`, `.env`, atau `--db-url`.
-- **Autentikasi Multi-Metode & MFA**: Identity/Password, toggle registrasi publik (`allowRegister`), **Email OTP**, **OAuth2** (15 preset bawaan + OIDC kustom dengan PKCE), **Google Authenticator / TOTP (RFC 6238)**, dan **MFA 2 langkah** dengan opsi **`skipForOAuth2`**.
+- **Autentikasi Multi-Metode & MFA**: Identity/Password, toggle registrasi publik (`allowRegister`), **Email OTP**, **OAuth2** (15 preset bawaan + OIDC kustom dengan PKCE), **Google Authenticator / TOTP (RFC 6238)**, **MFA 2 langkah** dengan opsi **`skipForOAuth2`**, dan **Kebijakan Sesi** yang dapat dikonfigurasi (`multi`, `single`, `single_per_device`).
 - **Editor Template Email Live**: Ubah subject & HTML body untuk **Welcome**, **Verification**, **OTP Code**, **Forgot Password**, **Password Changed**, dan **Admin Created** dari **Studio UI** atau CLI **`padibase email`** tanpa restart server.
-- **Tabel Dinamis, Relasi & Eager Loading**: Buat tabel Base & Auth saat runtime, deteksi `FOREIGN KEY` fisik otomatis, batch eager loading (tanpa N+1), dan proyeksi field (Resource Projections).
+- **Tabel Dinamis, Relasi & Eager Loading**: Buat tabel Base & Auth saat runtime, deteksi `FOREIGN KEY` fisik otomatis, batch eager loading (tanpa N+1), proyeksi field (Resource Projections), dan opsi menyembunyikan kolom FK mentah (`hideForeignKeys` / `--hide-fk`).
 - **RBAC & Keamanan Granular**: Hashing **Argon2id**, autentikasi **JWT**, aturan akses terpisah untuk `list` vs `all`, dan rate limiting untuk endpoint auth.
 - **Realtime SSE**: Menyiarkan event `create`, `update`, dan `delete` ke client yang berlangganan melalui `/api/realtime`.
 - **Storage Berbasis Bucket**: Storage explorer (lokal atau S3) dengan upload drag-and-drop, preview gambar, dan header anti-XSS untuk file aktif.
@@ -217,6 +218,7 @@ padibase role remove manager
 # Konfigurasi field resource projection & mode relasi tabel
 padibase resource get posts
 padibase resource set posts --mode custom
+padibase resource set posts --mode custom --fields "id,title" --hide-fk true
 ```
 
 ### 3.3 Metode Auth & MFA (`padibase auth`)
@@ -256,6 +258,11 @@ padibase auth mfa --table users --enable --duration 1800 --skip-for-oauth2 true
 
 # Nonaktifkan bypass OAuth2 (kembali wajib 2 faktor untuk SEMUA metode)
 padibase auth mfa --table users --skip-for-oauth2 false
+
+# Kebijakan sesi (kontrol login bersamaan: multi | single | single_per_device)
+padibase auth session --table users --mode single_per_device
+padibase auth session --table users --mode single
+padibase auth session --table users --mode multi
 ```
 
 ### 3.4 Template Email (`padibase email`)
@@ -314,9 +321,10 @@ padibase seed users --count 5 --fresh
 ### 3.6 Export API Collection & Self-Update
 
 ```bash
-# Ekspor Postman v2.1.0 API collection (khusus development)
+# Ekspor Postman v2.1.0 API collection (khusus development; folder Admin & Schema dikecualikan secara default)
 padibase api-collection --force
 padibase api-collection --collection users --force
+padibase api-collection --include-admin --force
 padibase api-collection --output ./my_collections --base-url "http://127.0.0.1:8085"
 
 # Cek / install rilis GitHub terbaru
@@ -411,6 +419,15 @@ if (loginRes.status === 401 && loginData.mfaId) {
   const session = await verifyRes.json(); // { token, record }
 }
 ```
+
+### 4.4 Kebijakan Sesi (`multi`, `single`, `single_per_device`)
+
+Atur login bersamaan per tabel auth melalui **Studio → Tables → API & Rules → Settings → Session Policy** atau CLI (`padibase auth session --table users --mode <mode>`):
+
+- **`multi`** *(default)*: Sesi aktif bersamaan tanpa batas di berbagai browser dan perangkat.
+- **`single`**: Hanya **1 sesi aktif** yang diizinkan secara global di semua perangkat. Login baru di perangkat lain otomatis mengeluarkan (revoke) sesi sebelumnya.
+- **`single_per_device`**: Hanya **1 sesi aktif per channel perangkat** (mis. `web`, `mobile`, `desktop`, `tablet`, atau channel kustom melalui field `deviceType` pada body login atau header HTTP `X-Device-Type`). Login di browser kedua hanya mengeluarkan sesi `web` sebelumnya tanpa mengganggu sesi `mobile` yang sedang aktif.
+- **Logout & Ganti Password**: `POST /api/auth/logout` hanya mencabut sesi pada channel saat ini untuk mode `single_per_device`, sedangkan `change-password` dan `reset-password` selalu mencabut **seluruh** channel yang aktif.
 
 ---
 
@@ -915,6 +932,7 @@ _(Di Debian/Ubuntu, jalankan `sudo a2enmod proxy proxy_http headers && sudo syst
   - Hanya buka port `80`/`443` di firewall — biarkan port `8085` tetap di `127.0.0.1`.
   - Batasi `CORS_ALLOWED_ORIGINS` ke domain frontend Anda.
   - Aktifkan **MFA** dan/atau **TOTP** untuk tabel auth yang sensitif; gunakan `mfa.skipForOAuth2: true` jika ingin login Google/GitHub langsung masuk sementara login password tetap wajib MFA.
+  - Atur **Kebijakan Sesi** (`single` atau `single_per_device`) untuk tabel auth yang membutuhkan pembatasan login bersamaan.
 - **File & Folder:**
   - Cukup deploy folder runtime di samping binary: `padi_data/`, `padi_functions/`, dan (jika digunakan) `padi_public/`. Jangan ikutkan folder dev-only (`.agents/`, `migrations/`, `api_collection/`).
   - Lindungi `padi_data/` — berisi database SQLite (`data.db`) dan file upload lokal (`storage/`).

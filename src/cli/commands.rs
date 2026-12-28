@@ -294,6 +294,16 @@ pub enum AuthCommands {
         #[arg(long = "skip-for-oauth2")]
         skip_for_oauth2: Option<bool>,
     },
+    /// Configure session policy for an auth table (`multi`, `single`, or `single_per_device`)
+    Session {
+        /// Target auth table name (default: users)
+        #[arg(short, long, default_value = "users")]
+        table: String,
+
+        /// Session mode: multi | single | single_per_device
+        #[arg(long)]
+        mode: String,
+    },
     /// Enable or disable OAuth2 login for an auth table
     Oauth2 {
         /// Target auth table name (default: users)
@@ -2401,6 +2411,21 @@ async fn handle_auth_cli(state: &AppState, action: AuthCommands) -> Result<()> {
             if let Some(skip) = skip_for_oauth2 {
                 opts.mfa.skip_for_oauth2 = skip;
             }
+            save_auth_options_cli(state, col, opts).await?;
+        }
+        AuthCommands::Session { table, mode } => {
+            let clean_mode = match mode.trim().to_ascii_lowercase().as_str() {
+                "multi" => "multi",
+                "single" => "single",
+                "single_per_device" | "per_device" | "single-per-device" => "single_per_device",
+                _ => anyhow::bail!(
+                    "Invalid --mode '{}'. Must be 'multi', 'single', or 'single_per_device'.",
+                    mode
+                ),
+            };
+            let col = load_auth_table_cli(state, &table).await?;
+            let mut opts = col.effective_auth_options();
+            opts.session_mode = clean_mode.to_string();
             save_auth_options_cli(state, col, opts).await?;
         }
         AuthCommands::Oauth2 {
