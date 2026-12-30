@@ -43,6 +43,7 @@ jobs:
     name: Build (${{ matrix.asset_name }})
     needs: build-ui
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -77,7 +78,7 @@ jobs:
             ext: ""
             archive: tar.gz
 
-          - os: macos-15
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             asset_name: macos-arm64
             ext: ""
