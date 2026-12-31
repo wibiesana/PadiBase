@@ -39,6 +39,8 @@ fn internal(context: &str, e: impl std::fmt::Display) -> ApiError {
     err(StatusCode::INTERNAL_SERVER_ERROR, format!("{}.", context))
 }
 
+const MAX_STORAGE_PATH_DEPTH: usize = 16;
+
 /// A path segment may only contain `[A-Za-z0-9._-]`, never starts with `.`, and has no `..`.
 /// This rejects separators, drive letters (`C:`), NUL bytes and every traversal trick.
 pub(crate) fn is_safe_segment(s: &str) -> bool {
@@ -48,6 +50,45 @@ pub(crate) fn is_safe_segment(s: &str) -> bool {
         && !s.contains("..")
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+/// Validates a relative storage path such as `chapter-1/page_01.jpg`.
+/// Allows a single optional leading `/`, rejects trailing slashes, backslashes,
+/// empty segments (`//`), depths above `MAX_STORAGE_PATH_DEPTH`, and any unsafe segment.
+pub(crate) fn parse_safe_relative_path(raw: &str) -> Result<Vec<String>, ApiError> {
+    let trimmed = raw.strip_prefix('/').unwrap_or(raw);
+    if trimmed.is_empty() || trimmed.ends_with('/') || trimmed.contains('\\') {
+        return Err(invalid_path());
+    }
+    let segments: Vec<String> = trimmed.split('/').map(String::from).collect();
+    if segments.is_empty() || segments.len() > MAX_STORAGE_PATH_DEPTH {
+        return Err(invalid_path());
+    }
+    if !segments.iter().all(|s| is_safe_segment(s)) {
+        return Err(invalid_path());
+    }
+    Ok(segments)
+}
+
+/// Validates an optional folder prefix query parameter (`?folder=chapter-1`).
+/// Empty or omitted values map to the bucket root (`Ok(vec![])`).
+pub(crate) fn parse_optional_folder(raw: Option<&str>) -> Result<Vec<String>, ApiError> {
+    let Some(s) = raw else {
+        return Ok(Vec::new());
+    };
+    let trimmed = s.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    parse_safe_relative_path(trimmed)
+}
+
+fn join_path_segments(base: &std::path::Path, segments: &[String]) -> std::path::PathBuf {
+    let mut path = base.to_path_buf();
+    for seg in segments {
+        path.push(seg);
+    }
+    path
 }
 
 async fn read_field_bytes(
@@ -378,10 +419,16 @@ async fn check_storage_rule(
     Ok(false)
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct StorageUploadQuery {
+    pub folder: Option<String>,
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct StorageListQuery {
     pub collection: Option<String>,
     pub bucket: Option<String>,
+    pub folder: Option<String>,
     pub search: Option<String>,
     #[serde(rename = "type")]
     pub file_type: Option<String>,
@@ -406,11 +453,13 @@ fn matches_type_filter(mime: &str, filter: &str) -> bool {
     }
 }
 
-/// Upload one or more standalone files directly into a storage bucket (`POST /api/storage/{bucket}`)
+/// Upload one or more standalone files directly into a storage bucket (`POST /api/storage/{bucket}`),
+/// optionally nested inside a subfolder (`?folder=sub/path`).
 /// Returns the public/relative URL and key so the client can store the link in any table column.
 pub async fn upload_to_bucket(
     State(state): State<AppState>,
     Path(bucket): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<StorageUploadQuery>,
     headers: axum::http::HeaderMap,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -418,15 +467,18 @@ pub async fn upload_to_bucket(
     if !is_safe_segment(&bucket) {
         return Err(invalid_path());
     }
+    let folder_segments = parse_optional_folder(query.folder.as_deref())?;
+    let folder_prefix = folder_segments.join("/");
 
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
     check_storage_rule(&state, &bucket, "upload", auth.as_ref()).await?;
 
     let s3_client = S3Client::from_env();
     let bucket_dir = state.storage_dir.join(&bucket);
+    let target_dir = join_path_segments(&bucket_dir, &folder_segments);
     if s3_client.is_none() {
         enforce_storage_quota(&state).await?;
-        tokio::fs::create_dir_all(&bucket_dir)
+        tokio::fs::create_dir_all(&target_dir)
             .await
             .map_err(|e| internal("Failed to create storage bucket directory", e))?;
     }
@@ -447,7 +499,12 @@ pub async fn upload_to_bucket(
                 continue;
             }
             let safe_name = sanitize_filename(&orig_name);
-            let key = format!("{}/{}", bucket, safe_name);
+            let rel_path = if folder_prefix.is_empty() {
+                safe_name.clone()
+            } else {
+                format!("{}/{}", folder_prefix, safe_name)
+            };
+            let key = format!("{}/{}", bucket, rel_path);
             let mime = from_path(&safe_name).first_or_octet_stream().to_string();
 
             let size = if let Some(ref s3) = s3_client {
@@ -463,15 +520,16 @@ pub async fn upload_to_bucket(
                     .map_err(|e| internal("Failed to upload file to S3", e))?;
                 sz
             } else {
-                let dest = bucket_dir.join(&safe_name);
+                let dest = target_dir.join(&safe_name);
                 stream_field_to_file(&mut field, &dest, max_bytes).await?
             };
 
-            let file_url = format!("/api/storage/{}/{}", bucket, safe_name);
+            let file_url = format!("/api/storage/{}/{}", bucket, rel_path);
 
             uploaded_files.push(json!({
                 "field": field_name,
                 "bucket": bucket,
+                "folder": folder_prefix,
                 "filename": safe_name,
                 "original_name": orig_name,
                 "key": key,
@@ -497,6 +555,7 @@ pub async fn upload_to_bucket(
         Json(json!({
             "message": "File(s) uploaded to storage successfully.",
             "bucket": bucket,
+            "folder": folder_prefix,
             "filename": primary["filename"],
             "original_name": primary["original_name"],
             "key": primary["key"],
@@ -509,29 +568,33 @@ pub async fn upload_to_bucket(
     ))
 }
 
-/// Download / serve a standalone file from a storage bucket (`GET /api/storage/{bucket}/{filename}`)
+/// Download / serve a standalone file from a storage bucket (`GET /api/storage/{bucket}/{*path}`)
 pub async fn get_storage_file(
     State(state): State<AppState>,
-    Path((bucket, filename)): Path<(String, String)>,
+    Path((bucket, raw_path)): Path<(String, String)>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
     let bucket = bucket.trim().to_ascii_lowercase();
-    if !is_safe_segment(&bucket) || !is_safe_segment(&filename) {
+    if !is_safe_segment(&bucket) {
         return Err(invalid_path());
     }
+    let segments = parse_safe_relative_path(&raw_path)?;
+    let rel_path = segments.join("/");
+    let leaf_filename = segments.last().map(String::as_str).unwrap_or("file");
 
     let auth =
         authenticate_with_query_token(&state, &headers, query.get("token").map(String::as_str))
             .await?;
     let is_public = check_storage_rule(&state, &bucket, "view", auth.as_ref()).await?;
 
+    let is_download = query
+        .get("download")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+
     if let Some(s3) = S3Client::from_env() {
-        let is_download = query
-            .get("download")
-            .map(|v| v == "true" || v == "1")
-            .unwrap_or(false);
-        let key = format!("{}/{}", bucket, filename);
+        let key = format!("{}/{}", bucket, rel_path);
         let obj = s3
             .get_object_stream(&key)
             .await
@@ -539,10 +602,10 @@ pub async fn get_storage_file(
         let Some((body, _, _)) = obj else {
             return Err(err(StatusCode::NOT_FOUND, "File not found."));
         };
-        return build_file_response(body, &filename, is_download, is_public);
+        return build_file_response(body, leaf_filename, is_download, is_public);
     }
 
-    let file_path = state.storage_dir.join(&bucket).join(&filename);
+    let file_path = join_path_segments(&state.storage_dir.join(&bucket), &segments);
 
     let canonical = tokio::fs::canonicalize(&file_path)
         .await
@@ -558,79 +621,35 @@ pub async fn get_storage_file(
         .await
         .map_err(|e| internal("Failed to open file", e))?;
 
-    let guessed = from_path(&file_path).first_or_octet_stream();
-    let active = is_active_content(guessed.as_ref());
-    let content_type = if active {
-        "application/octet-stream".to_string()
-    } else {
-        guessed.to_string()
-    };
-
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
 
-    let is_download = query
-        .get("download")
-        .map(|v| v == "true" || v == "1")
-        .unwrap_or(false);
-    let disposition = if is_download || active {
-        format!("attachment; filename=\"{}\"", filename)
-    } else {
-        format!("inline; filename=\"{}\"", filename)
-    };
-
-    let cache_control = if is_public {
-        HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400")
-    } else {
-        HeaderValue::from_static("private, no-store")
-    };
-
-    let res = Response::builder()
-        .header(
-            header::CONTENT_TYPE,
-            HeaderValue::from_str(&content_type)
-                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
-        )
-        .header(
-            header::CONTENT_DISPOSITION,
-            HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
-        )
-        .header(header::CACHE_CONTROL, cache_control)
-        .header(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        )
-        .header(
-            HeaderName::from_static("content-security-policy"),
-            HeaderValue::from_static("default-src 'none'; sandbox"),
-        )
-        .body(body)
-        .map_err(|e| internal("Failed to build response", e))?;
-
-    Ok(res)
+    build_file_response(body, leaf_filename, is_download, is_public)
 }
 
-/// Delete a standalone file from a storage bucket (`DELETE /api/storage/{bucket}/{filename}`)
+/// Delete a standalone file from a storage bucket (`DELETE /api/storage/{bucket}/{*path}`)
 pub async fn delete_storage_file(
     State(state): State<AppState>,
-    Path((bucket, filename)): Path<(String, String)>,
+    Path((bucket, raw_path)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let bucket = bucket.trim().to_ascii_lowercase();
-    if !is_safe_segment(&bucket) || !is_safe_segment(&filename) {
+    if !is_safe_segment(&bucket) {
         return Err(invalid_path());
     }
+    let segments = parse_safe_relative_path(&raw_path)?;
+    let rel_path = segments.join("/");
 
     let auth = authenticate_with_query_token(&state, &headers, None).await?;
     check_storage_rule(&state, &bucket, "delete", auth.as_ref()).await?;
 
     if let Some(s3) = S3Client::from_env() {
-        let key = format!("{}/{}", bucket, filename);
+        let key = format!("{}/{}", bucket, rel_path);
         s3.delete_object(&key)
             .await
             .map_err(|e| internal("Failed to delete storage file from S3", e))?;
     } else {
-        let file_path = state.storage_dir.join(&bucket).join(&filename);
+        let file_path = join_path_segments(&state.storage_dir.join(&bucket), &segments);
         if tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
             let storage_root = tokio::fs::canonicalize(&state.storage_dir)
                 .await
@@ -649,7 +668,7 @@ pub async fn delete_storage_file(
 
     Ok(Json(json!({
         "success": true,
-        "message": format!("File '{}' deleted from bucket '{}' successfully.", filename, bucket)
+        "message": format!("File '{}' deleted from bucket '{}' successfully.", rel_path, bucket)
     })))
 }
 
@@ -823,6 +842,7 @@ pub async fn list_storage(
     } else {
         raw_col
     };
+    let target_folder = parse_optional_folder(query.folder.as_deref())?.join("/");
     let search_q = query.search.as_deref().unwrap_or("").trim().to_lowercase();
     let type_filter = query
         .file_type
@@ -834,8 +854,10 @@ pub async fn list_storage(
     let (buckets_map, mut filtered_files, total_files, total_bytes) = if let Some(s3) = S3Client::from_env() {
         let prefix = if target_col.is_empty() {
             None
-        } else {
+        } else if target_folder.is_empty() {
             Some(format!("{}/", target_col))
+        } else {
+            Some(format!("{}/{}/", target_col, target_folder))
         };
         let objects = s3
             .list_objects(prefix.as_deref())
@@ -860,6 +882,12 @@ pub async fn list_storage(
             if file_name == ".keep" {
                 continue;
             }
+            let rel_parts = &parts[1..];
+            if rel_parts.len() > MAX_STORAGE_PATH_DEPTH
+                || !rel_parts.iter().all(|seg| is_safe_segment(seg))
+            {
+                continue;
+            }
 
             let stat = buckets.entry(bucket_name.clone()).or_insert((0, 0));
             stat.0 += 1;
@@ -867,15 +895,25 @@ pub async fn list_storage(
             tot_files += 1;
             tot_bytes += obj.size;
 
-            if parts.len() != 2 {
+            let folder = if rel_parts.len() > 1 {
+                rel_parts[..rel_parts.len() - 1].join("/")
+            } else {
+                String::new()
+            };
+            if !target_folder.is_empty()
+                && folder != target_folder
+                && !folder.starts_with(&format!("{}/", target_folder))
+            {
                 continue;
             }
+
+            let rel_path = rel_parts.join("/");
             let mime = from_path(file_name).first_or_octet_stream().to_string();
             if !matches_type_filter(&mime, &type_filter) {
                 continue;
             }
             if !search_q.is_empty()
-                && !file_name.to_lowercase().contains(&search_q)
+                && !rel_path.to_lowercase().contains(&search_q)
                 && !bucket_name.to_lowercase().contains(&search_q)
             {
                 continue;
@@ -886,23 +924,134 @@ pub async fn list_storage(
                 .unwrap_or(0);
 
             files.push(json!({
-                "name": file_name,
+                "name": rel_path,
+                "folder": folder,
                 "bucket": bucket_name,
                 "collection": bucket_name,
                 "key": obj.key,
                 "size": obj.size,
                 "mime": mime,
                 "modified_at": modified,
-                "url": format!("/api/storage/{}/{}", bucket_name, file_name),
+                "url": format!("/api/storage/{}/{}", bucket_name, rel_path),
             }));
         }
         (buckets, files, tot_files, tot_bytes)
     } else {
         let storage_dir = state.storage_dir.clone();
         let target_col_clone = target_col.clone();
+        let target_folder_clone = target_folder.clone();
         let search_q_clone = search_q.clone();
         let type_filter_clone = type_filter.clone();
         tokio::task::spawn_blocking(move || {
+            #[allow(clippy::too_many_arguments)]
+            fn walk_bucket(
+                dir: &std::path::Path,
+                col_name: &str,
+                rel_prefix: &str,
+                depth: usize,
+                target_folder: &str,
+                search_q: &str,
+                type_filter: &str,
+                buckets: &mut std::collections::HashMap<String, (usize, u64)>,
+                files: &mut Vec<serde_json::Value>,
+                tot_files: &mut usize,
+                tot_bytes: &mut u64,
+            ) {
+                if depth > MAX_STORAGE_PATH_DEPTH {
+                    return;
+                }
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let entry_name = entry.file_name().to_string_lossy().to_string();
+                    if !is_safe_segment(&entry_name) {
+                        continue;
+                    }
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if ft.is_symlink() {
+                        continue;
+                    }
+                    let entry_path = entry.path();
+                    if ft.is_dir() {
+                        let next_prefix = if rel_prefix.is_empty() {
+                            entry_name
+                        } else {
+                            format!("{}/{}", rel_prefix, entry_name)
+                        };
+                        walk_bucket(
+                            &entry_path,
+                            col_name,
+                            &next_prefix,
+                            depth + 1,
+                            target_folder,
+                            search_q,
+                            type_filter,
+                            buckets,
+                            files,
+                            tot_files,
+                            tot_bytes,
+                        );
+                        continue;
+                    }
+                    if !ft.is_file() {
+                        continue;
+                    }
+
+                    let rel_path = if rel_prefix.is_empty() {
+                        entry_name.clone()
+                    } else {
+                        format!("{}/{}", rel_prefix, entry_name)
+                    };
+                    let mime = from_path(&entry_name).first_or_octet_stream().to_string();
+                    let matches_folder = target_folder.is_empty()
+                        || rel_prefix == target_folder
+                        || rel_prefix.starts_with(&format!("{}/", target_folder));
+                    let matches_search = search_q.is_empty()
+                        || rel_path.to_lowercase().contains(search_q)
+                        || col_name.to_lowercase().contains(search_q);
+                    let matches_type = matches_type_filter(&mime, type_filter);
+
+                    if let Ok(metadata) = entry.metadata() {
+                        let size = metadata.len();
+                        let stat = buckets.entry(col_name.to_string()).or_insert((0, 0));
+                        stat.0 += 1;
+                        stat.1 += size;
+                        *tot_files += 1;
+                        *tot_bytes += size;
+
+                        if !matches_folder || !matches_search || !matches_type {
+                            continue;
+                        }
+
+                        let modified = metadata
+                            .modified()
+                            .ok()
+                            .and_then(|t| {
+                                let duration = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+                                Some(duration.as_millis() as i64)
+                            })
+                            .unwrap_or(0);
+
+                        let url = format!("/api/storage/{}/{}", col_name, rel_path);
+
+                        files.push(json!({
+                            "name": rel_path,
+                            "folder": rel_prefix,
+                            "bucket": col_name,
+                            "collection": col_name,
+                            "key": format!("{}/{}", col_name, rel_path),
+                            "size": size,
+                            "mime": mime,
+                            "modified_at": modified,
+                            "url": url,
+                        }));
+                    }
+                }
+            }
+
             let mut buckets: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
             let mut files = Vec::new();
             let mut tot_files: usize = 0;
@@ -934,60 +1083,19 @@ pub async fn list_storage(
                         continue;
                     }
 
-                    if let Ok(rec_entries) = std::fs::read_dir(&col_path) {
-                        for rec_entry in rec_entries.flatten() {
-                            let file_name = rec_entry.file_name().to_string_lossy().to_string();
-                            if !is_safe_segment(&file_name) {
-                                continue;
-                            }
-                            let rec_path = rec_entry.path();
-                            if !rec_path.is_file() {
-                                continue;
-                            }
-
-                            // Filter by search & type before incurring metadata() syscall
-                            let mime = from_path(&file_name).first_or_octet_stream().to_string();
-                            let matches_search = search_q_clone.is_empty()
-                                || file_name.to_lowercase().contains(&search_q_clone)
-                                || col_name.to_lowercase().contains(&search_q_clone);
-                            let matches_type = matches_type_filter(&mime, &type_filter_clone);
-
-                            if let Ok(metadata) = rec_entry.metadata() {
-                                let size = metadata.len();
-                                let stat = buckets.entry(col_name.clone()).or_insert((0, 0));
-                                stat.0 += 1;
-                                stat.1 += size;
-                                tot_files += 1;
-                                tot_bytes += size;
-
-                                if !matches_search || !matches_type {
-                                    continue;
-                                }
-
-                                let modified = metadata
-                                    .modified()
-                                    .ok()
-                                    .and_then(|t| {
-                                        let duration = t.duration_since(std::time::UNIX_EPOCH).ok()?;
-                                        Some(duration.as_millis() as i64)
-                                    })
-                                    .unwrap_or(0);
-
-                                let url = format!("/api/storage/{}/{}", col_name, file_name);
-
-                                files.push(json!({
-                                    "name": file_name,
-                                    "bucket": col_name,
-                                    "collection": col_name,
-                                    "key": format!("{}/{}", col_name, file_name),
-                                    "size": size,
-                                    "mime": mime,
-                                    "modified_at": modified,
-                                    "url": url,
-                                }));
-                            }
-                        }
-                    }
+                    walk_bucket(
+                        &col_path,
+                        &col_name,
+                        "",
+                        1,
+                        &target_folder_clone,
+                        &search_q_clone,
+                        &type_filter_clone,
+                        &mut buckets,
+                        &mut files,
+                        &mut tot_files,
+                        &mut tot_bytes,
+                    );
                 }
             }
             (buckets, files, tot_files, tot_bytes)
@@ -1039,4 +1147,55 @@ pub async fn list_storage(
         "buckets": buckets,
         "files": paginated_files,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_safe_relative_path_accepts_valid_paths() {
+        assert_eq!(
+            parse_safe_relative_path("cover.png").unwrap(),
+            vec!["cover.png"]
+        );
+        assert_eq!(
+            parse_safe_relative_path("chapter-1/page_01.jpg").unwrap(),
+            vec!["chapter-1", "page_01.jpg"]
+        );
+        assert_eq!(
+            parse_safe_relative_path("/a/b/c/file.webp").unwrap(),
+            vec!["a", "b", "c", "file.webp"]
+        );
+    }
+
+    #[test]
+    fn parse_safe_relative_path_rejects_unsafe_paths() {
+        assert!(parse_safe_relative_path("").is_err());
+        assert!(parse_safe_relative_path("/").is_err());
+        assert!(parse_safe_relative_path("chapter-1/").is_err());
+        assert!(parse_safe_relative_path("../secret").is_err());
+        assert!(parse_safe_relative_path("chapter-1/../secret").is_err());
+        assert!(parse_safe_relative_path("chapter-1/..").is_err());
+        assert!(parse_safe_relative_path(".env").is_err());
+        assert!(parse_safe_relative_path("chapter-1/.hidden/a.jpg").is_err());
+        assert!(parse_safe_relative_path("chapter-1\\a.jpg").is_err());
+        assert!(parse_safe_relative_path("chapter-1//a.jpg").is_err());
+
+        let too_deep = vec!["d"; MAX_STORAGE_PATH_DEPTH + 1].join("/");
+        assert!(parse_safe_relative_path(&too_deep).is_err());
+    }
+
+    #[test]
+    fn parse_optional_folder_handles_root_and_nested() {
+        assert_eq!(parse_optional_folder(None).unwrap(), Vec::<String>::new());
+        assert_eq!(parse_optional_folder(Some("")).unwrap(), Vec::<String>::new());
+        assert_eq!(parse_optional_folder(Some("  /  ")).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            parse_optional_folder(Some("/chapter-1/sub/")).unwrap(),
+            vec!["chapter-1", "sub"]
+        );
+        assert!(parse_optional_folder(Some("../escape")).is_err());
+        assert!(parse_optional_folder(Some("a\\b")).is_err());
+    }
 }

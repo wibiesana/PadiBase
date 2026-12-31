@@ -796,7 +796,7 @@ pub fn create_router(state: AppState) -> Router {
             post(files::upload_to_bucket),
         )
         .route(
-            "/api/storage/{bucket}/{filename}",
+            "/api/storage/{bucket}/{*path}",
             get(files::get_storage_file).delete(files::delete_storage_file),
         )
         .route(

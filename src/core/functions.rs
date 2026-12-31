@@ -2349,11 +2349,11 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `POST` | `/api/transactions` (or `/api/batch`) | Atomic multi-operation transaction |
 | `POST` | `/api/sql` (`/api/sql/query`, `/api/sql/execute`) | Execute raw SQL (Admin) |
 | `GET` | `/api/realtime` | Subscribe to Realtime SSE events |
-| `GET` | `/api/storage` (`/api/storage/files`, `/api/storage/buckets`) | List storage buckets & files (`?bucket=<name>`) |
+| `GET` | `/api/storage` (`/api/storage/files`, `/api/storage/buckets`) | List storage buckets & files (`?bucket=<name>&folder=<subpath>`) |
 | `POST` | `/api/storage/buckets` | Create storage bucket (JSON `{{ "name": "..." }}`) |
 | `POST` / `DELETE` | `/api/storage/buckets/{{bucket}}` | Create or delete a storage bucket |
-| `POST` | `/api/storage/{{bucket}}` (or `/api/files/{{bucket}}`) | Upload file to a bucket (multipart) |
-| `GET` / `DELETE` | `/api/storage/{{bucket}}/{{filename}}` | Download/view or delete a file in a bucket |
+| `POST` | `/api/storage/{{bucket}}` (or `/api/files/{{bucket}}`) | Upload file to a bucket (multipart, optional `?folder=<subpath>`) |
+| `GET` / `DELETE` | `/api/storage/{{bucket}}/{{*path}}` | Download/view or delete a file in a bucket (supports nested subfolder paths) |
 | `GET` / `POST` | `/api/cron/jobs` | List or create scheduled cron jobs (Admin) |
 | `PATCH` / `DELETE` | `/api/cron/jobs/{{id}}` | Update or delete cron job (Admin) |
 | `POST` | `/api/cron/jobs/{{id}}/run` | Trigger a cron job immediately (Admin) |
@@ -2867,16 +2867,23 @@ await unsubscribe();
 // Upload to a bucket (pass a File/Blob or FormData)
 const uploaded = await padi.storage.upload('avatars', fileInput.files[0]);
 
+// Upload to a nested subfolder inside a bucket
+const page = await padi.storage.upload('chapters', fileInput.files[0], { folder: 'chapter-01' });
+
 // Save the returned URL in any TEXT column
 await padi.table('users').update(userId, { avatar_url: uploaded.url });
 
-// Build storage file URL
+// Build storage file URL (supports nested paths)
 const url = padi.storage.getUrl('avatars', 'avatar.png');
+const nestedUrl = padi.storage.getUrl('chapters', 'chapter-01/page-1.jpg');
 // Or shorthand / direct path:
-const downloadUrl = padi.storage.getUrl('avatars/avatar.png', { download: 1 });
+const downloadUrl = padi.storage.getUrl('chapters/chapter-01/page-1.jpg', { download: 1 });
 
-// Delete file from bucket
-await padi.storage.delete('avatars', 'avatar.png');
+// List files inside a subfolder
+const files = await padi.storage.list('chapters', undefined, { folder: 'chapter-01' });
+
+// Delete file from bucket (supports nested paths)
+await padi.storage.delete('chapters', 'chapter-01/page-1.jpg');
 ```
 
 ---

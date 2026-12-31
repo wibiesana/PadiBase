@@ -124,7 +124,10 @@ export const useStorageStore = defineStore('storage', {
 
     async deleteFile(file) {
       const col = encodeURIComponent(file.collection || file.bucket)
-      const fname = encodeURIComponent(file.file_name || file.name)
+      const fname = (file.file_name || file.name || '')
+        .split('/')
+        .map(encodeURIComponent)
+        .join('/')
       await apiFetch(`/api/storage/${col}/${fname}`, {
         method: 'DELETE',
       })
