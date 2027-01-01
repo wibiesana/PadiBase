@@ -1434,7 +1434,118 @@ async fn prompt_create_first_admin(state: &AppState) -> Result<()> {
 
     state.create_admin(&email, &password).await?;
     println!("\x1b[32m✓ Super Admin account '{}' created successfully.\x1b[0m", email);
+
+    if prompt_yes_no(
+        "\nEnable Google Authenticator (2FA) for this Super Admin account?",
+        false,
+    )? {
+        let mode_raw = prompt_line(
+            "2FA mode: [1] Online/remote only (skip localhost)  [2] Force everywhere incl. localhost",
+            Some("1"),
+        )?;
+        let skip_local = mode_raw.trim() != "2";
+        let env_path = Path::new(".env");
+        if env_path.exists() {
+            upsert_env_key(
+                env_path,
+                "ADMIN_2FA_SKIP_LOCAL",
+                if skip_local { "true" } else { "false" },
+            );
+            Env::load_with(".env", true);
+        }
+
+        if let Some(admin) = state.get_admin_by_email(&email).await? {
+            let secret = crate::core::totp::generate_base32_secret();
+            let issuer = format!("{} (Admin)", Env::get_or("APP_NAME", "PadiBase"));
+            let otpauth_uri = crate::core::totp::build_otpauth_uri(&issuer, &email, &secret);
+
+            println!("\nAdd this account to Google Authenticator / Authy / 1Password:");
+            println!("  Secret Key  : \x1b[33m{}\x1b[0m", secret);
+            println!("  otpauth URI : {}", otpauth_uri);
+
+            let verified_step = loop {
+                let code = prompt_line(
+                    "Enter 6-digit code to verify (leave empty to configure later in Studio)",
+                    None,
+                )?;
+                let trimmed = code.trim();
+                if trimmed.is_empty() {
+                    println!("  Skipped 2FA verification. You can enable it later in Studio -> Settings -> Superusers.");
+                    break None;
+                }
+                let now_unix = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                if let Some(step) = crate::core::totp::verify_totp(&secret, trimmed, now_unix, -1) {
+                    break Some(step);
+                }
+                println!("  Invalid 6-digit code. Please try again.");
+            };
+
+            if let Some(step) = verified_step {
+                let mut settings = crate::core::db::get_system_settings(&state.db)
+                    .await
+                    .unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(obj) = settings.as_object_mut() {
+                    let totp_map = obj
+                        .entry("admin_totp")
+                        .or_insert_with(|| serde_json::json!({}));
+                    if let Some(map_obj) = totp_map.as_object_mut() {
+                        map_obj.insert(
+                            admin.id.clone(),
+                            serde_json::json!({
+                                "enabled": true,
+                                "secret": secret,
+                                "lastUsedStep": step as i64,
+                            }),
+                        );
+                    }
+                    obj.remove("runtime_env");
+                    obj.remove("smtp");
+                }
+                crate::core::db::save_system_settings(&state.db, settings).await?;
+                println!(
+                    "\x1b[32m✓ Google Authenticator 2FA enabled ({}).\x1b[0m",
+                    if skip_local {
+                        "required online/remote, skipped on direct localhost"
+                    } else {
+                        "enforced everywhere including localhost"
+                    }
+                );
+            }
+        }
+    }
+
     Ok(())
+}
+
+fn upsert_env_key(path: &Path, key: &str, value: &str) {
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
+    let nl = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let target_prefix = format!("{}=", key);
+    let mut found = false;
+    let mut lines: Vec<String> = content
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with(&target_prefix) {
+                found = true;
+                format!("{}={}", key, value)
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    if !found {
+        lines.push(format!("{}={}", key, value));
+    }
+    let mut updated = lines.join(nl);
+    if content.ends_with('\n') {
+        updated.push_str(nl);
+    }
+    let _ = fs::write(path, updated);
 }
 
 async fn find_cron_job<'a>(

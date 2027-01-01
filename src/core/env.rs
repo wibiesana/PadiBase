@@ -761,6 +761,9 @@ PADI_PUBLIC_ENABLED={padi_public_enabled}
 # ADMIN_ALLOWED_IPS: Comma-separated IPs allowed to access /_padibase, /dashboard, and admin APIs
 #   Supports `localhost`, IPv4, IPv6 (e.g. 127.0.0.1,::1,192.168.1.10). Leave commented or `*` to allow all IPs.
 # ADMIN_ALLOWED_IPS=127.0.0.1,::1
+# ADMIN_2FA_SKIP_LOCAL: Skip Admin Studio Google Authenticator 2FA on direct localhost access (default: true).
+#   Remote and reverse-proxied requests always require 2FA when enabled. Set false to enforce locally too.
+ADMIN_2FA_SKIP_LOCAL=true
 
 # ============================================================================
 # Multi-Node, Redis Cache & Horizontal Scaling (Optional)
