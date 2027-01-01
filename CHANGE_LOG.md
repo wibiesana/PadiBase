@@ -6,6 +6,10 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 
 ## [Unreleased]
 
+---
+
+## [0.1.10] - 2027-01-01
+
 ### 🛠️ CLI & Cache Refresh
 
 - **Added Zero-Downtime `padibase refresh` Command & `POST /api/admins/cache/refresh` (`src/api/admins.rs`, `src/api/router.rs`, `src/core/functions.rs`, `src/cli/commands.rs`, `.agents/skills/padibase/SKILL.md`)**:
