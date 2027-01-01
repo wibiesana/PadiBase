@@ -1436,7 +1436,7 @@ async fn prompt_create_first_admin(state: &AppState) -> Result<()> {
     println!("\x1b[32m✓ Super Admin account '{}' created successfully.\x1b[0m", email);
 
     if prompt_yes_no(
-        "\nEnable Google Authenticator (2FA) for this Super Admin account?",
+        "\nEnable Google Authenticator (2FA) for this Super Admin account? (default: no; you can also configure this later in Studio UI -> Settings -> Superusers)",
         false,
     )? {
         let mode_raw = prompt_line(
