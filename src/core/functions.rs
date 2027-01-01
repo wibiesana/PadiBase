@@ -797,6 +797,17 @@ pub struct CachedSource {
 static FUNCTION_SOURCE_CACHE: LazyLock<RwLock<HashMap<PathBuf, Arc<CachedSource>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
+/// Clears the cached JS function sources so added, modified, or deleted files in
+/// `padi_functions/` are reloaded immediately on the next request.
+pub fn clear_function_cache() -> usize {
+    if let Ok(mut guard) = FUNCTION_SOURCE_CACHE.write() {
+        let count = guard.len();
+        guard.clear();
+        return count;
+    }
+    0
+}
+
 pub fn get_cached_function(
     functions_dir: &Path,
     name: &str,
@@ -1267,6 +1278,7 @@ description: >-
 - **CLI Commands:**
   - `padibase init` — Interactive setup wizard (`.env`, database driver/credentials, super admin)
   - `padibase serve` — Start PadiBase server (auto-runs `init` on first run if `.env` is missing)
+  - `padibase refresh [--url <url>] [--token <jwt>]` — Refresh running server's in-memory schema/settings/cron cache, JS function source cache, and AI context without restarting (`POST /api/admins/cache/refresh`)
   - `padibase role list` / `padibase role add <name>` / `padibase role remove <name>` — Manage RBAC roles
   - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom> [--fields "id,name"] [--hide-fk true|false]` — Configure table resource fields, relation mode, and optional raw FK hiding (`hideForeignKeys`)
   - `padibase auth show|register|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa|session --table users` — Configure auth table `authOptions` including session policy (`multi`, `single`, `single_per_device`; development mode only)
@@ -1278,11 +1290,14 @@ description: >-
   - `padibase migrate` — Apply pending schema migrations (development mode only)
   - `padibase api-collection [--include-admin]` — Export Postman v2.1.0 collection, Postman Environment (`padi_base_environment.json`), and Insomnia v4 Workspace with Environment (`padi_base_api_collection_insomnia.json`) (excludes Admin/Schema endpoints by default)
 
+> **Important (Agent Rule — Always Run `padibase refresh` After CLI Changes):** Whenever you modify tables, roles, resource settings, auth options, email templates, cron jobs, migrations, or JS functions via **console/CLI commands** (`padibase role add|remove`, `padibase resource set`, `padibase auth ...`, `padibase email set|reset`, `padibase migrate`, etc.), **always run `padibase refresh`** at the end so the running server immediately reloads schema/settings/cron caches, JS function sources, and AI context without needing a restart. *(If you modify `.env`, ask the user to manually restart `padibase serve`.)*
+
 ## Environment Safety Matrix (Development vs Production)
 
 | Command | Environment | Notes |
 |---|---|---|
 | `padibase serve` | **Dev & Prod** | Safe for prod; refuses to boot in prod if `JWT_SECRET` < 32 chars. |
+| `padibase refresh` | **Dev & Prod** | Zero-downtime cache refresh (tables, settings, cron, JS functions, AI context) via `POST /api/admins/cache/refresh`. |
 | `padibase version` | **Dev & Prod** | Read-only version check. |
 | `padibase init` | **Initial Setup** | Safe for first-time setup when `.env` is missing; overwriting an existing `.env` is blocked when `APP_ENV=production`. |
 | `padibase admin create` | **Dev & Prod** | Safe for bootstrapping/updating super admin accounts. |

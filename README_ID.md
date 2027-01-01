@@ -200,6 +200,9 @@ padibase init
 # Jalankan server
 padibase serve --http 127.0.0.1:8085 --dir ./padi_data
 
+# Refresh cache server yang sedang berjalan (tabel, settings, cron, JS functions, AI context) tanpa restart
+padibase refresh
+
 # Buat atau perbarui akun superuser
 padibase admin create admin@example.com "StrongPassword123!"
 

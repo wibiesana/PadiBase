@@ -204,6 +204,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/admins/{id}", delete(admins::delete_admin))
         .route("/api/admins/users/{id}/verify", post(auth_records::manual_verify_user_default))
         .route("/api/admins/users/{id}/send-verification", post(auth_records::admin_send_verification_email_default))
+        .route("/api/admins/cache/refresh", post(admins::refresh_cache))
         .route("/api/settings", get(admins::get_settings).patch(admins::update_settings).post(admins::update_settings))
         .route("/api/settings/test-email", post(admins::test_email))
         // Cron & Background Tasks

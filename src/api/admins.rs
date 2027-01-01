@@ -494,3 +494,39 @@ pub async fn test_email(
     })))
 }
 
+/// POST /api/admins/cache/refresh - Clears schema/settings/cron & JS function caches,
+/// regenerates AI context, and optionally re-prewarms schema cache without restarting the server.
+pub async fn refresh_cache(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    require_admin(&state, &headers).await?;
+
+    state.db.clear_all_schema_cache();
+    let cleared_functions = crate::core::functions::clear_function_cache();
+
+    let ai_context_synced = match crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("Could not sync AI context during cache refresh: {}", e);
+            false
+        }
+    };
+
+    let prewarm_raw = crate::core::env::Env::get_or("SCHEMA_PREWARM", "true");
+    let prewarm_enabled = !matches!(
+        prewarm_raw.trim().to_ascii_lowercase().as_str(),
+        "false" | "0" | "no" | "off"
+    );
+    if prewarm_enabled {
+        crate::core::db::prewarm_schema_cache(&state.db).await;
+    }
+
+    Ok(Json(json!({
+        "success": true,
+        "message": "Schema, settings, cron, and JS function caches refreshed.",
+        "clearedFunctions": cleared_functions,
+        "aiContextSynced": ai_context_synced,
+    })))
+}
+

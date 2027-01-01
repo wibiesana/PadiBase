@@ -55,6 +55,16 @@ pub enum Commands {
         #[arg(long)]
         http: Option<String>,
     },
+    /// Refresh the running server's in-memory schema, settings, cron, and JS function caches without restarting
+    Refresh {
+        /// Base URL of the running padibase server (defaults to http://APP_HOST:APP_PORT from .env)
+        #[arg(long)]
+        url: Option<String>,
+
+        /// Optional admin JWT token (if omitted, signs a short-lived token using local DB + JWT_SECRET)
+        #[arg(long, env = "PADIBASE_ADMIN_TOKEN")]
+        token: Option<String>,
+    },
     /// Manage admin accounts
     Admin {
         #[command(subcommand)]
@@ -877,6 +887,10 @@ pub async fn run_cli() -> Result<()> {
         }
         Commands::Update { check, force } => {
             crate::cli::updater::run_self_update(check, force).await?;
+        }
+        Commands::Refresh { url, token } => {
+            Env::load(".env");
+            refresh_cache_cli(&data_dir, db_url.as_deref(), url.as_deref(), token.as_deref()).await?;
         }
         Commands::Auth { action } => {
             Env::load(".env");
@@ -2734,5 +2748,100 @@ async fn handle_email_cli(state: &AppState, action: EmailCommands) -> Result<()>
         }
     }
 
+    Ok(())
+}
+
+async fn refresh_cache_cli(
+    data_dir: &Path,
+    db_url: Option<&str>,
+    url: Option<&str>,
+    token: Option<&str>,
+) -> Result<()> {
+    let base_url = match url.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(u) => u.trim_end_matches('/').to_string(),
+        None => {
+            let raw_host = Env::get_or("APP_HOST", "127.0.0.1");
+            let host = match raw_host.trim() {
+                "0.0.0.0" | "" => "127.0.0.1",
+                "::" | "[::]" => "[::1]",
+                other => other,
+            };
+            let port = Env::get_or("APP_PORT", "8085");
+            format!("http://{}:{}", host, port.trim())
+        }
+    };
+
+    let bearer_token = match token.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => t.to_string(),
+        None => {
+            let state = AppState::new_with_db_url(data_dir, db_url).await?;
+            let rows = state
+                .db
+                .fetch_all(
+                    "SELECT `id`, `email`, `tokenKey` FROM `_admins` ORDER BY `created` ASC LIMIT 1",
+                    &[],
+                )
+                .await?;
+            let Some(admin) = rows.into_iter().next() else {
+                anyhow::bail!(
+                    "No admin account found in _admins. Create one with `padibase admin create` or pass --token."
+                );
+            };
+            let id = crate::core::db::json_get_str(&admin, "id");
+            let email = crate::core::db::json_get_str(&admin, "email");
+            let token_key = crate::core::db::json_get_str(&admin, "tokenKey");
+            crate::core::auth::create_jwt_with_key(
+                &id,
+                &email,
+                "admin",
+                None,
+                1,
+                if token_key.is_empty() {
+                    None
+                } else {
+                    Some(token_key.as_str())
+                },
+            )?
+        }
+    };
+
+    let endpoint = format!("{}/api/admins/cache/refresh", base_url);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+
+    let resp = client
+        .post(&endpoint)
+        .bearer_auth(&bearer_token)
+        .send()
+        .await
+        .map_err(|e| {
+            anyhow!(
+                "Could not reach running server at {}: {}. Make sure `padibase serve` is running.",
+                endpoint,
+                e
+            )
+        })?;
+
+    let status = resp.status();
+    let body_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        anyhow::bail!(
+            "Cache refresh failed (HTTP {}) at {}: {}",
+            status,
+            endpoint,
+            body_text
+        );
+    }
+
+    let cleared_functions = serde_json::from_str::<serde_json::Value>(&body_text)
+        .ok()
+        .and_then(|v| v.get("clearedFunctions").and_then(|c| c.as_u64()))
+        .unwrap_or(0);
+
+    println!(
+        "\x1b[32m✓ Server cache refreshed at {} (schema, settings, cron, {} JS function(s) cleared, AI context synced).\x1b[0m",
+        base_url, cleared_functions
+    );
     Ok(())
 }

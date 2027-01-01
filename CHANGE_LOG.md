@@ -6,6 +6,13 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 
 ## [Unreleased]
 
+### 🛠️ CLI & Cache Refresh
+
+- **Added Zero-Downtime `padibase refresh` Command & `POST /api/admins/cache/refresh` (`src/api/admins.rs`, `src/api/router.rs`, `src/core/functions.rs`, `src/cli/commands.rs`, `.agents/skills/padibase/SKILL.md`)**:
+  - Added admin-protected endpoint `POST /api/admins/cache/refresh` (covered by `ADMIN_ALLOWED_IPS` and `require_admin`) that clears schema/settings/cron caches (`clear_all_schema_cache`), clears `FUNCTION_SOURCE_CACHE` (`clear_function_cache`), regenerates AI context (`sync_ai_context`), and re-prewarms schema cache when `SCHEMA_PREWARM=true` — with zero polling and without interrupting active requests or SSE streams.
+  - Added `padibase refresh [--url <url>] [--token <jwt>]` CLI command so agents and developers can reload migrations, tables, roles, settings, cron jobs, and JS functions immediately after CLI changes.
+  - Updated `SKILL.md` (and `generate_agents_index_md`) instructing agents to always run `padibase refresh` after console/CLI modifications (and only ask for a manual restart when `.env` changes).
+
 ### 📦 Storage & JS SDK
 
 - **Nested Subfolder Support in Storage (`src/api/router.rs`, `src/api/files.rs`, `ui/src/stores/storage.js`, `src/core/functions.rs`, `.agents/skills/padibase/{api-list.md,js-sdk.md}`, `padi_js_sdk`)**:
