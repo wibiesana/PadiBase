@@ -1,6 +1,6 @@
 # 🌾 PadiBase (Backend-as-a-Service dengan Rust)
 
-> **Bahasa:** [English](README.md) | **Bahasa Indonesia**
+> **Bahasa:** [English](README.md) | **Bahasa Indonesia** | **Changelog:** [CHANGE_LOG.md](CHANGE_LOG.md)
 
 **PadiBase** adalah Backend-as-a-Service (BaaS) modern yang dibangun dari nol menggunakan **Rust**. Dirancang untuk performa tinggi, hemat memori, dan dikemas sebagai **satu file executable (single binary)** lengkap dengan dashboard Admin Studio (`/_padibase/`) tanpa dependensi runtime eksternal.
 
