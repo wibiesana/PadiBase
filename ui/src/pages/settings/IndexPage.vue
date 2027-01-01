@@ -410,18 +410,20 @@
 
           <!-- Two-Factor Authentication (Google Authenticator / TOTP) -->
           <div class="settings-card">
-            <div class="settings-card-header">
+            <div class="settings-card-header is-flex is-align-items-center is-justify-content-space-between is-gap-2">
               <div class="settings-card-title-wrap">
-                <span class="settings-card-icon"><i class="fa-solid fa-shield-halved"></i></span>
+                <div class="settings-card-icon settings-card-icon--gold">
+                  <i class="fa-solid fa-shield-halved"></i>
+                </div>
                 <div>
                   <div class="settings-card-title">Two-Factor Authentication (Google Authenticator)</div>
-                  <div class="settings-card-subtitle">
+                  <div class="settings-card-sub">
                     Protect your Studio login with a 6-digit TOTP code. Skips 2FA on direct localhost access by default (set <code>ADMIN_2FA_SKIP_LOCAL=false</code> in <code>.env</code> to enforce locally).
                   </div>
                 </div>
               </div>
               <span
-                class="tag is-small has-text-weight-bold"
+                class="tag is-small has-text-weight-bold is-flex-shrink-0"
                 :class="admin2fa.enabled ? 'is-success is-light' : 'is-dark'"
               >
                 {{ admin2fa.enabled ? 'Enabled' : 'Disabled' }}
