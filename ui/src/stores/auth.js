@@ -43,8 +43,36 @@ export const useAuthStore = defineStore('auth', {
           body: { identity: email.trim(), password, remember },
           skipAuthRedirect: true,
         })
+        if (res?.requires2fa && res?.mfaToken) {
+          return {
+            requires2fa: true,
+            method: res.method || 'totp',
+            mfaToken: res.mfaToken,
+            email: res.email || email.trim(),
+          }
+        }
         const token = res?.token || res?.item?.token || ''
         const admin = res?.admin || res?.item?.admin || { email: email.trim() }
+        this.token = token
+        this.admin = admin
+        setAdminToken(token, remember)
+        setAdminUser(admin, remember)
+        return { requires2fa: false }
+      } finally {
+        this.loading = false
+      }
+    },
+
+    async verify2fa(mfaToken, code, remember = true) {
+      this.loading = true
+      try {
+        const res = await apiFetch('/api/admins/auth-verify-2fa', {
+          method: 'POST',
+          body: { mfaToken, code: String(code || '').trim() },
+          skipAuthRedirect: true,
+        })
+        const token = res?.token || res?.item?.token || ''
+        const admin = res?.admin || res?.item?.admin || {}
         this.token = token
         this.admin = admin
         setAdminToken(token, remember)

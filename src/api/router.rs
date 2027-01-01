@@ -200,6 +200,11 @@ pub fn create_router(state: AppState) -> Router {
         // Admins & Settings
         .route("/api/admins/has-admins", get(admins::has_admins))
         .route("/api/admins/auth-with-password", post(admins::auth_with_password))
+        .route("/api/admins/auth-verify-2fa", post(admins::auth_verify_2fa))
+        .route("/api/admins/2fa/status", get(admins::get_admin_2fa_status))
+        .route("/api/admins/2fa/setup", post(admins::setup_admin_2fa))
+        .route("/api/admins/2fa/verify-enable", post(admins::verify_enable_admin_2fa))
+        .route("/api/admins/2fa/disable", post(admins::disable_admin_2fa))
         .route("/api/admins", get(admins::list_admins).post(admins::create_admin))
         .route("/api/admins/{id}", delete(admins::delete_admin))
         .route("/api/admins/users/{id}/verify", post(auth_records::manual_verify_user_default))

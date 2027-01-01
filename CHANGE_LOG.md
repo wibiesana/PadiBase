@@ -6,6 +6,14 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 
 ## [Unreleased]
 
+### 🔐 Admin Studio 2FA (Google Authenticator / TOTP)
+
+- **Added Two-Factor Authentication for PadiBase Studio Admin Login (`src/api/admins.rs`, `src/api/router.rs`, `ui/src/stores/auth.js`, `ui/src/pages/auth/IndexPage.vue`, `ui/src/pages/settings/IndexPage.vue`)**:
+  - Added per-admin RFC 6238 TOTP 2FA stored in system settings (`admin_totp` / `admin_totp_pending`) — zero schema migration required across SQLite, MySQL, MariaDB, and PostgreSQL, with automatic cleanup on `delete_admin`.
+  - Added endpoints `POST /api/admins/auth-verify-2fa`, `GET /api/admins/2fa/status`, `POST /api/admins/2fa/setup`, `POST /api/admins/2fa/verify-enable`, and `POST /api/admins/2fa/disable` (with short-lived 5-minute `admin_2fa_pending` challenge JWT and replay protection via `lastUsedStep`).
+  - Added `ADMIN_2FA_SKIP_LOCAL` support in `.env` (default `true`) to bypass 2FA on direct loopback connections while always enforcing it on remote/proxied requests (never trusting proxied `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` / `Forwarded` headers).
+  - Updated Studio login screen (`/_padibase/`) with a 2-step 6-digit authenticator verification form, and added a **Two-Factor Authentication (Google Authenticator)** card under **Settings → Superusers** (keeps secrets 100% local with copyable Base32 key & `otpauth://` URI — no external QR API calls).
+
 ---
 
 ## [0.1.10] - 2027-01-01

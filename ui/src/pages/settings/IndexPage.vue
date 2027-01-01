@@ -407,6 +407,136 @@
               </button>
             </div>
           </div>
+
+          <!-- Two-Factor Authentication (Google Authenticator / TOTP) -->
+          <div class="settings-card">
+            <div class="settings-card-header">
+              <div class="settings-card-title-wrap">
+                <span class="settings-card-icon"><i class="fa-solid fa-shield-halved"></i></span>
+                <div>
+                  <div class="settings-card-title">Two-Factor Authentication (Google Authenticator)</div>
+                  <div class="settings-card-subtitle">
+                    Protect your Studio login with a 6-digit TOTP code. Skips 2FA on direct localhost access by default (set <code>ADMIN_2FA_SKIP_LOCAL=false</code> in <code>.env</code> to enforce locally).
+                  </div>
+                </div>
+              </div>
+              <span
+                class="tag is-small has-text-weight-bold"
+                :class="admin2fa.enabled ? 'is-success is-light' : 'is-dark'"
+              >
+                {{ admin2fa.enabled ? 'Enabled' : 'Disabled' }}
+              </span>
+            </div>
+
+            <div class="settings-card-body">
+              <template v-if="!admin2fa.enabled && !admin2fa.setup">
+                <p class="is-size-7 has-text-grey mb-3">
+                  Recommended for production servers exposed to the internet. Works offline with Google Authenticator, Authy, or 1Password.
+                </p>
+                <button
+                  type="button"
+                  class="button is-primary is-small rounded-borders"
+                  :class="{ 'is-loading': admin2fa.loading }"
+                  :disabled="admin2fa.loading"
+                  @click="startAdmin2faSetup"
+                >
+                  <i class="fa-solid fa-key text-caption-10"></i>
+                  <span>Enable Google Authenticator 2FA</span>
+                </button>
+              </template>
+
+              <template v-else-if="!admin2fa.enabled && admin2fa.setup">
+                <div class="is-size-7 mb-2">
+                  Add this secret key manually in Google Authenticator (or copy the <code>otpauth://</code> URI). Secrets stay local and are never sent to external QR services.
+                </div>
+                <div class="mb-3">
+                  <label class="settings-field-label">Secret Key (Base32)</label>
+                  <div class="is-flex is-gap-2 is-align-items-center">
+                    <input
+                      class="input is-small is-family-monospace"
+                      type="text"
+                      readonly
+                      :value="admin2fa.setup.secret"
+                    />
+                    <button type="button" class="button is-dark is-outlined is-small" @click="copy2faText(admin2fa.setup.secret, 'Secret key')">
+                      Copy
+                    </button>
+                  </div>
+                </div>
+                <div class="mb-3">
+                  <label class="settings-field-label">otpauth:// URI</label>
+                  <div class="is-flex is-gap-2 is-align-items-center">
+                    <input
+                      class="input is-small is-family-monospace"
+                      type="text"
+                      readonly
+                      :value="admin2fa.setup.otpauthUri"
+                    />
+                    <button type="button" class="button is-dark is-outlined is-small" @click="copy2faText(admin2fa.setup.otpauthUri, 'otpauth URI')">
+                      Copy
+                    </button>
+                  </div>
+                </div>
+                <div class="is-flex is-gap-2 is-align-items-flex-end is-flex-wrap-wrap">
+                  <div style="min-width: 180px;">
+                    <label class="settings-field-label">6-Digit Code</label>
+                    <input
+                      v-model="admin2fa.code"
+                      class="input is-small is-family-monospace"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="6"
+                      placeholder="123456"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="button is-primary is-small rounded-borders"
+                    :class="{ 'is-loading': admin2fa.loading }"
+                    :disabled="admin2fa.loading"
+                    @click="verifyEnableAdmin2fa"
+                  >
+                    Verify &amp; Activate
+                  </button>
+                  <button
+                    type="button"
+                    class="button is-dark is-outlined is-small rounded-borders"
+                    :disabled="admin2fa.loading"
+                    @click="admin2fa.setup = null; admin2fa.code = ''"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </template>
+
+              <template v-else>
+                <p class="is-size-7 has-text-grey mb-3">
+                  Google Authenticator 2FA is active for your account.
+                  <span v-if="admin2fa.skipLocal">Direct localhost access skips 2FA (<code>ADMIN_2FA_SKIP_LOCAL=true</code>).</span>
+                </p>
+                <div class="is-flex is-gap-2 is-align-items-flex-end is-flex-wrap-wrap">
+                  <div style="min-width: 220px;">
+                    <label class="settings-field-label">Confirm Password to Disable</label>
+                    <input
+                      v-model="admin2fa.disablePassword"
+                      class="input is-small"
+                      type="password"
+                      placeholder="Current admin password"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="button is-danger is-outlined is-small rounded-borders"
+                    :class="{ 'is-loading': admin2fa.loading }"
+                    :disabled="admin2fa.loading || !admin2fa.disablePassword"
+                    @click="disableAdmin2fa"
+                  >
+                    Disable 2FA
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
         </div>
 
         <!-- 4. Backups & Restore -->
@@ -1137,6 +1267,7 @@ watch(activeTab, (tab) => {
 })
 
 onMounted(async () => {
+  fetchAdmin2faStatus()
   try {
     const res = await apiFetch('/api/settings')
     if (res && typeof res === 'object') {
@@ -1520,6 +1651,86 @@ function exportSchemaJson() {
   a.download = 'padi_schema.json'
   a.click()
   URL.revokeObjectURL(url)
+}
+
+const admin2fa = ref({
+  enabled: false,
+  skipLocal: false,
+  loading: false,
+  setup: null,
+  code: '',
+  disablePassword: '',
+})
+
+async function fetchAdmin2faStatus() {
+  try {
+    const res = await apiFetch('/api/admins/2fa/status')
+    admin2fa.value.enabled = Boolean(res?.enabled)
+    admin2fa.value.skipLocal = Boolean(res?.skipLocal)
+  } catch {
+    // Non-fatal if endpoint unavailable on older server
+  }
+}
+
+async function startAdmin2faSetup() {
+  admin2fa.value.loading = true
+  try {
+    const res = await apiFetch('/api/admins/2fa/setup', { method: 'POST' })
+    admin2fa.value.setup = res
+    admin2fa.value.code = ''
+  } catch (err) {
+    ui.notify({ type: 'negative', message: err?.message || 'Failed to start 2FA setup' })
+  } finally {
+    admin2fa.value.loading = false
+  }
+}
+
+async function verifyEnableAdmin2fa() {
+  if (!admin2fa.value.code.trim()) {
+    ui.notify({ type: 'warning', message: 'Enter the 6-digit code from your authenticator app.' })
+    return
+  }
+  admin2fa.value.loading = true
+  try {
+    await apiFetch('/api/admins/2fa/verify-enable', {
+      method: 'POST',
+      body: { code: admin2fa.value.code.trim() },
+    })
+    admin2fa.value.enabled = true
+    admin2fa.value.setup = null
+    admin2fa.value.code = ''
+    ui.notify({ type: 'positive', message: 'Google Authenticator 2FA enabled.' })
+  } catch (err) {
+    ui.notify({ type: 'negative', message: err?.message || 'Invalid 6-digit code' })
+  } finally {
+    admin2fa.value.loading = false
+  }
+}
+
+async function disableAdmin2fa() {
+  admin2fa.value.loading = true
+  try {
+    await apiFetch('/api/admins/2fa/disable', {
+      method: 'POST',
+      body: { password: admin2fa.value.disablePassword },
+    })
+    admin2fa.value.enabled = false
+    admin2fa.value.disablePassword = ''
+    ui.notify({ type: 'positive', message: 'Google Authenticator 2FA disabled.' })
+  } catch (err) {
+    ui.notify({ type: 'negative', message: err?.message || 'Failed to disable 2FA' })
+  } finally {
+    admin2fa.value.loading = false
+  }
+}
+
+async function copy2faText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ui.notify({ type: 'positive', message: `${label} copied to clipboard.` })
+  } catch {
+    ui.notify({ type: 'negative', message: `Could not copy ${label}.` })
+  }
 }
 </script>
 

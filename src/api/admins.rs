@@ -1,11 +1,12 @@
 use axum::{
-    extract::{Path, State},
+    extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::net::SocketAddr;
 
 use crate::core::app::AppState;
 use crate::core::auth::{burn_dummy_verify, create_jwt_with_key, require_admin, verify_password};
@@ -28,8 +29,55 @@ pub struct AdminResponse {
     pub updated: String,
 }
 
+const ADMIN_2FA_PENDING_ROLE: &str = "admin_2fa_pending";
+
+fn admin_2fa_skip_local_enabled() -> bool {
+    crate::core::env::Env::get_bool("ADMIN_2FA_SKIP_LOCAL", true)
+}
+
+fn is_direct_loopback(headers: &HeaderMap, peer: SocketAddr) -> bool {
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    // Never treat proxied requests as local loopback even if the reverse proxy connects from 127.0.0.1
+    !headers.contains_key("x-forwarded-for")
+        && !headers.contains_key("x-real-ip")
+        && !headers.contains_key("cf-connecting-ip")
+        && !headers.contains_key("forwarded")
+}
+
+fn get_admin_totp_entry(settings: &serde_json::Value, admin_id: &str) -> Option<(bool, String, i64)> {
+    let entry = settings.get("admin_totp")?.get(admin_id)?;
+    let enabled = entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+    let secret = entry.get("secret").and_then(|v| v.as_str())?.trim().to_string();
+    if secret.is_empty() {
+        return None;
+    }
+    let last_used_step = entry.get("lastUsedStep").and_then(|v| v.as_i64()).unwrap_or(-1);
+    Some((enabled, secret, last_used_step))
+}
+
+fn get_admin_totp_pending(settings: &serde_json::Value, admin_id: &str) -> Option<String> {
+    let secret = settings
+        .get("admin_totp_pending")?
+        .get(admin_id)?
+        .as_str()?
+        .trim()
+        .to_string();
+    if secret.is_empty() { None } else { Some(secret) }
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub async fn auth_with_password(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(payload): Json<AuthWithPasswordRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     let admin = match state
@@ -60,6 +108,41 @@ pub async fn auth_with_password(
         ));
     }
 
+    // Check if 2FA (Google Authenticator / TOTP) is enabled for this admin
+    let settings = get_system_settings(&state.db).await.unwrap_or_else(|_| json!({}));
+    let totp_entry = get_admin_totp_entry(&settings, &admin.id);
+    let skip_local = admin_2fa_skip_local_enabled() && is_direct_loopback(&headers, peer);
+    if let Some((true, _, _)) = totp_entry {
+        if !skip_local {
+            let remember_flag = match payload.remember {
+                Some(false) => "remember:false",
+                Some(true) => "remember:true",
+                None => "remember:default",
+            };
+            let mfa_token = crate::core::auth::create_jwt_with_session(
+                &admin.id,
+                &admin.email,
+                ADMIN_2FA_PENDING_ROLE,
+                None,
+                1,
+                Some(&admin.token_key),
+                Some(remember_flag),
+            )
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "code": 500, "message": e.to_string() })),
+                )
+            })?;
+            return Ok(Json(json!({
+                "requires2fa": true,
+                "method": "totp",
+                "mfaToken": mfa_token,
+                "email": admin.email,
+            })));
+        }
+    }
+
     let token = create_jwt_with_key(
         &admin.id,
         &admin.email,
@@ -84,6 +167,336 @@ pub async fn auth_with_password(
             created: admin.created,
             updated: admin.updated,
         }
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct VerifyAdmin2faRequest {
+    #[serde(rename = "mfaToken")]
+    pub mfa_token: String,
+    pub code: String,
+}
+
+/// POST /api/admins/auth-verify-2fa - Completes step 2 of admin login using a 6-digit TOTP code.
+pub async fn auth_verify_2fa(
+    State(state): State<AppState>,
+    Json(payload): Json<VerifyAdmin2faRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let claims = crate::core::auth::verify_jwt(payload.mfa_token.trim()).map_err(|_| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "2FA session expired. Please sign in again." })),
+        )
+    })?;
+    if claims.role != ADMIN_2FA_PENDING_ROLE || claims.collection_id.is_some() {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "Invalid 2FA challenge token." })),
+        ));
+    }
+    // Enforce short 5-minute window for the 2FA challenge token
+    let now_ts = chrono::Utc::now().timestamp();
+    if now_ts.saturating_sub(claims.iat) > 300 {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "2FA session expired. Please sign in again." })),
+        ));
+    }
+
+    let admin = state
+        .get_admin_by_email(&claims.email)
+        .await
+        .map_err(|e| {
+            tracing::error!("admin lookup failed: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": "Internal server error." })),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "code": 401, "message": "Invalid admin session." })),
+            )
+        })?;
+
+    if admin.id != claims.sub || claims.tk.as_deref() != Some(admin.token_key.as_str()) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "2FA session is no longer valid." })),
+        ));
+    }
+
+    let mut settings = get_system_settings(&state.db).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+    let Some((true, secret, last_used_step)) = get_admin_totp_entry(&settings, &admin.id) else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "2FA is not enabled for this admin account." })),
+        ));
+    };
+
+    let matched_step = crate::core::totp::verify_totp(&secret, &payload.code, now_unix_secs(), last_used_step)
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "code": 401, "message": "Invalid or already used 6-digit authenticator code." })),
+            )
+        })?;
+
+    if let Some(obj) = settings.as_object_mut() {
+        let totp_map = obj
+            .entry("admin_totp")
+            .or_insert_with(|| json!({}));
+        if let Some(map_obj) = totp_map.as_object_mut() {
+            map_obj.insert(
+                admin.id.clone(),
+                json!({
+                    "enabled": true,
+                    "secret": secret,
+                    "lastUsedStep": matched_step as i64,
+                }),
+            );
+        }
+        obj.remove("runtime_env");
+        obj.remove("smtp");
+    }
+    let _ = save_system_settings(&state.db, settings).await;
+
+    let remember = match claims.ch.as_deref() {
+        Some("remember:false") => Some(false),
+        Some("remember:true") => Some(true),
+        _ => None,
+    };
+    let token = create_jwt_with_key(
+        &admin.id,
+        &admin.email,
+        "admin",
+        None,
+        crate::core::auth::admin_token_days(remember),
+        Some(&admin.token_key),
+    )
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+    crate::core::auth::prime_session_cache(None, &admin.id, Some(admin.token_key.clone()));
+
+    Ok(Json(json!({
+        "token": token,
+        "admin": AdminResponse {
+            id: admin.id,
+            email: admin.email,
+            created: admin.created,
+            updated: admin.updated,
+        }
+    })))
+}
+
+/// GET /api/admins/2fa/status - Returns whether Google Authenticator (TOTP) 2FA is enabled for the signed-in admin.
+pub async fn get_admin_2fa_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let claims = require_admin(&state, &headers).await?;
+    let settings = get_system_settings(&state.db).await.unwrap_or_else(|_| json!({}));
+    let enabled = matches!(get_admin_totp_entry(&settings, &claims.sub), Some((true, _, _)));
+    Ok(Json(json!({
+        "enabled": enabled,
+        "skipLocal": admin_2fa_skip_local_enabled(),
+    })))
+}
+
+/// POST /api/admins/2fa/setup - Generates a pending TOTP secret & otpauth URI for the signed-in admin.
+pub async fn setup_admin_2fa(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let claims = require_admin(&state, &headers).await?;
+    let secret = crate::core::totp::generate_base32_secret();
+    let issuer = format!("{} (Admin)", crate::core::env::Env::get_or("APP_NAME", "PadiBase"));
+    let otpauth_uri = crate::core::totp::build_otpauth_uri(&issuer, &claims.email, &secret);
+
+    let mut settings = get_system_settings(&state.db).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+    if let Some(obj) = settings.as_object_mut() {
+        let pending = obj
+            .entry("admin_totp_pending")
+            .or_insert_with(|| json!({}));
+        if let Some(p_obj) = pending.as_object_mut() {
+            p_obj.insert(claims.sub.clone(), json!(secret));
+        }
+        obj.remove("runtime_env");
+        obj.remove("smtp");
+    }
+    save_system_settings(&state.db, settings).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(json!({
+        "secret": secret,
+        "otpauthUri": otpauth_uri,
+        "issuer": issuer,
+        "account": claims.email,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct Admin2faCodeRequest {
+    pub code: String,
+}
+
+/// POST /api/admins/2fa/verify-enable - Verifies a 6-digit code against the pending secret and enables 2FA.
+pub async fn verify_enable_admin_2fa(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<Admin2faCodeRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let claims = require_admin(&state, &headers).await?;
+    let mut settings = get_system_settings(&state.db).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+    let Some(secret) = get_admin_totp_pending(&settings, &claims.sub) else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "No pending 2FA setup found. Start setup again." })),
+        ));
+    };
+
+    let matched_step = crate::core::totp::verify_totp(&secret, &payload.code, now_unix_secs(), -1)
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": 400, "message": "Invalid 6-digit authenticator code." })),
+            )
+        })?;
+
+    if let Some(obj) = settings.as_object_mut() {
+        if let Some(p_obj) = obj.get_mut("admin_totp_pending").and_then(|v| v.as_object_mut()) {
+            p_obj.remove(&claims.sub);
+        }
+        let totp_map = obj.entry("admin_totp").or_insert_with(|| json!({}));
+        if let Some(map_obj) = totp_map.as_object_mut() {
+            map_obj.insert(
+                claims.sub.clone(),
+                json!({
+                    "enabled": true,
+                    "secret": secret,
+                    "lastUsedStep": matched_step as i64,
+                }),
+            );
+        }
+        obj.remove("runtime_env");
+        obj.remove("smtp");
+    }
+    save_system_settings(&state.db, settings).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(json!({
+        "success": true,
+        "enabled": true,
+        "message": "Google Authenticator 2FA enabled for your admin account.",
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct DisableAdmin2faRequest {
+    pub password: String,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+/// POST /api/admins/2fa/disable - Disables TOTP 2FA after confirming the current admin password.
+pub async fn disable_admin_2fa(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<DisableAdmin2faRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let claims = require_admin(&state, &headers).await?;
+    let admin = state
+        .get_admin_by_email(&claims.email)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": 500, "message": e.to_string() })),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "code": 401, "message": "Admin account not found." })),
+            )
+        })?;
+
+    if !verify_password(&payload.password, &admin.password_hash) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": 400, "message": "Incorrect password." })),
+        ));
+    }
+
+    let mut settings = get_system_settings(&state.db).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    if let Some((true, secret, last_used_step)) = get_admin_totp_entry(&settings, &claims.sub) {
+        if let Some(ref code) = payload.code {
+            if !code.trim().is_empty()
+                && crate::core::totp::verify_totp(&secret, code, now_unix_secs(), last_used_step).is_none()
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "code": 400, "message": "Invalid 6-digit authenticator code." })),
+                ));
+            }
+        }
+    }
+
+    if let Some(obj) = settings.as_object_mut() {
+        if let Some(map_obj) = obj.get_mut("admin_totp").and_then(|v| v.as_object_mut()) {
+            map_obj.remove(&claims.sub);
+        }
+        if let Some(p_obj) = obj.get_mut("admin_totp_pending").and_then(|v| v.as_object_mut()) {
+            p_obj.remove(&claims.sub);
+        }
+        obj.remove("runtime_env");
+        obj.remove("smtp");
+    }
+    save_system_settings(&state.db, settings).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": 500, "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(json!({
+        "success": true,
+        "enabled": false,
+        "message": "Google Authenticator 2FA disabled.",
     })))
 }
 
@@ -257,6 +670,26 @@ pub async fn delete_admin(
         })?;
 
     crate::core::auth::invalidate_session_cache(&id);
+
+    // Clean up any TOTP 2FA metadata belonging to the deleted admin
+    if let Ok(mut settings) = get_system_settings(&state.db).await {
+        let mut changed = false;
+        if let Some(obj) = settings.as_object_mut() {
+            if let Some(map_obj) = obj.get_mut("admin_totp").and_then(|v| v.as_object_mut()) {
+                changed |= map_obj.remove(&id).is_some();
+            }
+            if let Some(p_obj) = obj.get_mut("admin_totp_pending").and_then(|v| v.as_object_mut()) {
+                changed |= p_obj.remove(&id).is_some();
+            }
+            if changed {
+                obj.remove("runtime_env");
+                obj.remove("smtp");
+            }
+        }
+        if changed {
+            let _ = save_system_settings(&state.db, settings).await;
+        }
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }

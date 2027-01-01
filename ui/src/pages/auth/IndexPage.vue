@@ -45,16 +45,30 @@
       <div class="auth-form-panel p-6 is-flex is-flex-direction-column is-justify-content-center padi-bg-surface">
         <div class="mb-5">
           <div class="tagline-sub is-size-7 has-text-weight-bold has-text-primary is-uppercase mb-1">
-            {{ auth.needsSetup ? 'FIRST SUPERUSER SETUP' : 'ADMIN AUTHENTICATION' }}
+            {{
+              auth.needsSetup
+                ? 'FIRST SUPERUSER SETUP'
+                : mfaChallenge
+                  ? 'TWO-FACTOR AUTHENTICATION'
+                  : 'ADMIN AUTHENTICATION'
+            }}
           </div>
           <h2 class="is-size-4 has-text-weight-bold my-0">
-            {{ auth.needsSetup ? 'Create First Superuser' : 'Welcome to PadiBase' }}
+            {{
+              auth.needsSetup
+                ? 'Create First Superuser'
+                : mfaChallenge
+                  ? 'Enter Authenticator Code'
+                  : 'Welcome to PadiBase'
+            }}
           </h2>
           <p class="is-size-7 has-text-grey-light mt-1 mb-0">
             {{
               auth.needsSetup
                 ? 'Initialize your PadiBase Studio instance by creating your primary administrator account.'
-                : 'Sign in with your superuser credentials to access Studio.'
+                : mfaChallenge
+                  ? `Enter the 6-digit code from Google Authenticator for ${mfaChallenge.email}.`
+                  : 'Sign in with your superuser credentials to access Studio.'
             }}
           </p>
         </div>
@@ -63,7 +77,43 @@
           {{ errorMsg }}
         </b-message>
 
-        <form @submit.prevent="handleSubmit" class="is-flex is-flex-direction-column is-gap-3">
+        <form v-if="mfaChallenge" @submit.prevent="handleVerify2fa" class="is-flex is-flex-direction-column is-gap-3">
+          <b-field label="6-Digit Authenticator Code">
+            <b-input
+              v-model="totpCode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              required
+              placeholder="123456"
+            />
+          </b-field>
+
+          <div class="pt-1 is-flex is-flex-direction-column is-gap-2">
+            <b-button
+              native-type="submit"
+              type="is-primary"
+              expanded
+              :loading="submitting"
+              :disabled="submitting"
+            >
+              <span>Verify &amp; Sign In</span>
+              <i class="fa-solid fa-shield-halved ml-1"></i>
+            </b-button>
+            <b-button
+              type="is-dark"
+              outlined
+              expanded
+              :disabled="submitting"
+              @click="resetMfaChallenge"
+            >
+              Back to Sign In
+            </b-button>
+          </div>
+        </form>
+
+        <form v-else @submit.prevent="handleSubmit" class="is-flex is-flex-direction-column is-gap-3">
           <b-field label="Admin Email">
             <b-input
               v-model="email"
@@ -138,6 +188,8 @@ const confirmPassword = ref('')
 const rememberMe = ref(true)
 const submitting = ref(false)
 const errorMsg = ref('')
+const mfaChallenge = ref(null)
+const totpCode = ref('')
 
 onMounted(async () => {
   await auth.checkAuthStatus()
@@ -145,6 +197,27 @@ onMounted(async () => {
     router.replace('/')
   }
 })
+
+function resetMfaChallenge() {
+  mfaChallenge.value = null
+  totpCode.value = ''
+  errorMsg.value = ''
+}
+
+async function handleVerify2fa() {
+  if (!mfaChallenge.value?.mfaToken) return
+  errorMsg.value = ''
+  submitting.value = true
+  try {
+    await auth.verify2fa(mfaChallenge.value.mfaToken, totpCode.value, rememberMe.value)
+    ui.notify({ type: 'positive', message: 'Signed in successfully.' })
+    router.replace('/')
+  } catch (err) {
+    errorMsg.value = err?.message || 'Invalid authenticator code'
+  } finally {
+    submitting.value = false
+  }
+}
 
 async function handleSubmit() {
   errorMsg.value = ''
@@ -159,7 +232,12 @@ async function handleSubmit() {
       await auth.setupFirstAdmin(email.value, password.value, rememberMe.value)
       ui.notify({ type: 'positive', message: 'Superuser created! Welcome to PadiBase Studio.' })
     } else {
-      await auth.login(email.value, password.value, rememberMe.value)
+      const result = await auth.login(email.value, password.value, rememberMe.value)
+      if (result?.requires2fa) {
+        mfaChallenge.value = result
+        totpCode.value = ''
+        return
+      }
       ui.notify({ type: 'positive', message: 'Signed in successfully.' })
     }
     router.replace('/')
