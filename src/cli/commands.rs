@@ -3634,7 +3634,7 @@ async fn handle_admin_cli(state: &AppState, action: AdminCommands) -> Result<()>
             let hash = crate::core::auth::hash_password(&password)?;
             let new_tk = uuid::Uuid::new_v4().to_string();
             let now = chrono::Utc::now().to_rfc3339();
-            let affected = state
+            let (affected, _) = state
                 .db
                 .execute(
                     "UPDATE `_admins` SET `passwordHash` = ?, `tokenKey` = ?, `updated` = ? WHERE `email` = ?",
@@ -3888,7 +3888,7 @@ async fn handle_sql_cli(state: &AppState, query: &str, execute: bool) -> Result<
         anyhow::bail!("SQL query cannot be empty.");
     }
     if execute {
-        let affected = state.db.execute(trimmed, &[]).await?;
+        let (affected, _) = state.db.execute(trimmed, &[]).await?;
         println!("\x1b[32m✓ Executed successfully ({} row(s) affected).\x1b[0m", affected);
     } else {
         let rows = state.db.fetch_all(trimmed, &[]).await?;
