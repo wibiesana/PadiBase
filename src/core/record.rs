@@ -304,6 +304,58 @@ fn remove_key_ci(map: &mut Map<String, Value>, target: &str) -> Option<Value> {
     map.remove(&key)
 }
 
+fn resolve_field_max_length(field: &crate::core::schema::SchemaField) -> Option<usize> {
+    if let Some(len) = field.options.get("length").and_then(|v| v.as_u64()) {
+        if len > 0 {
+            return Some(len as usize);
+        }
+    }
+    let sql_type = field
+        .options
+        .get("sqlType")
+        .or_else(|| field.options.get("nativeType"))
+        .and_then(|v| v.as_str())?
+        .trim()
+        .to_ascii_uppercase();
+    if sql_type.starts_with("VARCHAR(")
+        || sql_type.starts_with("CHAR(")
+        || sql_type.starts_with("CHARACTER VARYING(")
+    {
+        return sql_type
+            .split_once('(')
+            .and_then(|(_, rest)| rest.split(')').next())
+            .and_then(|num| num.trim().parse::<usize>().ok())
+            .filter(|n| *n > 0);
+    }
+    None
+}
+
+fn validate_payload_lengths(col: &Collection, payload: &Map<String, Value>) -> Result<()> {
+    for field in &col.schema {
+        let Some(max_len) = resolve_field_max_length(field) else {
+            continue;
+        };
+        let Some(Value::String(s)) = payload.get(&field.name).or_else(|| {
+            payload
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&field.name))
+                .map(|(_, v)| v)
+        }) else {
+            continue;
+        };
+        let actual = s.chars().count();
+        if actual > max_len {
+            return Err(anyhow!(
+                "Field '{}' exceeds maximum length of {} characters (got {}).",
+                field.name,
+                max_len,
+                actual
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub async fn create_record(
     pool: &DbPool,
     col: &Collection,
@@ -313,6 +365,7 @@ pub async fn create_record(
     let now = Utc::now().to_rfc3339();
 
     apply_schema_defaults(col, &mut payload);
+    validate_payload_lengths(col, &payload)?;
 
     // Primary key detection (treat null, empty string, or 0 on auto-increment as None)
     let custom_id = payload
@@ -607,6 +660,7 @@ pub async fn update_record(
     }
     sanitize_blame_column(&meta, &mut payload, "updated_by");
     normalize_payload_for_metadata(&meta, &mut payload, false)?;
+    validate_payload_lengths(col, &payload)?;
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {
@@ -713,6 +767,7 @@ pub async fn create_record_tx(
     let now = Utc::now().to_rfc3339();
 
     apply_schema_defaults(col, &mut payload);
+    validate_payload_lengths(col, &payload)?;
 
     let custom_id = payload
         .get(&meta.pk_column)
@@ -905,6 +960,7 @@ pub async fn update_record_tx(
     }
     sanitize_blame_column(&meta, &mut payload, "updated_by");
     normalize_payload_for_metadata(&meta, &mut payload, false)?;
+    validate_payload_lengths(col, &payload)?;
 
     if col.collection_type == CollectionType::Auth {
         if let Some(pass_val) = remove_key_ci(&mut payload, "password") {

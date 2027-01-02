@@ -230,6 +230,7 @@
               :use-html5-validation="false"
               custom-class="is-family-monospace"
               :required="!!field.required"
+              :maxlength="getFieldMaxLength(field)"
               :placeholder="`Enter ${field.name}...`"
               @update:model-value="clearFieldError(field.name)"
             />
@@ -244,6 +245,7 @@
               :use-html5-validation="false"
               custom-class="is-family-monospace"
               :required="!!field.required"
+              :maxlength="getFieldMaxLength(field)"
               :placeholder="`https://...`"
               @update:model-value="clearFieldError(field.name)"
             />
@@ -258,6 +260,7 @@
               :use-html5-validation="false"
               custom-class="is-family-monospace"
               :required="!!field.required"
+              :maxlength="getFieldMaxLength(field)"
               :placeholder="`Enter ${field.name}...`"
               @update:model-value="clearFieldError(field.name)"
             />
@@ -475,6 +478,22 @@ function getFieldKind(field) {
 
 function getSqlTypeUpper(field) {
   return String(field?.options?.sqlType || '').toUpperCase()
+}
+
+function getFieldMaxLength(field) {
+  const optLen = Number(field?.options?.length)
+  if (Number.isInteger(optLen) && optLen > 0) {
+    return optLen
+  }
+  const sql = getSqlTypeUpper(field)
+  const match = sql.match(/^(?:VARCHAR|CHAR|CHARACTER VARYING)\((\d+)\)/)
+  if (match) {
+    const parsed = Number(match[1])
+    if (Number.isInteger(parsed) && parsed > 0) {
+      return parsed
+    }
+  }
+  return undefined
 }
 
 function isFloatField(field) {

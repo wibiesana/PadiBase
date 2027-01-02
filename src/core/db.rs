@@ -2520,6 +2520,7 @@ pub async fn introspect_table_columns(pool: &DbPool, table_name: &str) -> Result
                     c.column_name, 
                     c.data_type, 
                     c.udt_name, 
+                    c.character_maximum_length,
                     c.is_nullable, 
                     c.column_default,
                     CASE WHEN tc.constraint_type = 'PRIMARY KEY' THEN 1 ELSE 0 END AS is_pk,
@@ -2551,7 +2552,14 @@ pub async fn introspect_table_columns(pool: &DbPool, table_name: &str) -> Result
                 continue;
             }
             let data_type = json_get_str(&r, "data_type").to_lowercase();
-            let col_type = json_get_str(&r, "udt_name").to_lowercase();
+            let raw_udt = json_get_str(&r, "udt_name").to_lowercase();
+            let char_max_len = json_get_i64(&r, "character_maximum_length");
+            let col_type = if char_max_len > 0 && (raw_udt == "varchar" || raw_udt == "bpchar") {
+                let base = if raw_udt == "bpchar" { "char" } else { "varchar" };
+                format!("{}({})", base, char_max_len)
+            } else {
+                raw_udt
+            };
             let is_nullable = json_get_str(&r, "is_nullable").eq_ignore_ascii_case("YES");
             let dflt = json_get_opt_str(&r, "column_default");
             let is_pk = json_get_i64(&r, "is_pk") > 0;
@@ -2654,6 +2662,31 @@ pub async fn get_existing_table_columns(pool: &DbPool, table_name: &str) -> Resu
     Ok(cols.into_iter().map(|c| c.name).collect())
 }
 
+fn extract_sql_type_options(col: &IntrospectedColumn) -> (Option<String>, Option<u64>) {
+    let raw = if !col.column_type.trim().is_empty() {
+        col.column_type.trim()
+    } else {
+        col.data_type.trim()
+    };
+    if raw.is_empty() {
+        return (None, None);
+    }
+    let upper = raw.to_ascii_uppercase();
+    // Parse N from VARCHAR(N), CHAR(N), or CHARACTER VARYING(N)
+    let length = if upper.starts_with("VARCHAR(")
+        || upper.starts_with("CHAR(")
+        || upper.starts_with("CHARACTER VARYING(")
+    {
+        upper
+            .split_once('(')
+            .and_then(|(_, rest)| rest.split(')').next())
+            .and_then(|num| num.trim().parse::<u64>().ok())
+    } else {
+        None
+    };
+    (Some(upper), length)
+}
+
 pub fn map_column_to_schema_field(col: &IntrospectedColumn) -> SchemaField {
     let type_lower = col.data_type.to_lowercase();
     let col_type_lower = col.column_type.to_lowercase();
@@ -2690,13 +2723,21 @@ pub fn map_column_to_schema_field(col: &IntrospectedColumn) -> SchemaField {
     };
 
     let required = !col.is_nullable && col.default_value.is_none() && !col.is_pk;
+    let mut opts = serde_json::Map::new();
+    let (sql_type_opt, length_opt) = extract_sql_type_options(col);
+    if let Some(st) = sql_type_opt {
+        opts.insert("sqlType".to_string(), serde_json::Value::String(st));
+    }
+    if let Some(len) = length_opt {
+        opts.insert("length".to_string(), serde_json::json!(len));
+    }
 
     SchemaField {
         name: col.name.clone(),
         field_type,
         required,
         unique: col.is_unique,
-        options: serde_json::json!({}),
+        options: serde_json::Value::Object(opts),
     }
 }
 
@@ -2821,11 +2862,32 @@ pub async fn sync_existing_tables(pool: &DbPool) -> Result<Vec<String>> {
                 if is_system_schema_field(&col_info.name) {
                     continue;
                 }
-                let already_has = existing_col
+                if let Some(existing_field) = existing_col
                     .schema
-                    .iter()
-                    .any(|f| f.name.eq_ignore_ascii_case(&col_info.name));
-                if !already_has {
+                    .iter_mut()
+                    .find(|f| f.name.eq_ignore_ascii_case(&col_info.name))
+                {
+                    if existing_field.field_type != FieldType::Relation {
+                        let (sql_type_opt, length_opt) = extract_sql_type_options(col_info);
+                        if !existing_field.options.is_object() {
+                            existing_field.options = serde_json::json!({});
+                        }
+                        if let Some(obj) = existing_field.options.as_object_mut() {
+                            if let Some(st) = sql_type_opt {
+                                if obj.get("sqlType").and_then(|v| v.as_str()) != Some(st.as_str()) {
+                                    obj.insert("sqlType".to_string(), serde_json::Value::String(st));
+                                    schema_updated = true;
+                                }
+                            }
+                            if let Some(len) = length_opt {
+                                if obj.get("length").and_then(|v| v.as_u64()) != Some(len) {
+                                    obj.insert("length".to_string(), serde_json::json!(len));
+                                    schema_updated = true;
+                                }
+                            }
+                        }
+                    }
+                } else {
                     existing_col.schema.push(map_column_to_schema_field(col_info));
                     schema_updated = true;
                 }

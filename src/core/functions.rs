@@ -1675,6 +1675,8 @@ Add an `"indexes"` array on any table definition in `./migrations/*.json`:
 
 `text`, `number`, `bool`, `email`, `url`, `date`, `json`, `select` (alias: `enum`), `file`, `relation`
 
+*(Aliases like `varchar`, `char`, `string`, `int`, `integer`, `bigint`, `decimal` are accepted; to preserve exact SQL column length/type in Studio UI and cross-DB length validation, include `"options": { "sqlType": "VARCHAR(50)", "length": 50 }` or `"options": { "sqlType": "INT" }`.)*
+
 ### Select / Enum Field Format
 ```json
 {

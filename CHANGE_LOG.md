@@ -6,6 +6,13 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 
 ## [Unreleased]
 
+### 🗄️ Schema Sync & Validation
+
+- **Cross-DB `VARCHAR(N)` / `sqlType` Introspection & Length Validation (`src/core/db.rs`, `src/core/record.rs`, `ui/src/pages/table/_record.vue`)**:
+  - Updated `map_column_to_schema_field` and `sync_collections_from_database` to preserve `options.sqlType` and `options.length` for physical `VARCHAR(N)` / `CHAR(N)` / numeric columns (including backfilling existing non-relation columns during **Sync from Database**).
+  - Updated PostgreSQL column introspection (`introspect_table_columns`) to read `c.character_maximum_length` and reconstruct `varchar(N)` / `char(N)` in `column_type`, matching SQLite, MySQL, and MariaDB.
+  - Added server-side length validation (`validate_payload_lengths`) in `create_record`, `update_record`, `create_record_tx`, and `update_record_tx` (returning HTTP `400` when exceeded, including on SQLite) and `:maxlength` binding on `text`, `email`, and `url` inputs in `_record.vue`.
+
 ### 🔐 Security Hardening
 
 - **SSRF Guard for `ctx.http` & HTTP Cron Jobs (`src/core/net_guard.rs`, `src/core/functions.rs`, `src/core/cron.rs`)**: outbound requests to loopback, private (RFC 1918), link-local (cloud metadata `169.254.169.254`), CGNAT, IPv6 unique-local/link-local, and `localhost`/`*.local`/`*.internal` hosts are now blocked (URL pre-check, DNS-result filtering against DNS rebinding, and redirect validation). Relative `/api/...` self-calls stay allowed. Set `HTTP_ALLOW_PRIVATE_NETWORKS=true` to opt out.
