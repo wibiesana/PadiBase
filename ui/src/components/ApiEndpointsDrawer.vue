@@ -555,13 +555,15 @@
                     :
                   </div>
 
-                  <CodeEditor
-                    :model-value="resourceJsonPreview"
-                    lang="json"
-                    :rows="18"
-                    :line-numbers="false"
-                    readonly
-                  />
+                  <div class="resource-json-preview-wrap">
+                    <CodeEditor
+                      :model-value="resourceJsonPreview"
+                      lang="json"
+                      :rows="18"
+                      :line-numbers="false"
+                      readonly
+                    />
+                  </div>
 
                   <div class="is-flex is-align-items-center is-justify-content-space-between pt-1 padi-border-t has-text-grey text-caption-10">
                     <span>Reflects active columns &amp; relations</span>
@@ -3639,6 +3641,26 @@ async function exportAll(format = 'postman') {
   font-size: 18px;
   background: rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
+}
+
+.resource-json-preview-wrap {
+  flex: 1 1 auto;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+}
+
+.resource-json-preview-wrap :deep(.padi-code-editor) {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 280px;
+  max-height: none;
+}
+
+.resource-json-preview-wrap :deep(.padi-ce-stage) {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 280px;
 }
 </style>
 

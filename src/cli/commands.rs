@@ -150,6 +150,11 @@ pub enum Commands {
         #[arg(short, long)]
         force: bool,
     },
+    /// Manage Realtime SSE streaming (`on` / `off` per table or `--all`, and `status`)
+    Realtime {
+        #[command(subcommand)]
+        action: RealtimeCommands,
+    },
     /// Inspect and modify Auth Methods settings for auth tables (development mode only)
     Auth {
         #[command(subcommand)]
@@ -891,6 +896,11 @@ pub async fn run_cli() -> Result<()> {
         Commands::Refresh { url, token } => {
             Env::load(".env");
             refresh_cache_cli(&data_dir, db_url.as_deref(), url.as_deref(), token.as_deref()).await?;
+        }
+        Commands::Realtime { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_realtime_cli(&state, action).await?;
         }
         Commands::Auth { action } => {
             Env::load(".env");
@@ -2954,5 +2964,119 @@ async fn refresh_cache_cli(
         "\x1b[32m✓ Server cache refreshed at {} (schema, settings, cron, {} JS function(s) cleared, AI context synced).\x1b[0m",
         base_url, cleared_functions
     );
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum RealtimeCommands {
+    /// Show Realtime SSE status for all tables or a specific table
+    #[command(alias = "list")]
+    Status {
+        /// Optional table name (if omitted, lists all tables)
+        table: Option<String>,
+    },
+    /// Enable Realtime SSE for a table or all tables (--all)
+    On {
+        /// Target table name (omit when using --all)
+        table: Option<String>,
+        /// Enable Realtime SSE on all tables
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+    /// Disable Realtime SSE for a table or all tables (--all)
+    Off {
+        /// Target table name (omit when using --all)
+        table: Option<String>,
+        /// Disable Realtime SSE on all tables
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+}
+
+async fn handle_realtime_cli(state: &AppState, action: RealtimeCommands) -> Result<()> {
+    match action {
+        RealtimeCommands::Status { table } => {
+            let collections = list_collections(&state.db).await?;
+            let filtered: Vec<_> = match table.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(name) => collections
+                    .into_iter()
+                    .filter(|c| c.name.eq_ignore_ascii_case(name) || c.id == name)
+                    .collect(),
+                None => collections,
+            };
+            if filtered.is_empty() {
+                if let Some(name) = table {
+                    anyhow::bail!("Table '{}' not found.", name);
+                }
+                println!("No tables found.");
+                return Ok(());
+            }
+            println!("Realtime SSE status ({} table(s)):", filtered.len());
+            for col in filtered {
+                let badge = if col.realtime {
+                    "\x1b[32mON\x1b[0m"
+                } else {
+                    "\x1b[90mOFF\x1b[0m"
+                };
+                println!("  - {:<32} [{}]", col.name, badge);
+            }
+            Ok(())
+        }
+        RealtimeCommands::On { table, all } => {
+            set_realtime_cli(state, table.as_deref(), all, true).await
+        }
+        RealtimeCommands::Off { table, all } => {
+            set_realtime_cli(state, table.as_deref(), all, false).await
+        }
+    }
+}
+
+async fn set_realtime_cli(
+    state: &AppState,
+    table: Option<&str>,
+    all: bool,
+    enabled: bool,
+) -> Result<()> {
+    let label = if enabled { "ON" } else { "OFF" };
+    if all {
+        let collections = list_collections(&state.db).await?;
+        let mut updated_count = 0usize;
+        for mut col in collections {
+            if col.realtime != enabled {
+                col.realtime = enabled;
+                col.updated = chrono::Utc::now().to_rfc3339();
+                save_collection_metadata(&state.db, &col).await?;
+                updated_count += 1;
+            }
+        }
+        println!(
+            "\x1b[32m✓ Realtime SSE set to {} for {} table(s) (updated {}).\x1b[0m",
+            label,
+            list_collections(&state.db).await?.len(),
+            updated_count
+        );
+        println!("Run `padibase refresh` so the running server reloads the updated settings.");
+        return Ok(());
+    }
+
+    let Some(name) = table.map(str::trim).filter(|s| !s.is_empty()) else {
+        anyhow::bail!(
+            "Specify a table name or pass --all (e.g. `padibase realtime {} posts` or `padibase realtime {} --all`).",
+            if enabled { "on" } else { "off" },
+            if enabled { "on" } else { "off" }
+        );
+    };
+
+    let Some(mut col) = get_collection_by_name_or_id(&state.db, name).await? else {
+        anyhow::bail!("Table '{}' not found.", name);
+    };
+    col.realtime = enabled;
+    col.updated = chrono::Utc::now().to_rfc3339();
+    save_collection_metadata(&state.db, &col).await?;
+    println!(
+        "\x1b[32m✓ Realtime SSE set to {} for table '{}'.\x1b[0m",
+        label, col.name
+    );
+    println!("Run `padibase refresh` so the running server reloads the updated settings.");
     Ok(())
 }

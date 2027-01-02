@@ -1282,6 +1282,7 @@ description: >-
   - `padibase refresh [--url <url>] [--token <jwt>]` — Refresh running server's in-memory schema/settings/cron cache, JS function source cache, and AI context without restarting (`POST /api/admins/cache/refresh`)
   - `padibase role list` / `padibase role add <name>` / `padibase role remove <name>` — Manage RBAC roles
   - `padibase resource get <table>` / `padibase resource set <table> --mode <disabled|all|custom> [--fields "id,name"] [--hide-fk true|false]` — Configure table resource fields, relation mode, and optional raw FK hiding (`hideForeignKeys`)
+  - `padibase realtime status [table]` / `padibase realtime on|off <table|--all>` — Inspect or toggle Realtime SSE per table or for all tables
   - `padibase auth show|register|password|otp|totp|oauth2|oauth2-set|oauth2-remove|mfa|session --table users` — Configure auth table `authOptions` including session policy (`multi`, `single`, `single_per_device`; development mode only)
   - `padibase email show|set|reset` — Inspect, customize, and reset email templates (development mode only)
   - `padibase cron list` / `padibase cron add <name> -s <schedule> -t <sql|http|function>` / `run` / `remove` / `enable` / `disable` — Manage scheduled cron jobs
@@ -1304,6 +1305,7 @@ description: >-
 | `padibase admin create` | **Dev & Prod** | Safe for bootstrapping/updating super admin accounts. |
 | `padibase role list\|add\|remove` | **Dev & Prod** | Safe; `list` is read-only, `add`/`remove` updates RBAC roles in `_params`. |
 | `padibase resource get\|set` | **Dev & Prod** | Safe; configures exposed fields & relation mode (`disabled` / `all` / `custom`) for a table. |
+| `padibase realtime status\|on\|off` | **Dev & Prod** | Safe; toggles Realtime SSE per table or `--all` (run `padibase refresh` afterward). |
 | `padibase cron list\|add\|enable\|disable\|remove\|run` | **Dev & Prod** | Safe for managing scheduled jobs; double-check SQL/function before `cron run` in prod. |
 | `padibase storage info\|list\|read` | **Dev & Prod** | Read-only inspection of storage buckets and files (supports local & S3). |
 | `padibase api-collection` | **Dev Only (Blocked in Prod)** | Enforced by `Env::is_development()`; refused when `APP_ENV=production`. |
