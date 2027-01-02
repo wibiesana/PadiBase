@@ -1006,6 +1006,7 @@ pub async fn refresh_cache(
 
     state.db.clear_all_schema_cache();
     let cleared_functions = crate::core::functions::clear_function_cache();
+    let _ = crate::core::cache::Cache::del_prefix("search:").await;
 
     let ai_context_synced = match crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
         Ok(()) => true,
