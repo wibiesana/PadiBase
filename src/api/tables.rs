@@ -313,3 +313,30 @@ pub async fn sync(
         "count": synced.len()
     })))
 }
+
+/// GET /api/tables/{name_or_id}/indexes - Lists physical indexes for a table.
+pub async fn list_indexes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name_or_id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_admin(&state, &headers).await?;
+    let col = get_collection_by_name_or_id(&state.db, &name_or_id)
+        .await
+        .map_err(|e| internal("Failed to look up collection", e))?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "code": 404, "message": "Collection not found." })),
+            )
+        })?;
+
+    let indexes = crate::core::db::introspect_table_indexes(&state.db, &col.name)
+        .await
+        .map_err(|e| internal("Failed to inspect table indexes", e))?;
+
+    Ok(Json(json!({
+        "table": col.name,
+        "items": indexes,
+    })))
+}

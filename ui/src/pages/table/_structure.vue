@@ -259,6 +259,15 @@
                   <span class="text-caption-11">Uniq</span>
                 </label>
 
+                <span
+                  v-if="getColumnIndexes(fld.name).length > 0"
+                  class="tag is-info is-light is-small is-flex-shrink-0 text-caption-10 has-text-weight-semibold"
+                  :title="`Indexed by: ${getColumnIndexes(fld.name).join(', ')}`"
+                >
+                  <i class="fa-solid fa-bolt-lightning mr-1"></i>
+                  Idx
+                </span>
+
                 <div class="is-flex-shrink-0 has-text-right">
                   <button
                     class="button is-danger is-small btn-del-sm rounded-borders"
@@ -310,6 +319,63 @@
                 <span>{{ t.label }}</span>
                 <span class="padi-type-sub is-family-monospace">{{ t.sub }}</span>
               </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Database Indexes (Read-Only Introspection) -->
+        <div v-if="!props.isNewTable && schemaForm.name" class="padi-bg-card padi-border p-4 padi-card-rounded">
+          <div class="is-flex is-align-items-center is-justify-content-space-between is-gap-2 mb-2">
+            <div class="is-size-7 has-text-weight-bold is-uppercase">
+              <i class="fa-solid fa-bolt-lightning has-text-info mr-1"></i>
+              Database Indexes
+              <span class="tag is-dark is-small ml-1">{{ tableIndexes.length }}</span>
+            </div>
+            <button
+              type="button"
+              class="button is-dark is-outlined is-small"
+              :class="{ 'is-loading': loadingIndexes }"
+              :disabled="loadingIndexes"
+              title="Refresh indexes from database"
+              @click="fetchTableIndexes(schemaForm.name)"
+            >
+              <i class="fa-solid fa-rotate text-caption-10"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+          <div v-if="loadingIndexes && tableIndexes.length === 0" class="is-size-7 has-text-grey">
+            Loading indexes...
+          </div>
+          <div v-else-if="indexesError" class="is-size-7 has-text-danger">
+            {{ indexesError }}
+          </div>
+          <div v-else-if="tableIndexes.length === 0" class="is-size-7 has-text-grey">
+            No indexes found on this table.
+          </div>
+          <div v-else class="is-flex is-flex-direction-column is-gap-1">
+            <div
+              v-for="idx in tableIndexes"
+              :key="idx.name"
+              class="p-2 padi-bg-surface padi-border rounded-borders is-flex is-align-items-center is-justify-content-space-between is-flex-wrap-wrap is-gap-2"
+            >
+              <div class="is-flex is-align-items-center is-gap-2 min-width-0">
+                <span
+                  class="tag is-small has-text-weight-bold is-flex-shrink-0"
+                  :class="idx.primary ? 'is-warning is-light' : idx.unique ? 'is-info is-light' : 'is-dark'"
+                >
+                  {{ idx.primary ? 'PRIMARY' : idx.unique ? 'UNIQUE' : 'INDEX' }}
+                </span>
+                <span class="is-size-7 is-family-monospace has-text-weight-semibold">{{ idx.name }}</span>
+              </div>
+              <div class="is-flex is-align-items-center is-flex-wrap-wrap is-gap-1">
+                <span
+                  v-for="colName in idx.columns"
+                  :key="colName"
+                  class="tag is-dark is-small is-family-monospace"
+                >
+                  {{ colName }}
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -421,6 +487,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useBuefyUi } from '@/utils/buefyUi'
+import { apiFetch } from '@/utils/api'
 import { useTablesStore } from '../../stores/table'
 import DeleteTableModal from './_deleteTable.vue'
 
@@ -550,9 +617,52 @@ watch(
       update_rule: c.updateRule ?? c.update_rule ?? '@request.auth.id != ""',
       delete_rule: c.deleteRule ?? c.delete_rule ?? '@request.auth.id != ""',
     }
+    fetchTableIndexes(c.name)
   },
   { immediate: true }
 )
+
+const tableIndexes = ref([])
+const loadingIndexes = ref(false)
+const indexesError = ref('')
+
+const indexedColumnsMap = computed(() => {
+  const map = new Map()
+  for (const idx of tableIndexes.value) {
+    for (const colName of idx.columns || []) {
+      const key = String(colName || '').trim().toLowerCase()
+      if (!key) continue
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(idx.name)
+    }
+  }
+  return map
+})
+
+function getColumnIndexes(colName) {
+  const key = String(colName || '').trim().toLowerCase()
+  return key ? (indexedColumnsMap.value.get(key) || []) : []
+}
+
+async function fetchTableIndexes(tableName) {
+  if (!tableName) {
+    tableIndexes.value = []
+    indexesError.value = ''
+    return
+  }
+  loadingIndexes.value = true
+  indexesError.value = ''
+  try {
+    const res = await apiFetch(`/api/tables/${encodeURIComponent(tableName)}/indexes`)
+    const items = Array.isArray(res) ? res : (res?.items ?? res?.data?.items ?? res?.item)
+    tableIndexes.value = Array.isArray(items) ? items : []
+  } catch (err) {
+    tableIndexes.value = []
+    indexesError.value = err?.message || 'Failed to load database indexes.'
+  } finally {
+    loadingIndexes.value = false
+  }
+}
 
 const DB_ENGINE_TYPES = {
   sqlite: {

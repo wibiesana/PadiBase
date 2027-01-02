@@ -3679,6 +3679,158 @@ pub async fn apply_custom_indexes(
     Ok(created)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TableIndexInfo {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    pub primary: bool,
+}
+
+/// Introspects physical indexes on a table across SQLite, PostgreSQL, MySQL, and MariaDB.
+pub async fn introspect_table_indexes(pool: &DbPool, table_name: &str) -> Result<Vec<TableIndexInfo>> {
+    if !is_safe_identifier(table_name) {
+        return Err(anyhow!("Invalid table name '{}'.", table_name));
+    }
+
+    if pool.is_sqlite() {
+        let list_sql = format!("PRAGMA index_list(`{}`);", table_name);
+        let rows = pool.fetch_all(&list_sql, &[]).await?;
+        let mut indexes = Vec::new();
+        for r in rows {
+            let name = json_get_str(&r, "name");
+            if name.is_empty() || !is_safe_identifier(&name) {
+                continue;
+            }
+            let unique = json_get_i64(&r, "unique") > 0;
+            let origin = json_get_str(&r, "origin");
+            let primary = origin.eq_ignore_ascii_case("pk");
+
+            let info_sql = format!("PRAGMA index_info(`{}`);", name);
+            let cols_rows = pool.fetch_all(&info_sql, &[]).await.unwrap_or_default();
+            let mut cols: Vec<(i64, String)> = cols_rows
+                .into_iter()
+                .filter_map(|cr| {
+                    let cname = json_get_str(&cr, "name");
+                    if cname.is_empty() {
+                        None
+                    } else {
+                        Some((json_get_i64(&cr, "seqno"), cname))
+                    }
+                })
+                .collect();
+            cols.sort_by_key(|(seq, _)| *seq);
+            indexes.push(TableIndexInfo {
+                name,
+                columns: cols.into_iter().map(|(_, c)| c).collect(),
+                unique,
+                primary,
+            });
+        }
+        return Ok(indexes);
+    }
+
+    if pool.is_postgres() {
+        let sql = r#"
+            SELECT
+                i.relname AS index_name,
+                ix.indisunique AS is_unique,
+                ix.indisprimary AS is_primary,
+                a.attname AS column_name,
+                ord.n AS seq_no
+            FROM pg_class t
+            JOIN pg_namespace ns ON ns.oid = t.relnamespace
+            JOIN pg_index ix ON t.oid = ix.indrelid
+            JOIN pg_class i ON i.oid = ix.indexrelid
+            JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS ord(attnum, n) ON TRUE
+            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ord.attnum
+            WHERE t.relkind = 'r' AND ns.nspname = 'public' AND t.relname = ?
+            ORDER BY i.relname ASC, ord.n ASC
+        "#;
+        let rows = pool.fetch_all(sql, &[Val::from(table_name)]).await?;
+        let mut ordered: Vec<TableIndexInfo> = Vec::new();
+        let mut pos_map: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for r in rows {
+            let name = json_get_str(&r, "index_name");
+            let col_name = json_get_str(&r, "column_name");
+            if name.is_empty() || col_name.is_empty() {
+                continue;
+            }
+            let unique = r.get("is_unique").and_then(|v| v.as_bool()).unwrap_or(false)
+                || json_get_i64(&r, "is_unique") > 0;
+            let primary = r.get("is_primary").and_then(|v| v.as_bool()).unwrap_or(false)
+                || json_get_i64(&r, "is_primary") > 0;
+            if let Some(&idx) = pos_map.get(&name) {
+                ordered[idx].columns.push(col_name);
+            } else {
+                pos_map.insert(name.clone(), ordered.len());
+                ordered.push(TableIndexInfo {
+                    name,
+                    columns: vec![col_name],
+                    unique,
+                    primary,
+                });
+            }
+        }
+        return Ok(ordered);
+    }
+
+    // MySQL / MariaDB (use information_schema.statistics for clean typed decoding on sqlx::Any)
+    let sql = r#"
+        SELECT
+            INDEX_NAME AS index_name,
+            COLUMN_NAME AS column_name,
+            NON_UNIQUE AS non_unique,
+            SEQ_IN_INDEX AS seq_in_index
+        FROM information_schema.statistics
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+        ORDER BY INDEX_NAME ASC, SEQ_IN_INDEX ASC
+    "#;
+    let rows = pool.fetch_all(sql, &[Val::from(table_name)]).await?;
+    let mut ordered: Vec<(String, bool, bool, Vec<(i64, String)>)> = Vec::new();
+    let mut pos_map: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for r in rows {
+        let name = json_get_str(&r, "index_name");
+        let name = if name.is_empty() { json_get_str(&r, "INDEX_NAME") } else { name };
+        let col_name = json_get_str(&r, "column_name");
+        let col_name = if col_name.is_empty() { json_get_str(&r, "COLUMN_NAME") } else { col_name };
+        if name.is_empty() || col_name.is_empty() {
+            continue;
+        }
+        let non_unique = if r.get("non_unique").is_some() {
+            json_get_i64(&r, "non_unique")
+        } else {
+            json_get_i64(&r, "NON_UNIQUE")
+        };
+        let seq = if r.get("seq_in_index").is_some() {
+            json_get_i64(&r, "seq_in_index")
+        } else {
+            json_get_i64(&r, "SEQ_IN_INDEX")
+        };
+        let unique = non_unique == 0;
+        let primary = name.eq_ignore_ascii_case("PRIMARY");
+        if let Some(&idx) = pos_map.get(&name) {
+            ordered[idx].3.push((seq, col_name));
+        } else {
+            pos_map.insert(name.clone(), ordered.len());
+            ordered.push((name, unique, primary, vec![(seq, col_name)]));
+        }
+    }
+    let result = ordered
+        .into_iter()
+        .map(|(name, unique, primary, mut cols)| {
+            cols.sort_by_key(|(s, _)| *s);
+            TableIndexInfo {
+                name,
+                columns: cols.into_iter().map(|(_, c)| c).collect(),
+                unique,
+                primary,
+            }
+        })
+        .collect();
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

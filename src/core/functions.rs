@@ -2364,6 +2364,7 @@ Each table automatically exposes short routes (`/api/{{table}}`) as well as `/ap
 | `GET` / `POST` | `/api/tables/sync` | Introspect DB tables & sync `_tables` (Admin) |
 | `PUT` | `/api/tables/import` | Import table schemas (Admin) |
 | `POST` / `PATCH` | `/api/tables/{{name_or_id}}/rename` | Rename a table (Admin) |
+| `GET` | `/api/tables/{{name_or_id}}/indexes` | List physical database indexes (`PRIMARY`, `UNIQUE`, `INDEX`) for a table (Admin; also `/api/collections/{{name_or_id}}/indexes`) |
 | `POST` | `/api/transactions` (or `/api/batch`) | Atomic multi-operation transaction |
 | `POST` | `/api/sql` (`/api/sql/query`, `/api/sql/execute`) | Execute raw SQL (Admin) |
 | `GET` | `/api/realtime` | Subscribe to Realtime SSE events |

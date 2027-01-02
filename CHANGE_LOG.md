@@ -13,6 +13,7 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
   - Updated PostgreSQL column introspection (`introspect_table_columns`) to read `c.character_maximum_length` and reconstruct `varchar(N)` / `char(N)` in `column_type`, matching SQLite, MySQL, and MariaDB.
   - Added server-side length validation (`validate_payload_lengths`) in `create_record`, `update_record`, `create_record_tx`, and `update_record_tx` (returning HTTP `400` when exceeded, including on SQLite) and `:maxlength` binding on `text`, `email`, and `url` inputs in `_record.vue`.
 - **Skip Auto-Populating `created_by` / `updated_by` for `_admins` (`src/api/records.rs`)**: Superuser actions (create, update, batch create) now leave blame columns `NULL` regardless of column type (`INT` or `VARCHAR`/`TEXT`), preventing `_admins` IDs from colliding with or violating foreign keys referencing app `users`.
+- **Database Indexes Viewer in Table Structure UI (`src/core/db.rs`, `src/api/tables.rs`, `src/api/router.rs`, `ui/src/pages/table/_structure.vue`)**: Added `introspect_table_indexes` (supporting SQLite `PRAGMA index_list`/`index_info`, PostgreSQL `pg_index`, and MySQL/MariaDB `information_schema.statistics`), admin endpoint `GET /api/tables/{name_or_id}/indexes` (and `/api/collections/.../indexes`), a **Database Indexes** panel inside Table Structure (showing index name, `PRIMARY`/`UNIQUE`/`INDEX` badge, and ordered columns), and an inline **`Idx`** badge with index-name tooltip next to `Uniq` on indexed columns.
 
 ### 🔐 Security Hardening
 

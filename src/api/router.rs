@@ -245,8 +245,10 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(tables::delete),
         )
         .route("/api/tables/{name_or_id}/rename", post(tables::rename).patch(tables::rename))
+        .route("/api/tables/{name_or_id}/indexes", get(tables::list_indexes))
         .route("/api/collections", get(tables::list).post(tables::create))
         .route("/api/collections/sync", post(tables::sync).get(tables::sync))
+        .route("/api/collections/{name_or_id}/indexes", get(tables::list_indexes))
         .route("/api/collections/import", put(tables::import_collections))
         .route(
             "/api/collections/{name_or_id}",
