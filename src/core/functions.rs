@@ -109,7 +109,8 @@ static FUNCTION_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
     std::sync::LazyLock::new(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::limited(3))
+            .redirect(crate::core::net_guard::redirect_policy())
+            .dns_resolver(crate::core::net_guard::resolver())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     });
@@ -2973,7 +2974,7 @@ fn generate_security_perf_md() -> &'static str {
 - **Always parameterize SQL**: pass values in the parameter array (`ctx.db.query("SELECT * FROM orders WHERE user_id = ? LIMIT ?", [uid, 50])`), never concatenate `req.query` or `req.body` into SQL strings.
 - **Prefer `ctx.db.paginate(...)` or `LIMIT`** over unbounded `ctx.db.query(...)` on large tables, and wrap multi-step writes in `ctx.db.transaction((tx) => { ... })`.
 - **Sensitive env protection**: `ctx.env()` blocks core secrets (`JWT_SECRET`, `DATABASE_URL`, `DB_PASSWORD`, `REDIS_URL`, `SMTP_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `ADMIN_PASSWORD`) unless `FUNCTIONS_ALLOW_SENSITIVE_ENV=true`.
-- **Keep memory & timeouts lean**: QuickJS enforces a **64 MB** heap, **2 MB** stack, `timeoutMs` (100–60,000 ms), and a bounded shared MPMC worker queue (**256** queued jobs; already-cancelled requests are skipped). `ctx.log()` is capped at **200 entries / 64 KiB** (4 KiB/line), responses at **10 MiB**, and `ctx.http` enforces a **30s** timeout, max 3 redirects, and a **5 MiB** response body cap; never pass unvalidated user URLs directly to `ctx.http` (SSRF risk).
+- **Keep memory, SSRF & timeouts lean**: QuickJS enforces a **64 MB** heap, **2 MB** stack, `timeoutMs` (100–60,000 ms), and a bounded shared MPMC worker queue (**256** queued jobs; already-cancelled requests are skipped). `ctx.log()` is capped at **200 entries / 64 KiB** (4 KiB/line), responses at **10 MiB**, and `ctx.http` enforces a **30s** timeout, max 3 redirects, and a **5 MiB** response body cap. Outbound requests in `ctx.http` and HTTP cron jobs pass through `net_guard` (blocks loopback, RFC 1918 private IPs, link-local / cloud metadata `169.254.169.254`, CGNAT, IPv6 unique-local/link-local, `localhost`, `*.local`, `*.internal` on URL, DNS, and redirects; relative `/api/...` self-calls remain allowed). Set `HTTP_ALLOW_PRIVATE_NETWORKS=true` only when internal targets are intentionally required.
 - **Cache expensive reads** with `ctx.cache.remember(key, ttlSeconds, () => ...)`.
 
 ## 2. Authentication, Queries & Session Safety
@@ -2987,7 +2988,8 @@ fn generate_security_perf_md() -> &'static str {
   - Custom record `id` values must be safe path segments (no traversal characters).
   - `?with=`/`?expand=` is deduplicated (max 16) and intersected with admin `resourceRelations`.
   - `POST /api/{table}/create-batch` runs atomically inside a single DB transaction (`BEGIN IMMEDIATE` on SQLite); `GET /api/{table}/export` outputs compact projected JSON without auto-loaded relations.
-- **One-time tokens**: password-reset and verification tokens are never returned in HTTP responses in production or when `APP_HOST` is not loopback. Verification JWTs (`role: "verification"`) are rejected as Bearer session tokens.
+- **One-time tokens & Admin 2FA**: password-reset and verification tokens are never returned in HTTP responses in production or when `APP_HOST` is not loopback. Verification (`role: "verification"`) and admin 2FA challenge (`role: "admin_2fa_pending"`) JWTs are rejected as Bearer session tokens. Admin 2FA endpoints (`/auth-verify-2fa`, `/2fa/verify-enable`, `/2fa/disable`) are rate-limited with a per-admin lockout (5 failed codes → 10 min). `ADMIN_2FA_SKIP_LOCAL` (default `true`) only applies to direct loopback requests with a loopback `Host` header, no forwarding headers, and `TRUST_PROXY=false`.
+- **Studio UI CSP**: HTML responses served under `/_padibase/` send a strict same-origin `Content-Security-Policy` (no inline/eval scripts, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'self'`). Public site (`padi_public`) responses are unchanged.
 - **Email identity priority**: logins and reset lookups match exact `email` before `username` so usernames cannot shadow another user's email.
 
 ## 3. Storage, Cache, Backups & Cron
@@ -4176,6 +4178,7 @@ fn init_worker_context(
                     serde_json::from_str(&opts_str).unwrap_or_else(|_| json!({}))
                 };
 
+                let is_internal_call = raw_url.starts_with('/');
                 let final_url = if raw_url.starts_with('/') {
                     let host = Env::get_or("APP_HOST", "127.0.0.1");
                     let port = Env::get_or("APP_PORT", "8085");
@@ -4183,6 +4186,12 @@ fn init_worker_context(
                 } else {
                     raw_url
                 };
+
+                if !is_internal_call {
+                    if let Err(msg) = crate::core::net_guard::validate_outbound_url(&final_url) {
+                        return Err(throw_js(&ctx, msg));
+                    }
+                }
 
                 let method = match method_upper.as_str() {
                     "POST" => reqwest::Method::POST,

@@ -57,6 +57,15 @@ fn build_embedded_response(
     if let Ok(etag_val) = HeaderValue::from_str(&etag) {
         builder = builder.header(header::ETAG, etag_val);
     }
+    if mime.essence_str() == "text/html" {
+        // Strict CSP for Studio UI: same-origin scripts only (no inline/eval), no plugins, no framing.
+        builder = builder.header(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+            ),
+        );
+    }
     builder
         .body(Body::from(content.data))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())

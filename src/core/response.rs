@@ -77,6 +77,9 @@ fn extract_client_ip(req: &Request) -> String {
 
 fn is_auth_sensitive_path(path: &str) -> bool {
     path.ends_with("/auth-with-password")
+        || path.ends_with("/auth-verify-2fa")
+        || path.ends_with("/2fa/verify-enable")
+        || path.ends_with("/2fa/disable")
         || path.ends_with("/login")
         || path.ends_with("/register")
         || path.ends_with("/forgot-password")

@@ -394,7 +394,8 @@ static CRON_JOBS_MUTEX: std::sync::LazyLock<tokio::sync::Mutex<()>> =
 static CRON_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::limited(3))
+        .redirect(crate::core::net_guard::redirect_policy())
+        .dns_resolver(crate::core::net_guard::resolver())
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 });
@@ -512,9 +513,17 @@ pub async fn execute_cron_job(pool: &DbPool, job_id: &str) -> Result<CronExecuti
         }
         "http" => {
             let raw_url = job.http_url.as_deref().unwrap_or("").trim();
+            let blocked_reason = if raw_url.starts_with('/') {
+                None
+            } else {
+                crate::core::net_guard::validate_outbound_url(raw_url).err()
+            };
             if raw_url.is_empty() {
                 status = "failed".to_string();
                 error_msg = Some("HTTP URL is empty".to_string());
+            } else if let Some(reason) = blocked_reason {
+                status = "failed".to_string();
+                error_msg = Some(reason);
             } else {
                 // Support relative URL (e.g. "/api/...") by resolving to local app URL
                 let final_url = if raw_url.starts_with('/') {

@@ -308,7 +308,9 @@ pub fn verify_jwt(token: &str) -> Result<Claims> {
 
 /// Single-purpose tokens (e.g. the e-mailed verification link) must never double as a login session.
 fn is_session_role(claims: &Claims) -> bool {
-    claims.role != "verification"
+    // `verification` and `admin_2fa_pending` are single-purpose challenge tokens and must never
+    // be accepted as a normal authenticated session (otherwise `@request.auth.id != ""` rules pass).
+    claims.role != "verification" && claims.role != "admin_2fa_pending"
 }
 
 /// True only for local development: not production AND the server listens on loopback.

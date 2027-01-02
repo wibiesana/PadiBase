@@ -7,6 +7,7 @@ pub mod db;
 pub mod email;
 pub mod env;
 pub mod functions;
+pub mod net_guard;
 pub mod oauth2;
 pub mod realtime;
 pub mod record;

@@ -39,11 +39,72 @@ fn is_direct_loopback(headers: &HeaderMap, peer: SocketAddr) -> bool {
     if !peer.ip().is_loopback() {
         return false;
     }
-    // Never treat proxied requests as local loopback even if the reverse proxy connects from 127.0.0.1
-    !headers.contains_key("x-forwarded-for")
-        && !headers.contains_key("x-real-ip")
-        && !headers.contains_key("cf-connecting-ip")
-        && !headers.contains_key("forwarded")
+    // A reverse proxy on the same host also connects from 127.0.0.1. If the operator declared a
+    // proxy (TRUST_PROXY=true) the loopback peer is the proxy, not a local user.
+    if crate::core::env::Env::trust_proxy() {
+        return false;
+    }
+    // Never treat proxied requests as local loopback even if the proxy forgot to strip headers
+    if headers.contains_key("x-forwarded-for")
+        || headers.contains_key("x-real-ip")
+        || headers.contains_key("cf-connecting-ip")
+        || headers.contains_key("forwarded")
+        || headers.contains_key("x-forwarded-host")
+    {
+        return false;
+    }
+    // A proxy that does not add forwarding headers still forwards the public `Host` header.
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let host_name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("").to_string()
+    } else {
+        host.split(':').next().unwrap_or("").to_string()
+    };
+    matches!(host_name.as_str(), "localhost" | "127.0.0.1" | "::1")
+}
+
+const ADMIN_2FA_MAX_FAILURES: u32 = 5;
+const ADMIN_2FA_LOCKOUT_SECS: u64 = 600;
+
+static ADMIN_2FA_FAILURES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Returns true when this admin is temporarily locked out from 2FA attempts (brute-force guard).
+fn admin_2fa_locked(admin_id: &str) -> bool {
+    let Ok(mut map) = ADMIN_2FA_FAILURES.lock() else {
+        return false;
+    };
+    if let Some((count, since)) = map.get(admin_id) {
+        if since.elapsed().as_secs() >= ADMIN_2FA_LOCKOUT_SECS {
+            map.remove(admin_id);
+            return false;
+        }
+        return *count >= ADMIN_2FA_MAX_FAILURES;
+    }
+    false
+}
+
+fn admin_2fa_record_failure(admin_id: &str) {
+    if let Ok(mut map) = ADMIN_2FA_FAILURES.lock() {
+        let entry = map
+            .entry(admin_id.to_string())
+            .or_insert((0, std::time::Instant::now()));
+        if entry.1.elapsed().as_secs() >= ADMIN_2FA_LOCKOUT_SECS {
+            *entry = (0, std::time::Instant::now());
+        }
+        entry.0 += 1;
+    }
+}
+
+fn admin_2fa_clear_failures(admin_id: &str) {
+    if let Ok(mut map) = ADMIN_2FA_FAILURES.lock() {
+        map.remove(admin_id);
+    }
 }
 
 fn get_admin_totp_entry(settings: &serde_json::Value, admin_id: &str) -> Option<(bool, String, i64)> {
@@ -240,13 +301,21 @@ pub async fn auth_verify_2fa(
         ));
     };
 
-    let matched_step = crate::core::totp::verify_totp(&secret, &payload.code, now_unix_secs(), last_used_step)
-        .ok_or_else(|| {
-            (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "code": 401, "message": "Invalid or already used 6-digit authenticator code." })),
-            )
-        })?;
+    if admin_2fa_locked(&admin.id) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "code": 429, "message": "Too many invalid 2FA codes. Try again in a few minutes." })),
+        ));
+    }
+
+    let Some(matched_step) = crate::core::totp::verify_totp(&secret, &payload.code, now_unix_secs(), last_used_step) else {
+        admin_2fa_record_failure(&admin.id);
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "code": 401, "message": "Invalid or already used 6-digit authenticator code." })),
+        ));
+    };
+    admin_2fa_clear_failures(&admin.id);
 
     if let Some(obj) = settings.as_object_mut() {
         let totp_map = obj

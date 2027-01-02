@@ -6,6 +6,11 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 
 ## [Unreleased]
 
+### 🔐 Security Hardening
+
+- **SSRF Guard for `ctx.http` & HTTP Cron Jobs (`src/core/net_guard.rs`, `src/core/functions.rs`, `src/core/cron.rs`)**: outbound requests to loopback, private (RFC 1918), link-local (cloud metadata `169.254.169.254`), CGNAT, IPv6 unique-local/link-local, and `localhost`/`*.local`/`*.internal` hosts are now blocked (URL pre-check, DNS-result filtering against DNS rebinding, and redirect validation). Relative `/api/...` self-calls stay allowed. Set `HTTP_ALLOW_PRIVATE_NETWORKS=true` to opt out.
+- **Strict Content-Security-Policy for Studio UI (`src/ui/mod.rs`)**: HTML served under `/_padibase/` now sends a same-origin CSP (no inline/eval scripts, `object-src 'none'`, `frame-ancestors 'self'`). Public site (`padi_public`) responses are unchanged.
+
 ### 🔐 Admin Studio 2FA (Google Authenticator / TOTP)
 
 - **Added Two-Factor Authentication for PadiBase Studio Admin Login (`src/api/admins.rs`, `src/api/router.rs`, `ui/src/stores/auth.js`, `ui/src/pages/auth/IndexPage.vue`, `ui/src/pages/settings/IndexPage.vue`)**:
@@ -13,6 +18,7 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
   - Added endpoints `POST /api/admins/auth-verify-2fa`, `GET /api/admins/2fa/status`, `POST /api/admins/2fa/setup`, `POST /api/admins/2fa/verify-enable`, and `POST /api/admins/2fa/disable` (with short-lived 5-minute `admin_2fa_pending` challenge JWT and replay protection via `lastUsedStep`).
   - Added `ADMIN_2FA_SKIP_LOCAL` support in `.env` (default `true`) to bypass 2FA on direct loopback connections while always enforcing it on remote/proxied requests (never trusting proxied `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` / `Forwarded` headers).
   - Updated Studio login screen (`/_padibase/`) with a 2-step 6-digit authenticator verification form, and added a **Two-Factor Authentication (Google Authenticator)** card under **Settings → Superusers** (keeps secrets 100% local with copyable Base32 key & `otpauth://` URI — no external QR API calls).
+  - **Hardening**: the `admin_2fa_pending` challenge token is rejected as a normal session (`is_session_role`), `/auth-verify-2fa` + `/2fa/*` are covered by the auth brute-force rate limiter with a per-admin lockout (5 failed codes → 10 min), and `ADMIN_2FA_SKIP_LOCAL` now only applies for direct loopback requests with a loopback `Host` header, no forwarding headers, and `TRUST_PROXY=false` (prevents a same-host reverse proxy from bypassing 2FA).
 
 ---
 

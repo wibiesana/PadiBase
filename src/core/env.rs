@@ -764,6 +764,9 @@ PADI_PUBLIC_ENABLED={padi_public_enabled}
 # ADMIN_2FA_SKIP_LOCAL: Skip Admin Studio Google Authenticator 2FA on direct localhost access (default: true).
 #   Remote and reverse-proxied requests always require 2FA when enabled. Set false to enforce locally too.
 ADMIN_2FA_SKIP_LOCAL=true
+# HTTP_ALLOW_PRIVATE_NETWORKS: SSRF guard for ctx.http (JS functions) and HTTP cron jobs (default: false).
+#   Blocks loopback/private/link-local (cloud metadata) targets. Relative URLs (/api/...) are always allowed.
+# HTTP_ALLOW_PRIVATE_NETWORKS=false
 
 # ============================================================================
 # Multi-Node, Redis Cache & Horizontal Scaling (Optional)
