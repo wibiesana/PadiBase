@@ -29,7 +29,7 @@ async fn main() {
         default_hook(panic_info);
     }));
 
-    if let Err(err) = PadiBase::run_cli().await {
+    if let Err(err) = Box::pin(PadiBase::run_cli()).await {
         tracing::error!("Fatal error: {:#}", err);
 
         PadiBase::core::env::Env::ensure_loaded();

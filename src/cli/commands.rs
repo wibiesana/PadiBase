@@ -903,57 +903,57 @@ pub async fn run_cli() -> Result<()> {
         Commands::Admin { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_admin_cli(&state, action).await?;
+            Box::pin(handle_admin_cli(&state, action)).await?;
         }
         Commands::Table { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_table_cli(&state, action).await?;
+            Box::pin(handle_table_cli(&state, action)).await?;
         }
         Commands::Record { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_record_cli(&state, action).await?;
+            Box::pin(handle_record_cli(&state, action)).await?;
         }
         Commands::Backup { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_backup_cli(&state, action).await?;
+            Box::pin(handle_backup_cli(&state, action)).await?;
         }
         Commands::Sql { query, execute } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_sql_cli(&state, &query, execute).await?;
+            Box::pin(handle_sql_cli(&state, &query, execute)).await?;
         }
         Commands::Fn { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_fn_cli(&state, action).await?;
+            Box::pin(handle_fn_cli(&state, action)).await?;
         }
         Commands::Settings { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_settings_cli(&state, action).await?;
+            Box::pin(handle_settings_cli(&state, action)).await?;
         }
         Commands::Role { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_role_cli(&state, action).await?;
+            Box::pin(handle_role_cli(&state, action)).await?;
         }
         Commands::Resource { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_resource_cli(&state, action).await?;
+            Box::pin(handle_resource_cli(&state, action)).await?;
         }
         Commands::Cron { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_cron_cli(&state, action).await?;
+            Box::pin(handle_cron_cli(&state, action)).await?;
         }
         Commands::Storage { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_storage_cli(&state, action).await?;
+            Box::pin(handle_storage_cli(&state, action)).await?;
         }
         Commands::Seed {
             table,
@@ -969,7 +969,7 @@ pub async fn run_cli() -> Result<()> {
                 );
             }
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_seed_cli(&state, table.as_deref(), count, fresh).await?;
+            Box::pin(handle_seed_cli(&state, table.as_deref(), count, fresh)).await?;
         }
         Commands::ApiCollection {
             collection,
@@ -990,24 +990,24 @@ pub async fn run_cli() -> Result<()> {
             if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
                 tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
             }
-            export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force, include_admin).await?;
+            Box::pin(export_api_collection_cli(&state, collection.as_deref(), &output, &base_url, force, include_admin)).await?;
         }
         Commands::Update { check, force } => {
-            crate::cli::updater::run_self_update(check, force).await?;
+            Box::pin(crate::cli::updater::run_self_update(check, force)).await?;
         }
         Commands::Refresh { url, token } => {
             Env::load(".env");
-            refresh_cache_cli(&data_dir, db_url.as_deref(), url.as_deref(), token.as_deref()).await?;
+            Box::pin(refresh_cache_cli(&data_dir, db_url.as_deref(), url.as_deref(), token.as_deref())).await?;
         }
         Commands::Realtime { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_realtime_cli(&state, action).await?;
+            Box::pin(handle_realtime_cli(&state, action)).await?;
         }
         Commands::Blameable { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_blameable_cli(&state, action).await?;
+            Box::pin(handle_blameable_cli(&state, action)).await?;
         }
         Commands::Auth { action } => {
             Env::load(".env");
@@ -1019,7 +1019,7 @@ pub async fn run_cli() -> Result<()> {
                 );
             }
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_auth_cli(&state, action).await?;
+            Box::pin(handle_auth_cli(&state, action)).await?;
         }
         Commands::Email { action } => {
             Env::load(".env");
@@ -1031,7 +1031,7 @@ pub async fn run_cli() -> Result<()> {
                 );
             }
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-            handle_email_cli(&state, action).await?;
+            Box::pin(handle_email_cli(&state, action)).await?;
         }
         Commands::Version => {
             println!("padibase v{}", env!("PADIBASE_VERSION"));
@@ -1055,7 +1055,7 @@ pub async fn run_cli() -> Result<()> {
                 }
                 None => {
                     let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-                    run_migrations_cli(&state, &path, force).await?;
+                    Box::pin(run_migrations_cli(&state, &path, force)).await?;
                 }
             }
         }
