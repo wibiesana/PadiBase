@@ -3042,6 +3042,7 @@ fn generate_security_perf_md() -> &'static str {
   - **SQLite:** local SSD/NVMe only (single writer), `SQLITE_CACHE_SIZE_KB=16000`–`64000`, `SCHEMA_CACHE_TTL_SECS=0`.
   - **MariaDB / MySQL:** `innodb_buffer_pool_size=1G`, `innodb_log_file_size=256M`, `max_connections=200`, private port `3306`, optional `CACHE_SEARCH_TTL_SECS=5`–`60` (or Redis) for hot lookup tables, backup with `mariadb-dump` / `mysqldump --single-transaction`.
   - **PostgreSQL:** `shared_buffers=1GB`, `effective_cache_size=2560MB`, `work_mem=16MB`, `random_page_cost=1.1` (SSD), private port `5432`, PgBouncer for multi-node, backup with `pg_dump -Fc`.
+- **Recommended `CACHE_SEARCH_TTL_SECS` (auto-invalidated on REST/SDK writes for both `/api/{table}` and `/api/{table}/all`):** `10`–`15`s if occasional raw SQL/cron/external DB edits happen; **`30`s** *(recommended)* for POS/SaaS apps using PadiBase API/SDK; `60`s for very read-heavy PadiBase-only writes; `0` if external apps frequently write directly to the DB.
 "#
 }
 

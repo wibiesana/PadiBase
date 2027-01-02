@@ -760,6 +760,46 @@ pub async fn all(
     };
     let offset = params.offset.or(params.skip);
 
+    let search_ttl = crate::core::cache::Cache::record_search_ttl_secs();
+    let cache_key = if search_ttl > 0 {
+        use sha2::{Digest, Sha256};
+        let auth_key = auth
+            .as_ref()
+            .map(|a| {
+                format!(
+                    "{}:{}:{}:{}",
+                    a.sub,
+                    a.role,
+                    if a.is_admin() { "1" } else { "0" },
+                    a.collection_id.as_deref().unwrap_or("_admins")
+                )
+            })
+            .unwrap_or_else(|| "anon".to_string());
+        let raw = serde_json::json!({
+            "endpoint": "all",
+            "auth": auth_key,
+            "limit": effective_limit,
+            "offset": offset,
+            "sort": sort_clause,
+            "filter": filter_clause,
+            "with": with_vec,
+            "fields": fields_vec,
+        })
+        .to_string();
+        let digest = hex::encode(Sha256::digest(raw.as_bytes()));
+        Some(format!("search:{}:all:{}", col.name, &digest[..24]))
+    } else {
+        None
+    };
+
+    if let Some(ref key) = cache_key {
+        if let Some(cached_str) = crate::core::cache::Cache::get(key).await {
+            if let Ok(cached_json) = serde_json::from_str::<Value>(&cached_str) {
+                return Ok(Json(cached_json).into_response());
+            }
+        }
+    }
+
     let mut records = get_all_records_with_limit_auth(
         &state.db,
         &col,
@@ -784,7 +824,12 @@ pub async fn all(
         }
     }
 
-    Ok(Json(records))
+    let payload = serde_json::to_value(&records).unwrap_or_default();
+    if let Some(ref key) = cache_key {
+        let _ = crate::core::cache::Cache::set(key, &payload.to_string(), search_ttl).await;
+    }
+
+    Ok(Json(payload).into_response())
 }
 
 pub async fn count(
