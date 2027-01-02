@@ -15,6 +15,7 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 - **Skip Auto-Populating `created_by` / `updated_by` for `_admins` (`src/api/records.rs`)**: Superuser actions (create, update, batch create) now leave blame columns `NULL` regardless of column type (`INT` or `VARCHAR`/`TEXT`), preventing `_admins` IDs from colliding with or violating foreign keys referencing app `users`.
 - **Database Indexes Viewer in Table Structure UI (`src/core/db.rs`, `src/api/tables.rs`, `src/api/router.rs`, `ui/src/pages/table/_structure.vue`)**: Added `introspect_table_indexes` (supporting SQLite `PRAGMA index_list`/`index_info`, PostgreSQL `pg_index`, and MySQL/MariaDB `information_schema.statistics`), admin endpoint `GET /api/tables/{name_or_id}/indexes` (and `/api/collections/.../indexes`), a **Database Indexes** panel inside Table Structure (showing index name, `PRIMARY`/`UNIQUE`/`INDEX` badge, and ordered columns), and an inline **`Idx`** badge with index-name tooltip next to `Uniq` on indexed columns.
 - **Full-Height Client JSON Preview (`ui/src/components/ApiEndpointsDrawer.vue`)**: Stretched the **Client JSON Preview** `CodeEditor` in the **Resources** tab using flex layout so its height automatically matches the adjacent **Exposed Columns** and **Embedded Relations** column.
+- **Added `padibase realtime` Console Command (`src/cli/commands.rs`, `README.md`, `README_ID.md`, `.agents/skills/padibase/SKILL.md`, `src/core/functions.rs`)**: Added `padibase realtime status [table]` and `padibase realtime on|off <table|--all>` to inspect or toggle Realtime SSE per table or across all tables (follow with `padibase refresh` for live reload).
 
 ### 🔐 Security Hardening
 
@@ -39,7 +40,6 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 - **Added Zero-Downtime `padibase refresh` Command & `POST /api/admins/cache/refresh` (`src/api/admins.rs`, `src/api/router.rs`, `src/core/functions.rs`, `src/cli/commands.rs`, `.agents/skills/padibase/SKILL.md`)**:
   - Added admin-protected endpoint `POST /api/admins/cache/refresh` (covered by `ADMIN_ALLOWED_IPS` and `require_admin`) that clears schema/settings/cron caches (`clear_all_schema_cache`), clears `FUNCTION_SOURCE_CACHE` (`clear_function_cache`), regenerates AI context (`sync_ai_context`), and re-prewarms schema cache when `SCHEMA_PREWARM=true` — with zero polling and without interrupting active requests or SSE streams.
   - Added `padibase refresh [--url <url>] [--token <jwt>]` CLI command so agents and developers can reload migrations, tables, roles, settings, cron jobs, and JS functions immediately after CLI changes.
-  - Added `padibase realtime status [table]` and `padibase realtime on|off <table|--all>` (`src/cli/commands.rs`) to inspect or toggle Realtime SSE per table or across all tables (follow with `padibase refresh` for live reload).
   - Updated `SKILL.md` (and `generate_agents_index_md`) instructing agents to always run `padibase refresh` after console/CLI modifications (and only ask for a manual restart when `.env` changes).
 
 ### 📦 Storage & JS SDK
