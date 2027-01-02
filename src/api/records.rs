@@ -1224,7 +1224,9 @@ pub async fn create(
     strip_privileged_fields(&col, auth.as_ref(), &mut payload);
     validate_role_if_present(&state.db, auth.as_ref(), &payload).await?;
 
-    let auth_user_id = auth.as_ref().map(|c| c.sub.clone());
+    // Skip auto-populating blame columns for Studio superusers (`_admins`) so admin IDs
+    // never collide with or violate FK constraints referencing app `users`.
+    let auth_user_id = auth.as_ref().filter(|c| !c.is_admin()).map(|c| c.sub.clone());
     if col.blameable || col.collection_type == crate::core::schema::CollectionType::Auth {
         if let Some(ref uid) = auth_user_id {
             if !payload.contains_key("created_by") {
@@ -1401,7 +1403,7 @@ pub async fn update(
         }
     }
 
-    let auth_user_id = auth.as_ref().map(|c| c.sub.clone());
+    let auth_user_id = auth.as_ref().filter(|c| !c.is_admin()).map(|c| c.sub.clone());
     if col.blameable || col.collection_type == crate::core::schema::CollectionType::Auth {
         if let Some(ref uid) = auth_user_id {
             payload.insert("updated_by".to_string(), Value::String(uid.clone()));
@@ -1861,7 +1863,7 @@ pub async fn create_batch(
         ));
     }
 
-    let auth_user_id = auth.as_ref().map(|c| c.sub.clone());
+    let auth_user_id = auth.as_ref().filter(|c| !c.is_admin()).map(|c| c.sub.clone());
     let valid_roles = crate::core::db::get_available_roles(&state.db).await;
     let mut created_records = Vec::with_capacity(items.len());
 

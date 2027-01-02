@@ -12,6 +12,7 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
   - Updated `map_column_to_schema_field` and `sync_collections_from_database` to preserve `options.sqlType` and `options.length` for physical `VARCHAR(N)` / `CHAR(N)` / numeric columns (including backfilling existing non-relation columns during **Sync from Database**).
   - Updated PostgreSQL column introspection (`introspect_table_columns`) to read `c.character_maximum_length` and reconstruct `varchar(N)` / `char(N)` in `column_type`, matching SQLite, MySQL, and MariaDB.
   - Added server-side length validation (`validate_payload_lengths`) in `create_record`, `update_record`, `create_record_tx`, and `update_record_tx` (returning HTTP `400` when exceeded, including on SQLite) and `:maxlength` binding on `text`, `email`, and `url` inputs in `_record.vue`.
+- **Skip Auto-Populating `created_by` / `updated_by` for `_admins` (`src/api/records.rs`)**: Superuser actions (create, update, batch create) now leave blame columns `NULL` regardless of column type (`INT` or `VARCHAR`/`TEXT`), preventing `_admins` IDs from colliding with or violating foreign keys referencing app `users`.
 
 ### 🔐 Security Hardening
 
