@@ -209,6 +209,12 @@ padibase realtime off posts
 padibase realtime off --all
 padibase realtime on --all
 
+# Manage Blameable Behaviour (created_by / updated_by) per table or globally (run `padibase refresh` afterward)
+padibase blameable status
+padibase blameable off posts
+padibase blameable off --all
+padibase blameable on --all
+
 # Create or update a superuser account
 padibase admin create admin@example.com "StrongPassword123!"
 

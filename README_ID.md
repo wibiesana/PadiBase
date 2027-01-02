@@ -209,6 +209,12 @@ padibase realtime off posts
 padibase realtime off --all
 padibase realtime on --all
 
+# Kelola Blameable Behaviour (created_by / updated_by) per tabel atau semua tabel (jalankan `padibase refresh` sesudahnya)
+padibase blameable status
+padibase blameable off posts
+padibase blameable off --all
+padibase blameable on --all
+
 # Buat atau perbarui akun superuser
 padibase admin create admin@example.com "StrongPassword123!"
 

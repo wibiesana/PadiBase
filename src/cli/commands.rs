@@ -155,6 +155,45 @@ pub enum Commands {
         #[command(subcommand)]
         action: RealtimeCommands,
     },
+    /// Manage tables, schema sync, indexes, access rules, rename, and delete
+    Table {
+        #[command(subcommand)]
+        action: TableCommands,
+    },
+    /// CRUD operations on records inside any table
+    Record {
+        #[command(subcommand)]
+        action: RecordCommands,
+    },
+    /// Manage database & storage backups (calls running server or uses local admin JWT)
+    Backup {
+        #[command(subcommand)]
+        action: BackupCommands,
+    },
+    /// Execute a raw SQL query or statement against the configured database
+    Sql {
+        /// SQL statement to run (e.g. `SELECT * FROM users LIMIT 10`)
+        query: String,
+        /// Execute as write/DDL statement instead of SELECT query
+        #[arg(long, default_value_t = false)]
+        execute: bool,
+    },
+    /// Manage and test server-side JS functions (`./padi_functions/*.js`)
+    #[command(alias = "function")]
+    Fn {
+        #[command(subcommand)]
+        action: FnCommands,
+    },
+    /// Inspect or update system settings (`appName`, `appUrl`, etc.)
+    Settings {
+        #[command(subcommand)]
+        action: SettingsCommands,
+    },
+    /// Manage Blameable Behaviour (`created_by` / `updated_by`) per table or `--all`
+    Blameable {
+        #[command(subcommand)]
+        action: BlameableCommands,
+    },
     /// Inspect and modify Auth Methods settings for auth tables (development mode only)
     Auth {
         #[command(subcommand)]
@@ -408,6 +447,28 @@ pub enum AdminCommands {
         /// Admin password
         password: String,
     },
+    /// List all super admin accounts and their 2FA status
+    List,
+    /// Delete a super admin account by ID or email
+    Delete {
+        /// Admin ID or email address
+        target: String,
+    },
+    /// Change a super admin account password (revokes active sessions)
+    Passwd {
+        /// Admin email address
+        email: String,
+        /// New password (minimum 8 characters)
+        password: String,
+    },
+    /// Inspect or disable Google Authenticator 2FA for an admin (recovery helper)
+    #[command(name = "2fa")]
+    TwoFa {
+        /// Action: `status` or `disable`
+        action: String,
+        /// Admin email address or ID
+        target: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -533,6 +594,23 @@ pub enum StorageCommands {
     },
     /// Show storage driver, directory/bucket, and usage summary
     Info,
+    /// Create a storage bucket (local or S3)
+    #[command(name = "bucket-create")]
+    BucketCreate {
+        /// Bucket name (lowercase alphanumeric, dashes, underscores)
+        name: String,
+    },
+    /// Delete a storage bucket and its contents (local or S3)
+    #[command(name = "bucket-delete")]
+    BucketDelete {
+        /// Bucket name
+        name: String,
+    },
+    /// Delete a stored file (`bucket/path`) via running server
+    Delete {
+        /// Storage path (`bucket/filename` or `bucket/folder/filename`)
+        target: String,
+    },
 }
 
 async fn export_api_collection_cli(
@@ -822,17 +900,41 @@ pub async fn run_cli() -> Result<()> {
                     .await;
             }
         }
-        Commands::Admin { action } => match action {
-            AdminCommands::Create { email, password } => {
-                Env::load(".env");
-                let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
-                if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
-                    tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
-                }
-                state.create_admin(&email, &password).await?;
-                println!("Successfully created admin account: {}", email);
-            }
-        },
+        Commands::Admin { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_admin_cli(&state, action).await?;
+        }
+        Commands::Table { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_table_cli(&state, action).await?;
+        }
+        Commands::Record { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_record_cli(&state, action).await?;
+        }
+        Commands::Backup { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_backup_cli(&state, action).await?;
+        }
+        Commands::Sql { query, execute } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_sql_cli(&state, &query, execute).await?;
+        }
+        Commands::Fn { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_fn_cli(&state, action).await?;
+        }
+        Commands::Settings { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_settings_cli(&state, action).await?;
+        }
         Commands::Role { action } => {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
@@ -901,6 +1003,11 @@ pub async fn run_cli() -> Result<()> {
             Env::load(".env");
             let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
             handle_realtime_cli(&state, action).await?;
+        }
+        Commands::Blameable { action } => {
+            Env::load(".env");
+            let state = AppState::new_with_db_url(&data_dir, db_url.as_deref()).await?;
+            handle_blameable_cli(&state, action).await?;
         }
         Commands::Auth { action } => {
             Env::load(".env");
@@ -2109,6 +2216,61 @@ async fn handle_storage_cli(state: &AppState, action: StorageCommands) -> Result
                 println!("Size    : {}", format_bytes(total_bytes));
             }
         }
+        StorageCommands::BucketCreate { name } => {
+            let (base_url, token) = local_server_url_and_admin_jwt(state).await?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()?;
+            let resp = client
+                .post(format!("{}/api/storage/buckets", base_url))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({ "name": name }))
+                .send()
+                .await?;
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("Failed to create bucket (HTTP {}): {}", status, body);
+            }
+            println!("\x1b[32m✓ Created storage bucket '{}'.\x1b[0m", name);
+        }
+        StorageCommands::BucketDelete { name } => {
+            require_dev_mode("padibase storage bucket-delete")?;
+            let (base_url, token) = local_server_url_and_admin_jwt(state).await?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()?;
+            let resp = client
+                .delete(format!("{}/api/storage/buckets/{}", base_url, name.trim_matches('/')))
+                .bearer_auth(&token)
+                .send()
+                .await?;
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("Failed to delete bucket (HTTP {}): {}", status, body);
+            }
+            println!("\x1b[32m✓ Deleted storage bucket '{}'.\x1b[0m", name);
+        }
+        StorageCommands::Delete { target } => {
+            require_dev_mode("padibase storage delete")?;
+            let (base_url, token) = local_server_url_and_admin_jwt(state).await?;
+            let clean = target.trim().trim_start_matches('/');
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()?;
+            let resp = client
+                .delete(format!("{}/api/storage/{}", base_url, clean))
+                .bearer_auth(&token)
+                .send()
+                .await?;
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("Failed to delete file (HTTP {}): {}", status, body);
+            }
+            println!("\x1b[32m✓ Deleted storage file '{}'.\x1b[0m", clean);
+        }
         StorageCommands::List { bucket } => {
             let filter = bucket.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let (buckets, items) = if let Some(s3) = S3Client::from_env() {
@@ -3079,4 +3241,752 @@ async fn set_realtime_cli(
     );
     println!("Run `padibase refresh` so the running server reloads the updated settings.");
     Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum BlameableCommands {
+    /// Show Blameable Behaviour (`created_by` / `updated_by`) status for all tables or a specific table
+    #[command(alias = "list")]
+    Status {
+        /// Optional table name (if omitted, lists all tables)
+        table: Option<String>,
+    },
+    /// Enable Blameable Behaviour for a table or all tables (--all)
+    On {
+        /// Target table name (omit when using --all)
+        table: Option<String>,
+        /// Enable Blameable Behaviour on all tables
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+    /// Disable Blameable Behaviour for a table or all tables (--all)
+    Off {
+        /// Target table name (omit when using --all)
+        table: Option<String>,
+        /// Disable Blameable Behaviour on all tables
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+}
+
+async fn handle_blameable_cli(state: &AppState, action: BlameableCommands) -> Result<()> {
+    match action {
+        BlameableCommands::Status { table } => {
+            let collections = list_collections(&state.db).await?;
+            let filtered: Vec<_> = match table.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(name) => collections
+                    .into_iter()
+                    .filter(|c| c.name.eq_ignore_ascii_case(name) || c.id == name)
+                    .collect(),
+                None => collections,
+            };
+            if filtered.is_empty() {
+                if let Some(name) = table {
+                    anyhow::bail!("Table '{}' not found.", name);
+                }
+                println!("No tables found.");
+                return Ok(());
+            }
+            println!("Blameable Behaviour status ({} table(s)):", filtered.len());
+            for col in filtered {
+                let badge = if col.blameable {
+                    "\x1b[32mON\x1b[0m"
+                } else {
+                    "\x1b[90mOFF\x1b[0m"
+                };
+                println!("  - {:<32} [{}]", col.name, badge);
+            }
+            Ok(())
+        }
+        BlameableCommands::On { table, all } => {
+            set_blameable_cli(state, table.as_deref(), all, true).await
+        }
+        BlameableCommands::Off { table, all } => {
+            set_blameable_cli(state, table.as_deref(), all, false).await
+        }
+    }
+}
+
+async fn set_blameable_cli(
+    state: &AppState,
+    table: Option<&str>,
+    all: bool,
+    enabled: bool,
+) -> Result<()> {
+    let label = if enabled { "ON" } else { "OFF" };
+    if all {
+        let collections = list_collections(&state.db).await?;
+        let total = collections.len();
+        let mut updated_count = 0usize;
+        for mut col in collections {
+            if col.blameable != enabled {
+                col.blameable = enabled;
+                col.updated = chrono::Utc::now().to_rfc3339();
+                save_collection_metadata(&state.db, &col).await?;
+                updated_count += 1;
+            }
+        }
+        println!(
+            "\x1b[32m✓ Blameable Behaviour set to {} for {} table(s) (updated {}).\x1b[0m",
+            label, total, updated_count
+        );
+        println!("Run `padibase refresh` so the running server reloads the updated settings.");
+        return Ok(());
+    }
+
+    let Some(name) = table.map(str::trim).filter(|s| !s.is_empty()) else {
+        anyhow::bail!(
+            "Specify a table name or pass --all (e.g. `padibase blameable {} posts` or `padibase blameable {} --all`).",
+            if enabled { "on" } else { "off" },
+            if enabled { "on" } else { "off" }
+        );
+    };
+
+    let Some(mut col) = get_collection_by_name_or_id(&state.db, name).await? else {
+        anyhow::bail!("Table '{}' not found.", name);
+    };
+    col.blameable = enabled;
+    col.updated = chrono::Utc::now().to_rfc3339();
+    save_collection_metadata(&state.db, &col).await?;
+    println!(
+        "\x1b[32m✓ Blameable Behaviour set to {} for table '{}'.\x1b[0m",
+        label, col.name
+    );
+    println!("Run `padibase refresh` so the running server reloads the updated settings.");
+    Ok(())
+}
+
+// ============================================================================
+// Extended CLI Commands: Table, Admin, Record, Backup, SQL, Fn, Settings
+// ============================================================================
+
+#[derive(Subcommand)]
+pub enum TableCommands {
+    /// List all registered tables with type, realtime, blameable, and column count
+    List,
+    /// Introspect physical database tables and sync metadata into `_tables`
+    Sync,
+    /// Show physical database indexes (`PRIMARY`, `UNIQUE`, `INDEX`) for a table
+    Indexes {
+        /// Table name or ID
+        table: String,
+    },
+    /// View or update API access rules for a table (`list`, `view`, `create`, `update`, `delete`, `all`)
+    Rules {
+        #[command(subcommand)]
+        action: TableRulesCommands,
+    },
+    /// Rename a table (system tables and `users` cannot be renamed)
+    Rename {
+        /// Current table name or ID
+        old_name: String,
+        /// New table name
+        new_name: String,
+    },
+    /// Permanently delete a table and drop its SQL table (system tables and `users` cannot be deleted)
+    Delete {
+        /// Table name or ID
+        table: String,
+        /// Confirm permanent deletion without prompting
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TableRulesCommands {
+    /// Show current access rules for a table
+    Get {
+        /// Table name or ID
+        table: String,
+    },
+    /// Update one or more access rules on a table
+    Set {
+        /// Table name or ID
+        table: String,
+        #[arg(long)]
+        list: Option<String>,
+        #[arg(long)]
+        view: Option<String>,
+        #[arg(long)]
+        create: Option<String>,
+        #[arg(long)]
+        update: Option<String>,
+        #[arg(long)]
+        delete: Option<String>,
+        #[arg(long)]
+        all: Option<String>,
+    },
+}
+
+fn require_dev_mode(command_name: &str) -> Result<()> {
+    if !Env::is_development() {
+        let current_env = Env::get_or("APP_ENV", "production");
+        anyhow::bail!(
+            "Refusing to run '{}': this command is strictly disabled outside development mode (APP_ENV='{}'). Set APP_ENV=development to use it.",
+            command_name,
+            current_env
+        );
+    }
+    Ok(())
+}
+
+async fn handle_table_cli(state: &AppState, action: TableCommands) -> Result<()> {
+    match action {
+        TableCommands::List => {
+            let cols = list_collections(&state.db).await?;
+            println!("Tables ({}):", cols.len());
+            for c in cols {
+                let kind = if c.collection_type == crate::core::schema::CollectionType::Auth {
+                    "auth"
+                } else {
+                    "base"
+                };
+                let rt = if c.realtime { "ON" } else { "OFF" };
+                let bl = if c.blameable { "ON" } else { "OFF" };
+                println!(
+                    "  - {:<30} [{:<4}] cols={:<2} realtime={:<3} blameable={:<3}",
+                    c.name,
+                    kind,
+                    c.schema.len(),
+                    rt,
+                    bl
+                );
+            }
+            Ok(())
+        }
+        TableCommands::Sync => {
+            let synced = crate::core::db::sync_existing_tables(&state.db).await?;
+            let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
+            println!(
+                "\x1b[32m✓ Synchronized {} table(s) from database.\x1b[0m",
+                synced.len()
+            );
+            for t in synced {
+                println!("  - {}", t);
+            }
+            println!("Run `padibase refresh` so the running server reloads the updated schema.");
+            Ok(())
+        }
+        TableCommands::Indexes { table } => {
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            let indexes = crate::core::db::introspect_table_indexes(&state.db, &col.name).await?;
+            println!("Indexes for '{}' ({}):", col.name, indexes.len());
+            for idx in indexes {
+                let kind = if idx.primary {
+                    "PRIMARY"
+                } else if idx.unique {
+                    "UNIQUE"
+                } else {
+                    "INDEX"
+                };
+                println!("  - [{:<7}] {:<36} ({})", kind, idx.name, idx.columns.join(", "));
+            }
+            Ok(())
+        }
+        TableCommands::Rules { action } => match action {
+            TableRulesCommands::Get { table } => {
+                let col = get_collection_by_name_or_id(&state.db, &table)
+                    .await?
+                    .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+                println!("Access rules for '{}':", col.name);
+                println!("  listRule   : {}", col.list_rule.as_deref().unwrap_or("(public)"));
+                println!("  viewRule   : {}", col.view_rule.as_deref().unwrap_or("(public)"));
+                println!("  createRule : {}", col.create_rule.as_deref().unwrap_or("(auth)"));
+                println!("  updateRule : {}", col.update_rule.as_deref().unwrap_or("(auth)"));
+                println!("  deleteRule : {}", col.delete_rule.as_deref().unwrap_or("(auth)"));
+                println!("  allRule    : {}", col.all_rule.as_deref().unwrap_or("(inherit listRule)"));
+                Ok(())
+            }
+            TableRulesCommands::Set {
+                table,
+                list,
+                view,
+                create,
+                update,
+                delete,
+                all,
+            } => {
+                require_dev_mode("padibase table rules set")?;
+                let mut col = get_collection_by_name_or_id(&state.db, &table)
+                    .await?
+                    .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+                let mut changed = false;
+                if let Some(v) = list { col.list_rule = Some(v); changed = true; }
+                if let Some(v) = view { col.view_rule = Some(v); changed = true; }
+                if let Some(v) = create { col.create_rule = Some(v); changed = true; }
+                if let Some(v) = update { col.update_rule = Some(v); changed = true; }
+                if let Some(v) = delete { col.delete_rule = Some(v); changed = true; }
+                if let Some(v) = all { col.all_rule = Some(v); changed = true; }
+                if !changed {
+                    anyhow::bail!("Provide at least one rule flag (--list, --view, --create, --update, --delete, --all).");
+                }
+                col.updated = chrono::Utc::now().to_rfc3339();
+                save_collection_metadata(&state.db, &col).await?;
+                println!("\x1b[32m✓ Updated access rules for '{}'.\x1b[0m", col.name);
+                println!("Run `padibase refresh` so the running server reloads the updated rules.");
+                Ok(())
+            }
+        },
+        TableCommands::Rename { old_name, new_name } => {
+            require_dev_mode("padibase table rename")?;
+            let col = get_collection_by_name_or_id(&state.db, &old_name)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", old_name))?;
+            if col.name.starts_with('_') || col.name.eq_ignore_ascii_case("users") {
+                anyhow::bail!("System tables and 'users' cannot be renamed.");
+            }
+            let target = new_name.trim().to_lowercase();
+            if !is_safe_identifier(&target) {
+                anyhow::bail!("Invalid new table name '{}'.", target);
+            }
+            let renamed = crate::core::db::rename_collection(&state.db, &col.id, &target).await?;
+            let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
+            println!("\x1b[32m✓ Renamed table '{}' -> '{}'.\x1b[0m", col.name, renamed.name);
+            println!("Run `padibase refresh` so the running server reloads the updated schema.");
+            Ok(())
+        }
+        TableCommands::Delete { table, yes } => {
+            require_dev_mode("padibase table delete")?;
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            if col.name.starts_with('_') || col.name.eq_ignore_ascii_case("users") {
+                anyhow::bail!("System tables and 'users' cannot be deleted.");
+            }
+            if !yes {
+                anyhow::bail!("Pass --yes to permanently drop table '{}'.", col.name);
+            }
+            crate::core::db::delete_collection(&state.db, &col.id).await?;
+            let _ = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await;
+            println!("\x1b[32m✓ Deleted table '{}'.\x1b[0m", col.name);
+            println!("Run `padibase refresh` so the running server reloads the updated schema.");
+            Ok(())
+        }
+    }
+}
+
+async fn handle_admin_cli(state: &AppState, action: AdminCommands) -> Result<()> {
+    match action {
+        AdminCommands::Create { email, password } => {
+            if let Err(e) = crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await {
+                tracing::warn!("⚠️  Could not sync AI context in .agents/: {}", e);
+            }
+            state.create_admin(&email, &password).await?;
+            println!("\x1b[32m✓ Successfully created admin account: {}\x1b[0m", email);
+            Ok(())
+        }
+        AdminCommands::List => {
+            let rows = state
+                .db
+                .fetch_all("SELECT `id`, `email`, `created` FROM `_admins` ORDER BY `created` ASC", &[])
+                .await?;
+            let settings = crate::core::db::get_system_settings(&state.db).await.unwrap_or_else(|_| serde_json::json!({}));
+            println!("Super Admins ({}):", rows.len());
+            for r in rows {
+                let id = crate::core::db::json_get_str(&r, "id");
+                let email = crate::core::db::json_get_str(&r, "email");
+                let two_fa = settings
+                    .get("admin_totp")
+                    .and_then(|m| m.get(&id))
+                    .and_then(|e| e.get("enabled"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                println!(
+                    "  - {:<32} id={} 2FA={}",
+                    email,
+                    id,
+                    if two_fa { "ON" } else { "OFF" }
+                );
+            }
+            Ok(())
+        }
+        AdminCommands::Delete { target } => {
+            require_dev_mode("padibase admin delete")?;
+            let rows = state
+                .db
+                .fetch_all("SELECT `id`, `email` FROM `_admins`", &[])
+                .await?;
+            if rows.len() <= 1 {
+                anyhow::bail!("Cannot delete the last remaining super admin account.");
+            }
+            let Some(found) = rows.into_iter().find(|r| {
+                crate::core::db::json_get_str(r, "id") == target
+                    || crate::core::db::json_get_str(r, "email").eq_ignore_ascii_case(&target)
+            }) else {
+                anyhow::bail!("Admin '{}' not found.", target);
+            };
+            let id = crate::core::db::json_get_str(&found, "id");
+            let email = crate::core::db::json_get_str(&found, "email");
+            state
+                .db
+                .execute("DELETE FROM `_admins` WHERE `id` = ?", &[Val::from(&id)])
+                .await?;
+            println!("\x1b[32m✓ Deleted admin account '{}' ({}).\x1b[0m", email, id);
+            Ok(())
+        }
+        AdminCommands::Passwd { email, password } => {
+            if password.len() < 8 {
+                anyhow::bail!("Password must be at least 8 characters.");
+            }
+            let hash = crate::core::auth::hash_password(&password)?;
+            let new_tk = uuid::Uuid::new_v4().to_string();
+            let now = chrono::Utc::now().to_rfc3339();
+            let affected = state
+                .db
+                .execute(
+                    "UPDATE `_admins` SET `passwordHash` = ?, `tokenKey` = ?, `updated` = ? WHERE `email` = ?",
+                    &[Val::from(hash), Val::from(new_tk), Val::from(now), Val::from(email.trim())],
+                )
+                .await?;
+            if affected == 0 {
+                anyhow::bail!("Admin '{}' not found.", email);
+            }
+            println!("\x1b[32m✓ Password updated for '{}' (active sessions revoked).\x1b[0m", email);
+            Ok(())
+        }
+        AdminCommands::TwoFa { action, target } => {
+            let rows = state
+                .db
+                .fetch_all("SELECT `id`, `email` FROM `_admins`", &[])
+                .await?;
+            let Some(found) = rows.into_iter().find(|r| {
+                crate::core::db::json_get_str(r, "id") == target
+                    || crate::core::db::json_get_str(r, "email").eq_ignore_ascii_case(&target)
+            }) else {
+                anyhow::bail!("Admin '{}' not found.", target);
+            };
+            let id = crate::core::db::json_get_str(&found, "id");
+            let email = crate::core::db::json_get_str(&found, "email");
+            let mut settings = crate::core::db::get_system_settings(&state.db).await?;
+            match action.trim().to_ascii_lowercase().as_str() {
+                "status" => {
+                    let enabled = settings
+                        .get("admin_totp")
+                        .and_then(|m| m.get(&id))
+                        .and_then(|e| e.get("enabled"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    println!("Admin '{}' ({}) 2FA: {}", email, id, if enabled { "ON" } else { "OFF" });
+                    Ok(())
+                }
+                "disable" | "off" => {
+                    if let Some(obj) = settings.as_object_mut() {
+                        if let Some(m) = obj.get_mut("admin_totp").and_then(|v| v.as_object_mut()) {
+                            m.remove(&id);
+                        }
+                        if let Some(p) = obj.get_mut("admin_totp_pending").and_then(|v| v.as_object_mut()) {
+                            p.remove(&id);
+                        }
+                        obj.remove("runtime_env");
+                        obj.remove("smtp");
+                    }
+                    crate::core::db::save_system_settings(&state.db, settings).await?;
+                    println!("\x1b[32m✓ Disabled 2FA for admin '{}' ({}).\x1b[0m", email, id);
+                    println!("Run `padibase refresh` so the running server reloads the updated settings.");
+                    Ok(())
+                }
+                other => anyhow::bail!("Unknown 2FA action '{}'. Use 'status' or 'disable'.", other),
+            }
+        }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum RecordCommands {
+    /// List records in a table
+    List {
+        table: String,
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long)]
+        sort: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: i64,
+    },
+    /// Get a single record by ID
+    Get {
+        table: String,
+        id: String,
+    },
+    /// Create a record from a JSON object string
+    Create {
+        table: String,
+        #[arg(long)]
+        json: String,
+    },
+    /// Update a record by ID from a JSON object string
+    Update {
+        table: String,
+        id: String,
+        #[arg(long)]
+        json: String,
+    },
+    /// Delete a record by ID
+    Delete {
+        table: String,
+        id: String,
+    },
+}
+
+async fn handle_record_cli(state: &AppState, action: RecordCommands) -> Result<()> {
+    require_dev_mode("padibase record")?;
+    match action {
+        RecordCommands::List { table, filter, sort, limit } => {
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            let res = crate::core::record::list_records_with_options(
+                &state.db,
+                &col,
+                1,
+                limit,
+                sort.as_deref(),
+                filter.as_deref(),
+                None,
+                None,
+                false,
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res.items)?);
+            Ok(())
+        }
+        RecordCommands::Get { table, id } => {
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            let rec = crate::core::record::get_record_raw(&state.db, &col, &id)
+                .await?
+                .ok_or_else(|| anyhow!("Record '{}' not found in '{}'.", id, col.name))?;
+            println!("{}", serde_json::to_string_pretty(&rec)?);
+            Ok(())
+        }
+        RecordCommands::Create { table, json } => {
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            let payload: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&json)?;
+            let rec = crate::core::record::create_record(&state.db, &col, payload).await?;
+            println!("{}", serde_json::to_string_pretty(&rec)?);
+            Ok(())
+        }
+        RecordCommands::Update { table, id, json } => {
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            let payload: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&json)?;
+            let rec = crate::core::record::update_record(&state.db, &col, &id, payload).await?;
+            println!("{}", serde_json::to_string_pretty(&rec)?);
+            Ok(())
+        }
+        RecordCommands::Delete { table, id } => {
+            let col = get_collection_by_name_or_id(&state.db, &table)
+                .await?
+                .ok_or_else(|| anyhow!("Table '{}' not found.", table))?;
+            let deleted = crate::core::record::delete_record(&state.db, &col, &id).await?;
+            if !deleted {
+                anyhow::bail!("Record '{}' not found in '{}'.", id, col.name);
+            }
+            println!("\x1b[32m✓ Deleted record '{}' from '{}'.\x1b[0m", id, col.name);
+            Ok(())
+        }
+    }
+}
+
+async fn local_server_url_and_admin_jwt(state: &AppState) -> Result<(String, String)> {
+    let raw_host = Env::get_or("APP_HOST", "127.0.0.1");
+    let host = match raw_host.trim() {
+        "0.0.0.0" | "" => "127.0.0.1",
+        "::" | "[::]" => "[::1]",
+        other => other,
+    };
+    let port = Env::get_or("APP_PORT", "8085");
+    let base_url = format!("http://{}:{}", host, port.trim());
+    let rows = state
+        .db
+        .fetch_all(
+            "SELECT `id`, `email`, `tokenKey` FROM `_admins` ORDER BY `created` ASC LIMIT 1",
+            &[],
+        )
+        .await?;
+    let Some(admin) = rows.into_iter().next() else {
+        anyhow::bail!("No admin account found in _admins. Create one with `padibase admin create`.");
+    };
+    let id = crate::core::db::json_get_str(&admin, "id");
+    let email = crate::core::db::json_get_str(&admin, "email");
+    let tk = crate::core::db::json_get_str(&admin, "tokenKey");
+    let token = crate::core::auth::create_jwt_with_key(
+        &id,
+        &email,
+        "admin",
+        None,
+        1,
+        if tk.is_empty() { None } else { Some(tk.as_str()) },
+    )?;
+    Ok((base_url, token))
+}
+
+#[derive(Subcommand)]
+pub enum BackupCommands {
+    /// List available backup archives on the running server
+    List,
+    /// Create a new backup archive on the running server
+    Create,
+    /// Restore a backup archive by filename on the running server
+    Restore {
+        filename: String,
+    },
+}
+
+async fn handle_backup_cli(state: &AppState, action: BackupCommands) -> Result<()> {
+    let (base_url, token) = local_server_url_and_admin_jwt(state).await?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()?;
+    let resp = match action {
+        BackupCommands::List => {
+            client
+                .get(format!("{}/api/backups", base_url))
+                .bearer_auth(&token)
+                .send()
+                .await?
+        }
+        BackupCommands::Create => {
+            client
+                .post(format!("{}/api/backups", base_url))
+                .bearer_auth(&token)
+                .send()
+                .await?
+        }
+        BackupCommands::Restore { filename } => {
+            client
+                .post(format!("{}/api/backups/{}/restore", base_url, filename))
+                .bearer_auth(&token)
+                .send()
+                .await?
+        }
+    };
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        anyhow::bail!("Backup command failed (HTTP {}): {}", status, body);
+    }
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+        println!("{}", serde_json::to_string_pretty(&json)?);
+    } else {
+        println!("{}", body);
+    }
+    Ok(())
+}
+
+async fn handle_sql_cli(state: &AppState, query: &str, execute: bool) -> Result<()> {
+    require_dev_mode("padibase sql")?;
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("SQL query cannot be empty.");
+    }
+    if execute {
+        let affected = state.db.execute(trimmed, &[]).await?;
+        println!("\x1b[32m✓ Executed successfully ({} row(s) affected).\x1b[0m", affected);
+    } else {
+        let rows = state.db.fetch_all(trimmed, &[]).await?;
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum FnCommands {
+    /// List all JS functions in ./padi_functions/
+    List,
+    /// Regenerate .agents/skills/padibase/ docs and padi_functions/padibase.d.ts
+    #[command(name = "sync-types")]
+    SyncTypes,
+    /// Invoke/test a JS function via the running server
+    Test {
+        name: String,
+        #[arg(long)]
+        body: Option<String>,
+    },
+}
+
+async fn handle_fn_cli(state: &AppState, action: FnCommands) -> Result<()> {
+    match action {
+        FnCommands::List => {
+            let fns = list_functions(&state.functions_dir)?;
+            println!("JS Functions ({}):", fns.len());
+            for f in fns {
+                println!("  - {:<32} ({})", f.name, f.route.as_deref().unwrap_or("/api/fn/..."));
+            }
+            Ok(())
+        }
+        FnCommands::SyncTypes => {
+            crate::core::functions::sync_ai_context(&state.db, &state.functions_dir).await?;
+            println!("\x1b[32m✓ Synced .agents/skills/padibase/ docs and padi_functions/padibase.d.ts.\x1b[0m");
+            Ok(())
+        }
+        FnCommands::Test { name, body } => {
+            require_dev_mode("padibase fn test")?;
+            let (base_url, token) = local_server_url_and_admin_jwt(state).await?;
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()?;
+            let mut req = client
+                .post(format!("{}/api/functions/test/{}", base_url, name.trim_start_matches('/')))
+                .bearer_auth(&token);
+            if let Some(raw) = body {
+                req = req.header("Content-Type", "application/json").body(raw);
+            }
+            let resp = req.send().await?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("Function test failed (HTTP {}): {}", status, text);
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                println!("{}", text);
+            }
+            Ok(())
+        }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum SettingsCommands {
+    /// Print current system settings JSON
+    Get,
+    /// Set a top-level system setting key (e.g. `padibase settings set appName "My App"`)
+    Set {
+        key: String,
+        value: String,
+    },
+}
+
+async fn handle_settings_cli(state: &AppState, action: SettingsCommands) -> Result<()> {
+    match action {
+        SettingsCommands::Get => {
+            let settings = crate::core::db::get_system_settings(&state.db).await?;
+            println!("{}", serde_json::to_string_pretty(&settings)?);
+            Ok(())
+        }
+        SettingsCommands::Set { key, value } => {
+            require_dev_mode("padibase settings set")?;
+            let mut settings = crate::core::db::get_system_settings(&state.db).await?;
+            let parsed_val = serde_json::from_str::<serde_json::Value>(&value)
+                .unwrap_or_else(|_| serde_json::Value::String(value));
+            if let Some(obj) = settings.as_object_mut() {
+                obj.insert(key.clone(), parsed_val);
+                obj.remove("runtime_env");
+                obj.remove("smtp");
+            }
+            crate::core::db::save_system_settings(&state.db, settings).await?;
+            println!("\x1b[32m✓ Updated setting '{}'.\x1b[0m", key);
+            println!("Run `padibase refresh` so the running server reloads the updated settings.");
+            Ok(())
+        }
+    }
 }
