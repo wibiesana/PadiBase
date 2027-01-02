@@ -904,3 +904,49 @@ label.is-size-7,
   line-height: 1.3;
   letter-spacing: 0.02em;
 }
+
+/* Keep Buefy b-table sort arrow inline beside header text so it never overlaps or wraps below */
+.b-table .table th .th-wrap {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+}
+
+.b-table .table th .th-wrap .is-relative,
+.b-table .table th .th-wrap > span:first-child {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  flex-wrap: nowrap !important;
+  white-space: nowrap !important;
+}
+
+.b-table .table th .th-wrap .sort-icon {
+  position: static !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  width: 14px !important;
+  height: 14px !important;
+  line-height: 1 !important;
+  font-size: 12px !important;
+  flex-shrink: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transform: rotate(0deg) !important;
+  transition: transform 0.15s ease;
+}
+
+.b-table .table th .th-wrap .sort-icon.is-desc {
+  transform: rotate(180deg) !important;
+}
+
+.b-table .table th .th-wrap .sort-icon svg {
+  width: 12px !important;
+  height: 12px !important;
+}
