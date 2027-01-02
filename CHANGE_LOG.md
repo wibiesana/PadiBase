@@ -6,6 +6,10 @@ All notable changes to **PadiBase Studio** and the **PadiBase JS/TS SDK** are do
 
 ## [Unreleased]
 
+---
+
+## [0.1.11] - 2027-01-02
+
 ### 🗄️ Schema Sync & Validation
 
 - **Cross-DB `VARCHAR(N)` / `sqlType` Introspection & Length Validation (`src/core/db.rs`, `src/core/record.rs`, `ui/src/pages/table/_record.vue`)**:
