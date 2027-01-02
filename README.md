@@ -982,6 +982,12 @@ server {
   - Monitor uptime against `GET /api/health`.
 - **Safe Upgrades:**
   - Back up `padi_data/` first, then run `padibase update` (automatically backs up the previous binary) and restart the service (`sudo systemctl restart padibase` / `nssm restart PadiBase`).
+- **Optimal Database Tuning (All Engines):**
+  - Shared baseline: `APP_ENV=production`, `APP_DEBUG=false`, `SCHEMA_PREWARM=true`, `SCHEMA_CACHE_TTL_SECS=0` (`30` for multi-node), `CACHE_SEARCH_TTL_SECS=5`–`60` for hot lookup tables, `RATE_LIMIT_PER_MINUTE=300`, `AUTH_RATE_LIMIT_PER_MINUTE=15`, and `ADMIN_2FA_SKIP_LOCAL=true`.
+  - **SQLite:** keep `padi_data/` on local SSD/NVMe (single writer) and set `SQLITE_CACHE_SIZE_KB=16000`–`64000` on 2–4 GB+ servers.
+  - **MariaDB / MySQL (4 GB VPS):** set `innodb_buffer_pool_size=1G`, `innodb_log_file_size=256M`, `max_connections=200`; keep port `3306` private and back up with `mariadb-dump` / `mysqldump --single-transaction`.
+  - **PostgreSQL (4 GB VPS):** set `shared_buffers=1GB`, `effective_cache_size=2560MB`, `work_mem=16MB`, `random_page_cost=1.1` (SSD); use PgBouncer for multi-node clusters and back up with `pg_dump -Fc`.
+  - Always index explicit `relation` columns and add composite `"indexes"` in migrations for multi-tenant queries.
 
 ---
 

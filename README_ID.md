@@ -956,6 +956,12 @@ _(Di Debian/Ubuntu, jalankan `sudo a2enmod proxy proxy_http headers && sudo syst
   - Pantau uptime melalui `GET /api/health`.
 - **Upgrade Aman:**
   - Backup `padi_data/` terlebih dahulu, jalankan `padibase update` (otomatis menyimpan backup binary sebelumnya), lalu restart service (`sudo systemctl restart padibase` / `nssm restart PadiBase`).
+- **Tuning Database Optimal (Semua Engine):**
+  - Baseline produksi: `APP_ENV=production`, `APP_DEBUG=false`, `SCHEMA_PREWARM=true`, `SCHEMA_CACHE_TTL_SECS=0` (`30` untuk multi-node), `CACHE_SEARCH_TTL_SECS=5`–`60` untuk tabel referensi ramai, `RATE_LIMIT_PER_MINUTE=300`, `AUTH_RATE_LIMIT_PER_MINUTE=15`, dan `ADMIN_2FA_SKIP_LOCAL=true`.
+  - **SQLite:** simpan `padi_data/` di SSD/NVMe lokal (1 proses penulis) dan naikkan `SQLITE_CACHE_SIZE_KB=16000`–`64000` pada VPS 2–4 GB+.
+  - **MariaDB / MySQL (VPS 4 GB):** atur `innodb_buffer_pool_size=1G`, `innodb_log_file_size=256M`, `max_connections=200`; tutup port `3306` dari publik dan backup dengan `mariadb-dump` / `mysqldump --single-transaction`.
+  - **PostgreSQL (VPS 4 GB):** atur `shared_buffers=1GB`, `effective_cache_size=2560MB`, `work_mem=16MB`, `random_page_cost=1.1` (SSD); gunakan PgBouncer untuk multi-node dan backup dengan `pg_dump -Fc`.
+  - Gunakan kolom bertipe `relation` eksplisit dan tambahkan composite `"indexes"` pada migrasi untuk query multi-tenant.
 
 ---
 

@@ -3038,6 +3038,10 @@ fn generate_security_perf_md() -> &'static str {
 - If hosting a frontend at `/`, set `PADI_PUBLIC_ENABLED=true` and place built static/SPA assets in `PADI_PUBLIC_DIR` (`./padi_public`); keep `PADI_PUBLIC_ENABLED=false` for API-only servers.
 - Behind **any** reverse proxy (including same-host `127.0.0.1` Nginx/Caddy/FrankenPHP — loopback peers no longer auto-trust `X-Forwarded-For`), ensure the proxy appends `$proxy_add_x_forwarded_for` and set `TRUST_PROXY=true` + `TRUST_PROXY_HOPS=<proxy_count>` (PadiBase reads `X-Forwarded-For` from the **right**).
 - Database pool defaults: `SQLITE_CACHE_SIZE_KB=8000` (120s `idle_timeout`, 10s `acquire_timeout`); graceful shutdown handles both `Ctrl+C` and Unix `SIGTERM` with SQLite `PRAGMA wal_checkpoint(TRUNCATE)`.
+- **Per-database production tuning (4 GB VPS baseline):**
+  - **SQLite:** local SSD/NVMe only (single writer), `SQLITE_CACHE_SIZE_KB=16000`–`64000`, `SCHEMA_CACHE_TTL_SECS=0`.
+  - **MariaDB / MySQL:** `innodb_buffer_pool_size=1G`, `innodb_log_file_size=256M`, `max_connections=200`, private port `3306`, optional `CACHE_SEARCH_TTL_SECS=5`–`60` (or Redis) for hot lookup tables, backup with `mariadb-dump` / `mysqldump --single-transaction`.
+  - **PostgreSQL:** `shared_buffers=1GB`, `effective_cache_size=2560MB`, `work_mem=16MB`, `random_page_cost=1.1` (SSD), private port `5432`, PgBouncer for multi-node, backup with `pg_dump -Fc`.
 "#
 }
 
