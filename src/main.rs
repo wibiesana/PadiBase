@@ -1,8 +1,29 @@
 use std::io::{IsTerminal, Write};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // Windows defaults the main thread stack to 1 MB, which unoptimized debug builds
+    // (clap parser + async CLI futures) can exceed. Match Linux/macOS with an 8 MB
+    // virtual stack (pages are committed lazily on demand).
+    let handle = std::thread::Builder::new()
+        .name("padibase-main".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(4 * 1024 * 1024)
+                .build()
+                .expect("Failed to initialize Tokio runtime");
+            rt.block_on(async_main());
+        })
+        .expect("Failed to spawn main thread");
+
+    if let Err(payload) = handle.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+async fn async_main() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
